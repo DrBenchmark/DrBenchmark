@@ -1,0 +1,106 @@
+"""What each kind of task does with its scores.
+
+For a kind of task, three choices are made here, and nowhere else:
+
+- the scores that are kept of a run, among the ones that it computes on the test set: they are
+  collected, averaged and listed with the runs;
+- the ones of them that the table of the benchmark shows;
+- the score of the validation set that chooses the checkpoint which a run keeps.
+
+The kind of a task is read in its name: `ner` in `cas-ner_neg`.
+"""
+
+import dataclasses
+
+
+@dataclasses.dataclass(frozen=True)
+class Score:
+    """A score that is kept of a run."""
+    # Its name in the scores that are collected, and in the tables
+    name: str
+    # Where it is in the metrics that the run wrote: the keys that lead to it
+    path: tuple
+    # Its name where the runs are listed
+    short: str
+
+    def of(self, metrics):
+        """The score, in the metrics of a run."""
+        value = metrics
+        for key in self.path:
+            value = value[key]
+        return value
+
+
+@dataclasses.dataclass(frozen=True)
+class Kind:
+    """A kind of task, by what is done with its scores."""
+    # What the name of a task of this kind has: `pos` in `cas-pos`
+    words: tuple
+    # The scores that are kept of a run
+    scores: tuple
+    # The names of the ones that the table of the benchmark shows
+    table: tuple
+    # The score of the validation set that chooses the checkpoint, when the script of a task does not name another one
+    checkpoint: str
+    # Whether the lowest score of the validation set is the best one
+    lower_is_better: bool = False
+
+
+TOKEN_CLASSIFICATION = Kind(
+    words=("ner", "pos"),
+    scores=(Score("overall_f1", ("overall_f1",), "f1"), Score("overall_accuracy", ("overall_accuracy",), "accuracy")),
+    table=("overall_f1",),
+    checkpoint="f1",
+)
+CLASSIFICATION = Kind(
+    words=("cls",),
+    scores=(Score("macro_f1", ("macro avg", "f1-score"), "macro_f1"), Score("weighted_f1", ("weighted avg", "f1-score"), "weighted_f1")),
+    table=("weighted_f1",),
+    checkpoint="accuracy",
+)
+# The name of a task does not say that it has several labels: its scores are the ones of a classification
+MULTI_LABEL_CLASSIFICATION = dataclasses.replace(CLASSIFICATION, words=(), checkpoint="f1_weighted")
+MULTIPLE_CHOICE = Kind(
+    words=("mcqa",),
+    scores=(Score("hamming_score", ("hamming_score",), "hamming"), Score("exact_match", ("exact_match",), "exact_match")),
+    table=("hamming_score", "exact_match"),
+    checkpoint="accuracy",
+)
+SIMILARITY = Kind(
+    words=("regr",),
+    scores=(Score("edrm", ("EDRM",), "edrm"), Score("spearman_correlation_coef", ("spearman_correlation_coef",), "spearman")),
+    table=("edrm", "spearman_correlation_coef"),
+    checkpoint="rmse",
+    lower_is_better=True,
+)
+
+# In the order their words are looked for in the name of a task
+KINDS = (TOKEN_CLASSIFICATION, CLASSIFICATION, MULTIPLE_CHOICE, SIMILARITY)
+
+# The scores of the validation set whose lowest value is the best one
+LOWER_IS_BETTER = frozenset(kind.checkpoint for kind in KINDS if kind.lower_is_better)
+
+
+def kind_of(task):
+    """The kind of a task, from its name (`cas-ner_neg`) or from what follows its recipe (`ner_neg`): None when it does not say it."""
+    detail = task.split("-")[-1]
+    for kind in KINDS:
+        if any(word in detail for word in kind.words):
+            return kind
+    return None
+
+
+def scores_of(task, metrics):
+    """The scores of a run that are kept for its task: {name: score}. None for a task whose name does not say its kind."""
+    kind = kind_of(task)
+    return {} if kind is None else {score.name: score.of(metrics) for score in kind.scores}
+
+
+def shown_scores(metrics):
+    """The scores of a run that are kept, by their short names, from its metrics alone: None when they are not the ones of a kind."""
+    for kind in KINDS:
+        try:
+            return {score.short: score.of(metrics) for score in kind.scores}
+        except (KeyError, TypeError):
+            continue
+    return None

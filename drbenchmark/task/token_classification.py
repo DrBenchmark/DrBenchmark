@@ -7,15 +7,13 @@
 """Fine-tuning for the token classification tasks: part-of-speech tagging and named-entity recognition."""
 
 import logging
-import os
 
-import evaluate
 import numpy as np
 from transformers import DataCollatorForTokenClassification
 from transformers import AutoTokenizer, AutoModelForTokenClassification
 
 from . import base
-from .. import paths
+from ..metrics import registry, seqeval
 from ..train import trainer as training
 
 # The label of a word that is not in an entity. It is also the one of the words that a model
@@ -93,11 +91,6 @@ def align_labels(tags, word_ids, label_all_tokens):
     return label_ids
 
 
-def load_seqeval(experiment_id):
-    """The metric of the tasks: precision, recall and F1 of the entities, and accuracy of the labels."""
-    return evaluate.load(os.path.join(paths.PACKAGE_DIR, "metrics", "seqeval.py"), experiment_id=experiment_id)
-
-
 class Task(base.Task):
     """A task that gives a label to each word of a sentence.
 
@@ -114,7 +107,7 @@ class Task(base.Task):
     inputs = {"tokens": "words"}
     word_labels = True
 
-    def __init__(self, dataset, tag_column="ner_tags", metric_for_best_model="f1", needs_data_dir=False):
+    def __init__(self, dataset, tag_column="ner_tags", metric_for_best_model=registry.TOKEN_CLASSIFICATION.checkpoint, needs_data_dir=False):
         self.dataset = dataset
         self.tag_column = tag_column
         self.reference_column = tag_column
@@ -142,8 +135,7 @@ class Task(base.Task):
         return [base.name_of(tag, names) for tag in example[self.tag_column]]
 
     def metrics(self, references, predictions, labels, identifiers=None):
-        metric = load_seqeval(f"metrics-{os.getpid()}")
-        return metric.compute(predictions=predictions, references=references, zero_division=.0)
+        return seqeval.scores(references, predictions)
 
     def train(self):
         tag_column = self.tag_column
@@ -187,8 +179,6 @@ class Task(base.Task):
 
         training_args = training.training_arguments(run, self.metric_for_best_model, greater_is_better=True)
 
-        logging.info('Load Metrics')
-        metric = load_seqeval(run.name)
         data_collator = DataCollatorForTokenClassification(tokenizer)
 
         def compute_metrics(p):
@@ -201,12 +191,9 @@ class Task(base.Task):
             true_predictions = [[label_list[p] for (p, l) in zip(prediction, label) if l != -100] for prediction, label in zip(predictions, labels)]
             true_labels = [[label_list[l] for (p, l) in zip(prediction, label) if l != -100] for prediction, label in zip(predictions, labels)]
 
-            results = metric.compute(predictions=true_predictions, references=true_labels, zero_division=.0)
+            results = seqeval.scores(true_labels, true_predictions)
 
-            macro_values = [results[r]["f1"] for r in results if "overall_" not in r]
-            macro_f1 = sum(macro_values) / len(macro_values) if macro_values else 0.0
-
-            return {"precision": results["overall_precision"], "recall": results["overall_recall"], "f1": results["overall_f1"], "accuracy": results["overall_accuracy"], "macro_f1": macro_f1}
+            return {"precision": results["overall_precision"], "recall": results["overall_recall"], "f1": results["overall_f1"], "accuracy": results["overall_accuracy"], "macro_f1": seqeval.macro_f1(results)}
 
         trainer = training.create_trainer(
             model,
@@ -237,7 +224,7 @@ class Task(base.Task):
         # We pad the predictions with 'O' to match untruncated labels
         _true_predictions = [p + [OUTSIDE] * (len(l) - len(p)) for p, l in zip(_true_predictions, _true_labels)]
 
-        cr_metric = metric.compute(predictions=_true_predictions, references=_true_labels, zero_division=.0)
+        cr_metric = seqeval.scores(_true_labels, _true_predictions)
         logging.info(cr_metric)
 
         training.save_results(

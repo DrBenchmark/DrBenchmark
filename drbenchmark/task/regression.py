@@ -9,77 +9,16 @@
 import logging
 
 import numpy as np
-from scipy import stats
-from sklearn.metrics import root_mean_squared_error
 from transformers import AutoTokenizer, AutoModelForSequenceClassification
 
 from . import base
+from ..metrics import registry, similarity
 from ..train import trainer as training
 
 
 def compute_metrics(eval_pred):
     predictions, labels = eval_pred
-    rmse = root_mean_squared_error(labels, predictions)
-    return {"rmse": rmse}
-
-
-def EDRM(ref, systm, debug=False):
-    maxVal = 5
-    dsum = 0
-
-    for id in ref.keys():
-        if id in systm and systm[id] >= 0 and systm[id] <= 5:
-            d = abs(ref[id] - systm[id])
-            if debug:
-                logging.info(f"d: {d}")
-            if abs(0 - systm[id]) > abs(maxVal - systm[id]):
-                dmax = abs(0 - systm[id])
-            else:
-                dmax = abs(maxVal - systm[id])
-        else:
-            logging.info(f"{id} not in system answers!!!")
-            d = maxVal
-            dmax = maxVal
-        if debug:
-            logging.info(f"dmax: {dmax}")
-        dsum += 1 - d / dmax
-        if debug:
-            logging.info(f"dsum: {dsum}")
-    edrm = dsum / len(ref)
-    return edrm
-
-
-def SpMnCorr(ref, systm, alpha=0.05):
-    r = [v for k, v in sorted(ref.items())]
-    s = [v for k, v in sorted(systm.items())]
-
-    if len(r) == len(s):
-        c, p = stats.spearmanr(r, s)
-        if p > alpha:
-            logging.info("Spearman Correlation: reference and system result are NOT correlated")
-        else:
-            logging.info("Spearman Correlation: reference and system result are correlated")
-        return [c, p]
-    else:
-        return ["error", "error"]
-
-
-def scores(identifiers, references, predictions):
-    """The scores of a run, from the similarity scores of the examples and their identifiers."""
-    predictions = {id: p for id, p in zip(identifiers, predictions)}
-    labels = {id: p for id, p in zip(identifiers, references)}
-
-    edrm = EDRM(labels, predictions)
-    logging.info(f">> EDRM: {edrm}")
-
-    coeff, p = SpMnCorr(labels, predictions)
-    logging.info(f">> Spearman Correlation: {coeff} ({p})")
-
-    return {
-        "EDRM": float(edrm),
-        "spearman_correlation_coef": float(coeff),
-        "spearman_correlation_p": float(p),
-    }
+    return similarity.validation(labels, predictions)
 
 
 class Task(base.Task):
@@ -116,7 +55,7 @@ class Task(base.Task):
         if identifiers is None:
             identifiers = range(len(references))
         # The numbers of a run have 32 bits: its scores are computed with them
-        return scores(list(identifiers), np.asarray(references, dtype=np.float32), np.asarray(predictions, dtype=np.float32))
+        return similarity.scores(list(identifiers), np.asarray(references, dtype=np.float32), np.asarray(predictions, dtype=np.float32))
 
     def train(self):
         run = training.start(self.dataset, task=self)
@@ -145,7 +84,7 @@ class Task(base.Task):
             split.set_format("torch")
         dataset_test_ids = list(dataset["test"]["id"])
 
-        training_args = training.training_arguments(run, "rmse")
+        training_args = training.training_arguments(run, registry.SIMILARITY.checkpoint)
 
         trainer = training.create_trainer(model, training_args, dataset_train, dataset_val, tokenizer, compute_metrics)
 
@@ -158,7 +97,7 @@ class Task(base.Task):
         training.save_results(
             run,
             trainer,
-            metrics=scores(dataset_test_ids, _labels, _predictions),
+            metrics=similarity.scores(dataset_test_ids, _labels, _predictions),
             identifiers=dataset_test_ids,
             real_labels=_labels.tolist(),
             system_predictions=[p for p in _predictions.tolist()],

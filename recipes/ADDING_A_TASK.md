@@ -28,7 +28,7 @@ The code that trains and evaluates is in the package, [drbenchmark/task/](../drb
 | A similarity score for two sentences | `regression`                   | the two columns of the sentences, the column of the score               | `id`, the two sentences and a score between 0 and 5                                                            | `regr`          |
 
 - A dataset has three splits: `train`, `validation` and `test`. Its classes are `ClassLabel` features: their names are the ones a model is saved with.
-- **The name of a task says its kind.** A name is `<recipe>-<task>`, with one hyphen: `mycorpus-cls`. The recipe is the name of its directory. The tools choose the scores of a task from what follows the hyphen (`scores_of` in [collect-and-average-scores](../drbenchmark/tools/scores/collect_and_average_scores.py)): it has to have `pos`, `ner`, `cls`, `regr` or `mcqa`.
+- **The name of a task says its kind.** A name is `<recipe>-<task>`, with one hyphen: `mycorpus-cls`. The recipe is the name of its directory. The scores that are kept of a run, the ones of the table of the benchmark and the score that chooses its checkpoint are the ones of the kind of its task, which is read after the hyphen (`kind_of` in [drbenchmark/metrics/registry.py](../drbenchmark/metrics/registry.py)): it has to have `pos`, `ner`, `cls`, `regr` or `mcqa`.
 - A task of another kind has a class of its own in its script, as the question answering task of [FrenchMedMCQA](./frenchmedmcqa/scripts/mcqa.py), which changes the classes and the scores of a classification.
 
 ## 2. Write the script and the YAML file

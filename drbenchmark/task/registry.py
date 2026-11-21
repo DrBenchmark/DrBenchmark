@@ -5,7 +5,9 @@ file in `recipes/<recipe>/yaml/`.
 """
 
 import collections
+import importlib.util
 import os
+import re
 import sys
 
 from .. import paths
@@ -81,3 +83,20 @@ def command(task, model, options=()):
 def script_of(task):
     """Path of the script of a task."""
     return os.path.join(scripts_dir(task), TASKS[task].name)
+
+
+def load_script(script):
+    """The task that a script of a recipe defines, in a line `TASK = ...`: what is specific to it, to train and to predict.
+
+    The script loads the libraries that train. A script without such a line gives an `AttributeError`.
+    """
+    name = "drbenchmark_task_" + re.sub(r"\W", "_", os.path.relpath(script, paths.RECIPES_DIR))
+    spec = importlib.util.spec_from_file_location(name, script)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.TASK
+
+
+def load(task):
+    """The task of the benchmark that has this name, as its script defines it."""
+    return load_script(script_of(task))

@@ -6,6 +6,7 @@ import os
 from glob import glob
 
 from .. import paths
+from ..metrics import registry
 
 
 # ---------------------------------------------------------------------------------------------
@@ -43,7 +44,8 @@ def read_run(path):
     validation = results.get("validation") or {}
     metric = validation.get("metric")
     # The error of a similarity score is the only score of the benchmark that is better when it is lower
-    lower_is_better = metric == "rmse" if metric else any("eval_rmse" in entry for entry in state.get("log_history") or [])
+    lowest = registry.LOWER_IS_BETTER
+    lower_is_better = metric in lowest if metric else any(f"eval_{name}" in entry for name in lowest for entry in state.get("log_history") or [])
 
     model_dir, missing = None, None
     if results.get("model_name") is None:

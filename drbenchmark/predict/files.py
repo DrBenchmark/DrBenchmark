@@ -181,18 +181,3 @@ def write_predictions(file, model, read, predictions, references=None):
             else:
                 row.append(as_text(example[column], " " if task.inputs.get(column) == "words" else "|"))
         writer.writerow(row + [as_text(prediction)])
-
-
-def scores_as_text(metrics, labels):
-    """The scores of an evaluation: the ones of the whole, then the ones of each class."""
-    lines, details = [], []
-    for name, value in metrics.items():
-        if isinstance(value, dict):
-            # The classes of a classification are written by their numbers
-            name = labels[int(name)] if name.isdigit() and int(name) < len(labels) else name
-            details.append(f"  {name}: " + ", ".join(
-                f"{key} {score:.4f}" if isinstance(score, float) and key not in ("support", "number") else f"{key} {score:g}"
-                for key, score in value.items()))
-        elif isinstance(value, (int, float)):
-            lines.append(f"{name}: {value:.4f}")
-    return "\n".join(lines + details)

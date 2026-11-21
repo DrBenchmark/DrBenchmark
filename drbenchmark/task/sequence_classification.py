@@ -10,28 +10,14 @@ import logging
 
 import numpy as np
 from transformers import AutoTokenizer, AutoModelForSequenceClassification
-from sklearn.metrics import precision_recall_fscore_support, accuracy_score, classification_report
 
 from . import base
+from ..metrics import classification, registry
 from ..train import trainer as training
 
 
 def compute_metrics(pred):
-    labels = pred.label_ids
-    preds = pred.predictions.argmax(-1)
-    precision, recall, f1, _ = precision_recall_fscore_support(labels, preds, average='weighted', zero_division=.0)
-    acc = accuracy_score(labels, preds)
-    return {
-        'accuracy': acc,
-        'f1': f1,
-        'precision': precision,
-        'recall': recall
-    }
-
-
-def scores(references, predictions):
-    """The scores of a run, from the classes of the examples given by their numbers."""
-    return classification_report(references, predictions, zero_division=.0, output_dict=True)
+    return classification.validation(pred.label_ids, pred.predictions.argmax(-1))
 
 
 class Task(base.Task):
@@ -75,19 +61,12 @@ class Task(base.Task):
         return base.name_of(example[self.label_column], base.class_names(features, self.label_column) or labels)
 
     def metrics(self, references, predictions, labels, identifiers=None):
-        return scores([labels.index(reference) for reference in references], [labels.index(prediction) for prediction in predictions])
+        return classification.scores([labels.index(reference) for reference in references], [labels.index(prediction) for prediction in predictions])
 
     def results(self, references, predictions, labels):
         """What a run writes, from the classes of the test set given by their numbers: its scores, the references and the predictions."""
-        logging.info(classification_report(
-            references,
-            predictions,
-            digits=4,
-            labels=range(len(labels)),
-            target_names=labels,
-            zero_division=.0
-        ))
-        return scores(references, predictions), references.tolist(), predictions.tolist()
+        logging.info(classification.report(references, predictions, labels))
+        return classification.scores(references, predictions), references.tolist(), predictions.tolist()
 
     def train(self):
         run = training.start(self.dataset, task=self)
@@ -120,7 +99,7 @@ class Task(base.Task):
         for split in (dataset_train, dataset_val, dataset_test):
             split.set_format("torch")
 
-        training_args = training.training_arguments(run, "accuracy")
+        training_args = training.training_arguments(run, registry.CLASSIFICATION.checkpoint)
 
         trainer = training.create_trainer(model, training_args, dataset_train, dataset_val, tokenizer, compute_metrics)
 

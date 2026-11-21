@@ -2,6 +2,7 @@
 
 import importlib.util
 import json
+import math
 import os
 import re
 import shlex
@@ -257,3 +258,23 @@ class Runs:
 
     def model_dir(self, path):
         return path.parent.parent / "save_models" / f"{path.stem}_best_model"
+
+
+def close(first, second):
+    """Whether two predictions, or two sets of scores, are the same: the numbers of a model depend on how it is run."""
+    if isinstance(first, dict):
+        return set(first) == set(second) and all(close(first[key], second[key]) for key in first)
+    if isinstance(first, (list, tuple)):
+        return len(first) == len(second) and all(close(a, b) for a, b in zip(first, second))
+    if isinstance(first, float) or isinstance(second, float):
+        return (math.isnan(first) and math.isnan(second)) or math.isclose(first, second, rel_tol=1e-3, abs_tol=1e-3)
+    return first == second
+
+
+def named(task, predictions, labels):
+    """The predictions that a run wrote, in the form of the ones of `drbenchmark.predict`: the classes by their names."""
+    if task.kind != "cls":
+        return predictions
+    if isinstance(predictions[0], list):
+        return [[label for label, value in zip(labels, vector) if value] for vector in predictions]
+    return [labels[index] for index in predictions]

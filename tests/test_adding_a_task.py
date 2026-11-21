@@ -16,6 +16,8 @@ import yaml
 import synthetic
 from helpers import ALL_TASKS, PACKAGE, RECIPE_NAMES, RECIPES, REPO, TASKS, TEMPLATE, Task, copy_package, python_m, read_json, run_command, run_tool
 
+from drbenchmark.metrics import registry as metrics_registry
+
 GUIDE = RECIPES / "ADDING_A_TASK.md"
 # The task that the guide adds: its line of the table of the tasks
 LINE_OF_THE_TABLE = "    'mycorpus-cls': Script('cls.py', 'cls.yaml'),\n"
@@ -101,7 +103,7 @@ def test_guide_names_what_exists():
     named = {
         "drbenchmark/task/registry.py": ["TASKS = {", "Script("],
         "drbenchmark/train/arguments.py": ["subset2task_detail = {"],
-        "drbenchmark/tools/scores/collect_and_average_scores.py": ["def scores_of("],
+        "drbenchmark/metrics/registry.py": ["def kind_of("],
         "drbenchmark/corpus/registry.py": ["CORPORA = ["],
         "tests/synthetic.py": ["def build_all("],
         "drbenchmark/tools/scores/build_excel_table_of_scores.py": ["order = [", "dataset2pretty = {"],
@@ -115,7 +117,7 @@ def test_guide_names_what_exists():
     for module in ("token_classification", "sequence_classification", "multi_label_classification", "regression"):
         assert f"`{module}`" in guide and (PACKAGE / "task" / f"{module}.py").is_file()
     # The names of tasks that the tools know
-    kinds = set(re.findall(r'"(\w+)" in task\b', (PACKAGE / "tools" / "scores" / "collect_and_average_scores.py").read_text()))
+    kinds = {word for kind in metrics_registry.KINDS for word in kind.words}
     assert kinds == {"ner", "pos", "cls", "mcqa", "regr"} == {task.kind for task in ALL_TASKS}
     assert all(f"`{kind}`" in guide for kind in kinds)
 

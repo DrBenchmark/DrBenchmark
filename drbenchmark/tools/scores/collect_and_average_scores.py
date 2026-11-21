@@ -24,6 +24,7 @@ from collections import Counter, defaultdict
 
 from ...model.store import models_to_evaluate
 from ... import paths
+from ...metrics import registry
 
 try:
     from tqdm import tqdm
@@ -89,19 +90,6 @@ def name_of_model(hyperparameters, hub_names):
         # dr-bert_drbert-7gb -> dr-bert/drbert-7gb
         name = '/'.join(name[len(LOCAL_MODELS):].split('_', 1))
     return hub_names.get(local_copy(name), name)
-
-
-def scores_of(task, metrics):
-    """Scores of a run that are kept for its kind of task: {name in the results: score}."""
-    if "ner" in task or "pos" in task:
-        return {"overall_f1": metrics["overall_f1"], "overall_accuracy": metrics["overall_accuracy"]}
-    if "cls" in task:
-        return {"macro_f1": metrics["macro avg"]["f1-score"], "weighted_f1": metrics["weighted avg"]["f1-score"]}
-    if "mcqa" in task:
-        return {"hamming_score": metrics["hamming_score"], "exact_match": metrics["exact_match"]}
-    if "regr" in task:
-        return {"edrm": metrics["EDRM"], "spearman_correlation_coef": metrics["spearman_correlation_coef"]}
-    return {}
 
 
 def normalise(value):
@@ -257,7 +245,7 @@ def main():
             data = json.load(f_json)
 
         hyperparameters = data['hyperparameters']
-        scores = scores_of(hyperparameters['task'].split('-')[1], data["metrics"])
+        scores = registry.scores_of(hyperparameters['task'], data["metrics"])
         read.append((file_path, hyperparameters, scores, configuration(data)))
         environments.append(data.get("environment") or {})
 

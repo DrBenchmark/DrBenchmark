@@ -8,7 +8,6 @@ ones marked `e2e` use the models that the recipes keep after a training on synth
 import csv
 import io
 import json
-import math
 import os
 import re
 import shutil
@@ -19,7 +18,7 @@ import types
 import pytest
 
 import synthetic
-from helpers import ALL_TASKS, RECIPES, REPO, Runs, Task, copy_package, environ_of, python_m, read_json, run_tool
+from helpers import ALL_TASKS, RECIPES, REPO, Runs, Task, close, copy_package, environ_of, named, python_m, read_json, run_tool
 
 from drbenchmark import paths as package_paths
 from drbenchmark.train import run as run_module
@@ -714,26 +713,6 @@ def the_test_set(task, data):
     from datasets import load_from_disk
 
     return load_from_disk(str(data / task.recipe / f"local_hf_{task.subset}"))["test"]
-
-
-def close(first, second):
-    """Whether two predictions, or two sets of scores, are the same: the numbers of a model depend on how it is run."""
-    if isinstance(first, dict):
-        return set(first) == set(second) and all(close(first[key], second[key]) for key in first)
-    if isinstance(first, (list, tuple)):
-        return len(first) == len(second) and all(close(a, b) for a, b in zip(first, second))
-    if isinstance(first, float) or isinstance(second, float):
-        return (math.isnan(first) and math.isnan(second)) or math.isclose(first, second, rel_tol=1e-3, abs_tol=1e-3)
-    return first == second
-
-
-def named(task, predictions, labels):
-    """The predictions that a run wrote, in the form of the ones of `drbenchmark.predict`: the classes by their names."""
-    if task.kind != "cls":
-        return predictions
-    if isinstance(predictions[0], list):
-        return [[label for label, value in zip(labels, vector) if value] for vector in predictions]
-    return [labels[index] for index in predictions]
 
 
 @pytest.mark.e2e

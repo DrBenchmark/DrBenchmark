@@ -3,12 +3,12 @@
 The libraries that predict are only loaded when a model is: listing the runs does not need them.
 """
 
-import importlib.util
 import json
 import os
 import re
 
 from .. import paths
+from ..metrics import registry as metrics_registry
 from ..task import registry
 from ..train.run import DESCRIPTION
 from ..train.runs import best_run, read_runs
@@ -34,13 +34,6 @@ class PredictError(Exception):
 def split_words(text):
     """The words of a sentence that is typed as a text."""
     return WORD.findall(text)
-
-
-def load_module(name, path):
-    spec = importlib.util.spec_from_file_location(name, path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
 
 
 def script_of(task):
@@ -69,24 +62,16 @@ def script_for(description):
 
 def load_task(script):
     """The task that a script of a recipe defines: what is specific to it, to train and to predict."""
-    name = "drbenchmark_task_" + re.sub(r"\W", "_", os.path.relpath(script, paths.RECIPES_DIR))
-    module = load_module(name, script)
-    if not hasattr(module, "TASK"):
+    try:
+        return registry.load_script(script)
+    except AttributeError:
         raise PredictError(f"{script} does not define its task: a line `TASK = ...`, as the scripts of recipes/ do")
-    return module.TASK
 
 
 def main_scores(metrics):
-    """The scores of a run that the tables of the benchmark show: {name: score}."""
-    if "overall_f1" in metrics:
-        return {"f1": metrics["overall_f1"], "accuracy": metrics["overall_accuracy"]}
-    if "macro avg" in metrics:
-        return {"macro_f1": metrics["macro avg"]["f1-score"], "weighted_f1": metrics["weighted avg"]["f1-score"]}
-    if "hamming_score" in metrics:
-        return {"hamming": metrics["hamming_score"], "exact_match": metrics["exact_match"]}
-    if "EDRM" in metrics:
-        return {"edrm": metrics["EDRM"], "spearman": metrics["spearman_correlation_coef"]}
-    return {name: value for name, value in metrics.items() if isinstance(value, float)}
+    """The scores of a run that are kept for its kind of task: {name: score}."""
+    scores = metrics_registry.shown_scores(metrics)
+    return scores if scores is not None else {name: value for name, value in metrics.items() if isinstance(value, float)}
 
 
 def number(value):

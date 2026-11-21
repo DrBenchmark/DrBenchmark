@@ -30,7 +30,7 @@ ALREADY_COMPUTED, COMPUTED = "already computed", "computed"
 
 
 # The libraries whose version is written in the results of a run: the ones that train and evaluate
-LIBRARIES = ("torch", "transformers", "tokenizers", "datasets", "accelerate", "evaluate", "numpy", "scipy", "scikit-learn", "seqeval")
+LIBRARIES = ("torch", "transformers", "tokenizers", "datasets", "accelerate", "numpy", "scipy", "scikit-learn", "seqeval")
 
 
 # The file, next to a model that a run kept, which says what the model is: `drbenchmark.predict` reads it

@@ -15,9 +15,9 @@ import logging
 import torch
 import numpy as np
 from transformers import AutoTokenizer, AutoModelForSequenceClassification
-from sklearn.metrics import f1_score, roc_auc_score, accuracy_score, classification_report
 
 from . import base
+from ..metrics import multi_label, registry
 from ..train import trainer as training
 
 THRESHOLD_VALUE = 0.70
@@ -34,34 +34,9 @@ def toLogits(predictions, threshold=THRESHOLD_VALUE):
     return y_pred
 
 
-def multi_label_metrics(predictions, labels, threshold=THRESHOLD_VALUE):
-
-    y_pred = toLogits(predictions, threshold)
-    y_true = labels
-
-    f1_macro_average = f1_score(y_true=y_true, y_pred=y_pred, average='macro', zero_division=.0)
-    f1_micro_average = f1_score(y_true=y_true, y_pred=y_pred, average='micro', zero_division=.0)
-    f1_weighted_average = f1_score(y_true=y_true, y_pred=y_pred, average='weighted', zero_division=.0)
-    roc_auc = roc_auc_score(y_true, y_pred, average='micro')
-    accuracy = accuracy_score(y_true, y_pred)
-
-    metrics = {'f1_macro': f1_macro_average, 'f1_micro': f1_micro_average, 'f1_weighted': f1_weighted_average, 'accuracy': accuracy, 'roc': roc_auc}
-
-    return metrics
-
-
 def compute_metrics(p):
     preds = p.predictions[0] if isinstance(p.predictions, tuple) else p.predictions
-    result = multi_label_metrics(
-        predictions=preds,
-        labels=p.label_ids
-    )
-    return result
-
-
-def scores(references, predictions):
-    """The scores of a run, from the labels of the examples given as vectors of 0 and 1."""
-    return classification_report(references, predictions, zero_division=.0, output_dict=True)
+    return multi_label.validation(p.label_ids, toLogits(preds, THRESHOLD_VALUE))
 
 
 class Task(base.Task):
@@ -101,7 +76,7 @@ class Task(base.Task):
         def vectors(examples):
             return np.array([[float(label in example) for label in labels] for example in examples])
 
-        return scores(vectors(references), vectors(predictions))
+        return multi_label.scores(vectors(references), vectors(predictions))
 
     def train(self):
         text_column = self.text_column
@@ -128,7 +103,7 @@ class Task(base.Task):
         for split in (dataset_train, dataset_val, dataset_test):
             split.set_format("torch")
 
-        training_args = training.training_arguments(run, "f1_weighted")
+        training_args = training.training_arguments(run, registry.MULTI_LABEL_CLASSIFICATION.checkpoint)
 
         trainer = training.create_trainer(model, training_args, dataset_train, dataset_val, tokenizer, compute_metrics)
 
@@ -140,16 +115,13 @@ class Task(base.Task):
 
         predictions = toLogits(predictions, THRESHOLD_VALUE)
 
-        metrics = multi_label_metrics(predictions, labels, THRESHOLD_VALUE)
-        logging.info(metrics)
-
-        cr = classification_report(labels, predictions, labels=range(len(labels_list)), target_names=labels_list, digits=4, zero_division=.0)
-        logging.info(cr)
+        logging.info(multi_label.validation(labels, predictions))
+        logging.info(multi_label.report(labels, predictions, labels_list))
 
         training.save_results(
             run,
             trainer,
-            metrics=scores(labels, predictions),
+            metrics=multi_label.scores(labels, predictions),
             identifiers=list(dataset["test"]["id"]),
             real_labels=labels.tolist(),
             system_predictions=predictions.tolist(),

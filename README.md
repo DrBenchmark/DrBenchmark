@@ -123,6 +123,8 @@ Une [femme de 44 ans]/LIVB était hospitalisée pour une [toux sèche]/DISO .
 
 The predictions of `--input` are written on the standard output, or in the file of `--output`: in the CoNLL format for the tasks that label words (the word, then its label), in CSV for the other ones (the columns that were read, then `prediction`). `--evaluate` prints the scores of the task: the ones a run computes on its test set, for the whole corpus then for each class. With `--output`, it also writes its predictions, next to what was expected.
 
+**Predictions of another system**: `python -m drbenchmark.metrics.cli --task cas-pos --predictions predicted.conll --references annotated.conll` scores predictions that are in a file with the scores of a task, without any model: the two files are the ones that `--evaluate` reads and that `--output` writes. The scores of each kind of task, the ones of the table of the benchmark and the one that chooses the checkpoint of a run are in [drbenchmark/metrics/registry.py](./drbenchmark/metrics/registry.py).
+
 **Which models are kept**: a model of the size of BERT base takes about 440 MB, and every run keeps one.
 
 - `--keep_model false`, given to the command that trains or to a launcher, does not keep the model of a run: only its results stay. It is the same run, with the same name: to get its model later, remove its results file and run it again.

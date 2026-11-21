@@ -1,0 +1,372 @@
+"""Tests of `drbenchmark.metrics`: the scores of the tasks, what each kind of task does with them, and the command that scores a file.
+
+The last tests give the command the predictions that runs wrote: its scores are the ones of the runs.
+"""
+
+import csv
+import json
+
+import pytest
+
+from helpers import ALL_TASKS, REPO, close, named, python_m
+
+from drbenchmark.metrics import as_text, registry
+from drbenchmark.tools.scores import build_excel_table_of_scores
+
+GOLD = [["B-DISO", "I-DISO", "O"], ["O", "B-LIVB"]]
+PREDICTED = [["B-DISO", "O", "O"], ["O", "B-LIVB"]]
+
+
+def task_ids(task):
+    return task.name
+
+
+# ---------------------------------------------------------------------------------------------
+# The scores
+# ---------------------------------------------------------------------------------------------
+
+def test_scores_of_the_labels_of_words():
+    """An entity is found when its words and its type are: `toux sèche` is not, `patient` is."""
+    from drbenchmark.metrics import seqeval
+
+    scores = seqeval.scores(GOLD, PREDICTED)
+    assert scores == {
+        "DISO": {"precision": 0.0, "recall": 0.0, "f1": 0.0, "number": 1},
+        "LIVB": {"precision": 1.0, "recall": 1.0, "f1": 1.0, "number": 1},
+        "overall_precision": 0.5, "overall_recall": 0.5, "overall_f1": 0.5, "overall_accuracy": 0.8,
+    }
+    assert seqeval.macro_f1(scores) == 0.5
+    # Sentences without any entity: no type to average
+    assert seqeval.macro_f1(seqeval.scores([["O", "O"]], [["O", "O"]])) == 0.0
+    assert seqeval.scores(GOLD, GOLD)["overall_f1"] == 1.0
+
+
+def test_scores_of_classes():
+    from drbenchmark.metrics import classification
+
+    references, predictions = [0, 1, 1, 2], [0, 1, 0, 2]
+    assert classification.validation(references, predictions) == {
+        "accuracy": 0.75, "f1": pytest.approx(0.75), "precision": pytest.approx(0.875), "recall": 0.75,
+    }
+    scores = classification.scores(references, predictions)
+    assert set(scores) == {"0", "1", "2", "accuracy", "macro avg", "weighted avg"}
+    assert scores["1"] == {"precision": 1.0, "recall": 0.5, "f1-score": pytest.approx(2 / 3), "support": 2.0}
+    assert scores["weighted avg"]["f1-score"] == pytest.approx(0.75)
+    assert "second" in classification.report(references, predictions, ["first", "second", "third"])
+
+
+def test_scores_of_several_labels():
+    from drbenchmark.metrics import multi_label
+
+    references, predictions = [[1, 0], [1, 1], [0, 1]], [[1, 0], [0, 1], [0, 1]]
+    scores = multi_label.validation(references, predictions)
+    assert set(scores) == {"f1_macro", "f1_micro", "f1_weighted", "accuracy", "roc"}
+    # The first label is found once out of twice, the second one always: 2/3 and 1
+    assert scores["f1_macro"] == pytest.approx((2 / 3 + 1) / 2) and scores["accuracy"] == pytest.approx(2 / 3)
+    assert multi_label.scores(references, predictions)["0"]["recall"] == 0.5
+
+
+def test_scores_of_similarity():
+    from drbenchmark.metrics import similarity
+
+    assert similarity.edrm({"a": 0.0, "b": 5.0}, {"a": 0.0, "b": 5.0}) == 1.0
+    # The farthest score that could be given to `a` is the one that is given: nothing for it
+    assert similarity.edrm({"a": 0.0, "b": 5.0}, {"a": 5.0, "b": 5.0}) == 0.5
+    assert similarity.edrm({"a": 1.0, "b": 5.0}, {"a": 2.0, "b": 5.0}) == pytest.approx((1 - 1 / 3 + 1) / 2)
+    # A score out of the scale, or an example without a score, counts for nothing
+    assert similarity.edrm({"a": 0.0, "b": 5.0}, {"a": 7.0, "b": 5.0}) == similarity.edrm({"a": 0.0, "b": 5.0}, {"b": 5.0}) == 0.5
+
+    coefficient, p_value = similarity.spearman_correlation({"a": 0.0, "b": 2.5, "c": 5.0}, {"a": 1.0, "b": 2.0, "c": 4.0})
+    assert coefficient == pytest.approx(1.0) and p_value == pytest.approx(0.0)
+    assert similarity.spearman_correlation({"a": 0.0}, {}) == ["error", "error"]
+    assert similarity.validation([0.0, 4.0], [0.0, 2.0]) == {"rmse": pytest.approx(2 ** 0.5)}
+
+    scores = similarity.scores(["a", "b", "c"], [0.0, 2.5, 5.0], [5.0, 2.5, 0.0])
+    assert set(scores) == {"EDRM", "spearman_correlation_coef", "spearman_correlation_p"}
+    assert scores["spearman_correlation_coef"] == pytest.approx(-1.0) and scores["EDRM"] == pytest.approx(1 / 3)
+
+
+def test_scores_of_several_right_answers():
+    from drbenchmark.metrics import multiple_choice
+
+    assert multiple_choice.hamming(["a", "b"], ["a"]) == 0.5
+    assert multiple_choice.hamming(["a"], ["b"]) == 0.0
+    assert multiple_choice.exact_match(["ab", "c"], ["ba", "d"]) == 0.5
+    assert multiple_choice.scores(["a", "bc", "e"], ["ab", "bc", "d"]) == {"hamming_score": 0.5, "exact_match": pytest.approx(1 / 3)}
+
+
+def test_scores_are_printed_for_the_whole_then_for_each_class():
+    scores = {"accuracy": 0.75, "0": {"precision": 1.0, "support": 2.0}, "macro avg": {"f1-score": 0.5}, "overall_f1": 0.25, "DISO": {"f1": 0.5, "number": 3}}
+    assert as_text(scores, ["negation", "neutral"]).splitlines() == [
+        "accuracy: 0.7500", "overall_f1: 0.2500",
+        "  negation: precision 1.0000, support 2", "  macro avg: f1-score 0.5000", "  DISO: f1 0.5000, number 3",
+    ]
+
+
+# ---------------------------------------------------------------------------------------------
+# What each kind of task does with its scores
+# ---------------------------------------------------------------------------------------------
+
+KINDS = {"pos": registry.TOKEN_CLASSIFICATION, "ner": registry.TOKEN_CLASSIFICATION, "cls": registry.CLASSIFICATION,
+         "mcqa": registry.MULTIPLE_CHOICE, "regr": registry.SIMILARITY}
+# What a run of each kind writes, with the scores that are not kept
+METRICS = {
+    "ner": {"DISO": {"f1": 0.5}, "overall_precision": 0.1, "overall_recall": 0.2, "overall_f1": 0.3, "overall_accuracy": 0.4},
+    "cls": {"0": {"f1-score": 0.9}, "accuracy": 0.5, "macro avg": {"f1-score": 0.6}, "weighted avg": {"f1-score": 0.7}},
+    "mcqa": {"hamming_score": 0.25, "exact_match": 0.125},
+    "regr": {"EDRM": 0.75, "spearman_correlation_coef": 0.5, "spearman_correlation_p": 0.01},
+}
+KEPT = {
+    "ner": ({"overall_f1": 0.3, "overall_accuracy": 0.4}, {"f1": 0.3, "accuracy": 0.4}),
+    "cls": ({"macro_f1": 0.6, "weighted_f1": 0.7}, {"macro_f1": 0.6, "weighted_f1": 0.7}),
+    "mcqa": ({"hamming_score": 0.25, "exact_match": 0.125}, {"hamming": 0.25, "exact_match": 0.125}),
+    "regr": ({"edrm": 0.75, "spearman_correlation_coef": 0.5}, {"edrm": 0.75, "spearman": 0.5}),
+}
+
+
+@pytest.mark.parametrize("task", ALL_TASKS, ids=task_ids)
+def test_name_of_a_task_says_its_kind(task):
+    assert registry.kind_of(task.name) is KINDS[task.kind] is registry.kind_of(task.name.split("-")[1])
+
+
+def test_task_whose_name_does_not_say_its_kind_has_no_score():
+    assert registry.kind_of("corpus-something") is None
+    assert registry.scores_of("corpus-something", METRICS["ner"]) == {}
+
+
+@pytest.mark.parametrize("kind", sorted(METRICS))
+def test_scores_that_are_kept_of_a_run(kind):
+    collected, shown = KEPT[kind]
+    assert registry.scores_of(f"corpus-{kind}_of_something", METRICS[kind]) == collected
+    assert list(registry.scores_of(f"corpus-{kind}", METRICS[kind])) == list(collected)
+    # Listed with the runs, from the metrics alone
+    assert registry.shown_scores(METRICS[kind]) == shown and list(registry.shown_scores(METRICS[kind])) == list(shown)
+    assert registry.shown_scores({"something": 0.5}) is None
+    # The scores of the table are among the ones that are kept
+    assert set(KINDS[kind].table) <= set(collected) and KINDS[kind].table
+
+
+def test_table_of_the_benchmark_has_the_scores_of_the_registry():
+    """A row of the table is a score of a task, for each task but DEFT-2019: the ones that the registry gives to its kind."""
+    rows = {}
+    for corpus, detail, metric in build_excel_table_of_scores.order:
+        # In the table, `mcls` is a classification with several labels
+        rows.setdefault((corpus, detail.replace("mcls", "cls")), []).append(metric)
+    expected = {(task.recipe, task.name.split("-")[1]): list(registry.kind_of(task.name).table) for task in ALL_TASKS if task.recipe != "deft2019"}
+    assert rows == expected
+    assert set(build_excel_table_of_scores.metric2pretty) == {name for kind in registry.KINDS for name in kind.table}
+
+
+def test_score_that_chooses_the_checkpoint():
+    from drbenchmark.task import token_classification
+
+    assert token_classification.Task(dataset="DrBenchmark/Corpus").metric_for_best_model == registry.TOKEN_CLASSIFICATION.checkpoint == "f1"
+    assert (registry.CLASSIFICATION.checkpoint, registry.MULTI_LABEL_CLASSIFICATION.checkpoint) == ("accuracy", "f1_weighted")
+    assert registry.MULTI_LABEL_CLASSIFICATION.scores == registry.CLASSIFICATION.scores
+    # The error of a similarity score: the lowest one is the best one
+    assert registry.SIMILARITY.checkpoint == "rmse" and registry.LOWER_IS_BETTER == {"rmse"}
+
+
+@pytest.mark.e2e
+@pytest.mark.parametrize("task", ALL_TASKS, ids=task_ids)
+def test_run_says_which_score_chose_its_checkpoint(task, run_recipe, tiny_bert):
+    """The score of the kind of the task, or the one that the script of the task names."""
+    from drbenchmark.task import multi_label_classification, token_classification
+
+    result = run_recipe(task.name, tiny_bert).result
+    defined = registry_of_tasks().load(task.name)
+    if isinstance(defined, token_classification.Task):
+        expected = defined.metric_for_best_model
+    elif isinstance(defined, multi_label_classification.Task):
+        expected = registry.MULTI_LABEL_CLASSIFICATION.checkpoint
+    else:
+        expected = registry.kind_of(task.name).checkpoint
+    assert result["validation"]["metric"] == expected
+    assert f"eval_{expected}" in result["trainer_state"]["log_history"][0]
+
+
+def registry_of_tasks():
+    from drbenchmark.task import registry as tasks
+
+    return tasks
+
+
+# ---------------------------------------------------------------------------------------------
+# The command that scores a file
+# ---------------------------------------------------------------------------------------------
+
+def conll(sentences, *labels):
+    """A CoNLL file: the words of sentences, each followed by its label in each list of `labels`."""
+    lines = []
+    for number, words in enumerate(sentences):
+        lines += ["\t".join([word] + [of_sentences[number][position] for of_sentences in labels]) for position, word in enumerate(words)]
+        lines.append("")
+    return "\n".join(lines) + "\n"
+
+
+def table(path, rows, delimiter=","):
+    with open(path, "w", encoding="utf-8", newline="") as f:
+        csv.writer(f, delimiter=delimiter, lineterminator="\n").writerows(rows)
+    return path
+
+
+@pytest.fixture
+def score(capsys, monkeypatch):
+    """Run the command in this process: what it prints, or the message of what it cannot do."""
+    from drbenchmark.metrics import cli
+
+    def score(*arguments):
+        monkeypatch.setattr("sys.argv", ["cli", *(str(argument) for argument in arguments)])
+        try:
+            cli.main()
+        except cli.ScoreError as error:
+            return str(error)
+        return capsys.readouterr().out.splitlines()
+
+    return score
+
+
+WORDS = [["Une", "toux", "sèche"], ["Le", "patient"]]
+
+
+def test_labels_of_words_are_scored(score, tmp_path):
+    references, predictions = tmp_path / "annotated.conll", tmp_path / "predicted.conll"
+    references.write_text(conll(WORDS, GOLD), encoding="utf-8")
+    predictions.write_text(conll(WORDS, PREDICTED), encoding="utf-8")
+    assert score("--task", "quaero-ner_medline", "--predictions", predictions, "--references", references) == [
+        f"2 examples of {predictions}",
+        "overall_precision: 0.5000", "overall_recall: 0.5000", "overall_f1: 0.5000", "overall_accuracy: 0.8000",
+        "  DISO: precision 0.0000, recall 0.0000, f1 0.0000, number 1",
+        "  LIVB: precision 1.0000, recall 1.0000, f1 1.0000, number 1",
+    ]
+    # The fields of a line may be separated by spaces, and the name of the file may not say its format
+    spaces = tmp_path / "predicted.txt"
+    spaces.write_text(conll(WORDS, PREDICTED).replace("\t", " "), encoding="utf-8")
+    assert score("--task", "cas-pos", "--predictions", spaces, "--references", references, "--format", "conll")[1:5] == [
+        "overall_precision: 0.5000", "overall_recall: 0.5000", "overall_f1: 0.5000", "overall_accuracy: 0.8000",
+    ]
+
+
+def test_file_that_has_what_was_expected_and_what_is_predicted(score, tmp_path):
+    """The file that the command which predicts writes with `--evaluate --output`: the word, its reference and its prediction."""
+    both = tmp_path / "compared.conll"
+    both.write_text(conll(WORDS, GOLD, PREDICTED), encoding="utf-8")
+    assert score("--task", "quaero-ner_medline", "--predictions", both, "--references", both)[1:4] == [
+        "overall_precision: 0.5000", "overall_recall: 0.5000", "overall_f1: 0.5000",
+    ]
+
+
+@pytest.mark.parametrize("task_name, expected, predicted, lines", [
+    ("cas-cls", ["negation", "neutral", "neutral", "negation"], ["negation", "neutral", "negation", "negation"], ["accuracy: 0.7500"]),
+    ("morfitt-cls", ["cardiology", "cardiology|virology", ""], ["cardiology", "virology", ""], ["  cardiology: precision 1.0000, recall 0.5000, f1-score 0.6667, support 2"]),
+    ("clister-regr", ["0", "2.5", "5.0"], ["5", "2.5", "0.0"], ["EDRM: 0.3333", "spearman_correlation_coef: -1.0000"]),
+    ("frenchmedmcqa-mcqa", ["a", "bc", "e"], ["ab", "cb", "d"], ["hamming_score: 0.5000", "exact_match: 0.3333"]),
+])
+def test_answers_are_scored(task_name, expected, predicted, lines, score, tmp_path):
+    column = registry_of_tasks().load(task_name).reference_column
+    references = table(tmp_path / "annotated.csv", [["id", column]] + [[str(number), value] for number, value in enumerate(expected)])
+    predictions = table(tmp_path / "predicted.csv", [["id", "prediction"]] + [[str(number), value] for number, value in enumerate(predicted)])
+    printed = score("--task", task_name, "--predictions", predictions, "--references", references)
+    assert printed[0] == f"{len(expected)} examples of {predictions}" and all(line in printed for line in lines), printed
+
+    # One file with both columns, separated by tabulations, and a column of predictions that has another name
+    both = table(tmp_path / "both.tsv", [[column, "system"]] + [list(row) for row in zip(expected, predicted)], delimiter="\t")
+    assert score("--task", task_name, "--predictions", both, "--references", both, "--column", "system")[1:] == printed[1:]
+
+
+def test_what_cannot_be_scored_is_said(score, tmp_path):
+    references, predictions = tmp_path / "annotated.conll", tmp_path / "predicted.conll"
+    references.write_text(conll(WORDS, GOLD), encoding="utf-8")
+    task = ("--task", "quaero-ner_medline")
+
+    predictions.write_text(conll(WORDS[:1], PREDICTED[:1]), encoding="utf-8")
+    assert score(*task, "--predictions", predictions, "--references", references) \
+        == f"{predictions} has 1 sentences and {references} has 2: they are not the same examples"
+    predictions.write_text(conll([["Une", "toux", "grasse"], WORDS[1]], PREDICTED), encoding="utf-8")
+    assert score(*task, "--predictions", predictions, "--references", references).splitlines() \
+        == [f"Sentence 1: the words of {predictions} are not the ones of {references}", "  Une toux grasse", "  Une toux sèche"]
+    predictions.write_text("Une\n", encoding="utf-8")
+    assert score(*task, "--predictions", predictions, "--references", references).startswith(f"{predictions}, line 1: a word and its label are expected")
+
+    assert score(*task, "--predictions", tmp_path / "nothing.conll", "--references", references) == f"{tmp_path / 'nothing.conll'} does not exist"
+    assert score("--task", "quaero-nothing", "--predictions", references, "--references", references).startswith("quaero-nothing is not a task of the benchmark.")
+    # The format: the one of the task, for both files
+    answers = table(tmp_path / "answers.csv", [["label", "prediction"], ["negation", "neutral"]])
+    assert score(*task, "--predictions", answers, "--references", answers).startswith("The labels of words are read in CoNLL files")
+    assert score("--task", "cas-cls", "--predictions", references, "--references", references).startswith("The answers of this task are read in CSV or TSV files")
+    assert score("--task", "cas-cls", "--predictions", answers, "--references", references) \
+        == f"{answers} and {references} do not have the same format: conll and csv"
+    assert score("--task", "cas-cls", "--predictions", tmp_path / "answers", "--references", answers).endswith("does not exist")
+    unknown = tmp_path / "answers.data"
+    unknown.write_text("label,prediction\n", encoding="utf-8")
+    assert score("--task", "cas-cls", "--predictions", unknown, "--references", answers) == f"{unknown}: give the format of the file with --format, the end of its name does not say it"
+
+    # The columns, and the examples
+    assert score("--task", "cas-cls", "--predictions", answers, "--references", answers, "--column", "system") \
+        == f"{answers} has no column system: its first line names its columns, which are label, prediction"
+    longer = table(tmp_path / "longer.csv", [["label", "prediction"], ["negation", "neutral"], ["neutral", "neutral"]])
+    assert score("--task", "cas-cls", "--predictions", longer, "--references", answers) == f"{longer} has 2 examples and {answers} has 1: they are not the same examples"
+    first = table(tmp_path / "first.csv", [["id", "label", "prediction"], ["1", "negation", "neutral"]])
+    second = table(tmp_path / "second.csv", [["id", "label", "prediction"], ["2", "negation", "neutral"]])
+    assert score("--task", "cas-cls", "--predictions", first, "--references", second) \
+        == f"The examples of {first} are not the ones of {second}: their identifiers (id) differ"
+    empty = table(tmp_path / "empty.csv", [["label", "prediction"]])
+    assert score("--task", "cas-cls", "--predictions", empty, "--references", empty) == f"{empty} has no example"
+    scores = table(tmp_path / "scores.csv", [["label", "prediction"], ["2.5", "high"]])
+    assert score("--task", "clister-regr", "--predictions", scores, "--references", scores).startswith(f"{scores}, example 1: could not convert string to float")
+
+
+def test_command_ends_with_a_message(tmp_path):
+    """As a command: the scores on the standard output, or a message and the exit code 1, without the trace of the program."""
+    both = tmp_path / "compared.conll"
+    both.write_text(conll(WORDS, GOLD, PREDICTED), encoding="utf-8")
+    completed = python_m("drbenchmark.metrics.cli", "--task", "quaero-ner_medline", "--predictions", both, "--references", both, cwd=tmp_path)
+    assert completed.returncode == 0 and completed.stdout.splitlines()[:2] == [f"2 examples of {both}", "overall_precision: 0.5000"]
+
+    completed = python_m("drbenchmark.metrics.cli", "--task", "quaero-ner_medline", "--predictions", "nothing.conll", "--references", both, cwd=tmp_path)
+    assert (completed.returncode, completed.stdout) == (1, "") and completed.stderr.splitlines()[-1] == "nothing.conll does not exist"
+    assert "Traceback" not in completed.stderr
+    assert python_m("drbenchmark.metrics.cli", cwd=REPO).returncode == 2
+
+
+@pytest.mark.e2e
+@pytest.mark.parametrize("task", ALL_TASKS, ids=task_ids)
+def test_scores_of_the_predictions_of_a_run_are_the_ones_of_the_run(task, run_recipe, tiny_bert, score, tmp_path):
+    """The predictions that a run wrote for its test set, given to the command in two files: the scores are the ones that the run wrote."""
+    from drbenchmark.metrics import cli
+
+    result = run_recipe(task.name, tiny_bert).result
+    labels = [name for _, name in sorted((int(index), name) for index, name in read_labels(result).items())]
+    expected = named(task, result["predictions"]["real_labels"], labels)
+    predicted = named(task, result["predictions"]["system_predictions"], labels)
+    defined = registry_of_tasks().load(task.name)
+
+    if defined.word_labels:
+        words = [[f"word{position}" for position in range(len(sentence))] for sentence in expected]
+        references, predictions = tmp_path / "annotated.conll", tmp_path / "predicted.conll"
+        references.write_text(conll(words, expected), encoding="utf-8")
+        predictions.write_text(conll(words, predicted), encoding="utf-8")
+    else:
+        def written(value):
+            return "|".join(value) if isinstance(value, list) else repr(value) if isinstance(value, float) else value
+
+        identifiers = result["predictions"]["identifiers"]
+        references = table(tmp_path / "annotated.csv", [["id", defined.reference_column]] + [[identifier, written(value)] for identifier, value in zip(identifiers, expected)])
+        predictions = table(tmp_path / "predicted.csv", [["id", "prediction"]] + [[identifier, written(value)] for identifier, value in zip(identifiers, predicted)])
+
+    scores, names, examples = cli.scores(defined, str(predictions), str(references))
+    assert examples == len(expected)
+    scores = json.loads(json.dumps(scores, default=float))
+    if task.kind == "cls":
+        # The classes have the numbers of the ones of the files, by their names: the scores of a class are found by its name
+        scores = {(str(labels.index(names[int(key)])) if key.isdigit() else key): value for key, value in scores.items()}
+        of_the_run = {key: value for key, value in result["metrics"].items() if not key.isdigit() or key in scores}
+        assert close(scores, of_the_run)
+    else:
+        assert close(scores, result["metrics"])
+
+
+def read_labels(result):
+    """The names of the outputs of the model that a run kept: {number: name}."""
+    with open(f"{result['model_name']}/config.json", encoding="utf-8") as f:
+        return json.load(f)["id2label"]

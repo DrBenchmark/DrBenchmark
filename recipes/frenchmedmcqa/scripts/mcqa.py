@@ -4,7 +4,6 @@
 #            2023 Mickael Rouvier (Avignon University - LIA)
 # Apache 2.0
 
-import logging
 import sys
 from pathlib import Path
 
@@ -17,6 +16,7 @@ if __name__ == '__main__':
     # A run whose results exist stops here, before the libraries that train are loaded: it takes seconds
     arguments.stop_if_already_computed()
 
+from drbenchmark.metrics import multiple_choice  # noqa: E402
 from drbenchmark.task import base, sequence_classification  # noqa: E402
 
 LETTERS = ["a", "b", "c", "d", "e"]
@@ -31,20 +31,6 @@ LABELS = ["c", "a", "e", "d", "b", "be", "ae", "bc", "bd", "ab", "de", "cd", "ac
 def build_text(e, tokenizer):
     concatenated_choices = f" {tokenizer.sep_token} ".join([e[f"answer_{letter}"] for letter in LETTERS])
     return f"{tokenizer.cls_token} {e['question']} {tokenizer.sep_token} {concatenated_choices} {tokenizer.eos_token}"
-
-
-def compute_accuracy_exact_match(preds, refs):
-    exact_score = []
-    for p, r in zip(preds, refs):
-        exact_score.append(sorted(p) == sorted(r))
-    return sum(exact_score) / len(exact_score)
-
-
-def compute_accuracy_hamming(preds, refs):
-    corrects = [True for p in preds if p in refs]
-    corrects = sum(corrects)
-    total_refs = len(list(set(preds + refs)))
-    return corrects / total_refs
 
 
 class MultipleChoiceTask(sequence_classification.Task):
@@ -74,23 +60,7 @@ class MultipleChoiceTask(sequence_classification.Task):
         return labels.index(self.reference(example, labels, features))
 
     def metrics(self, references, predictions, labels, identifiers=None):
-        hamming_scores = [
-            compute_accuracy_hamming(sorted(list(prediction)), sorted(list(reference)))
-            for reference, prediction in zip(references, predictions)
-        ]
-
-        logging.info(">> Hamming Score")
-        hamming_score = sum(hamming_scores) / len(hamming_scores)
-        logging.info(hamming_score)
-
-        logging.info(">> Exact Match Ratio (EMR)")
-        exact_match = compute_accuracy_exact_match(references, predictions)
-        logging.info(exact_match)
-
-        return {
-            "hamming_score": float(hamming_score),
-            "exact_match": float(exact_match),
-        }
+        return multiple_choice.scores(references, predictions)
 
     def results(self, references, predictions, labels):
         y_true = [labels[index] for index in references]

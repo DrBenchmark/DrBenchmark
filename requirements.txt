@@ -13,9 +13,8 @@ transformers>=4.40,<5  # >4.40 for compatibility
 torch<3
 dill<0.4.1  # <0.4.1 because unsupported by datasets (and somehow I ended up with 0.4.1 which disabled dataset's caching) this dependency will need be be removed at some point
 datasets>=2.21,<6  # >2.21 for HF_HUB_OFFLINE
-evaluate>=0.4.1,<1
 scikit-learn>=1.4.2,<2  # 1.4 for root_mean_squared_error, 1.4.2 for NumPy 2, which pyarrow needs
-seqeval<2  # for drbenchmark/metrics/seqeval.py
+seqeval<2  # the scores of the tasks that label words
 accelerate>=0.26,<2  # why ?
 tensorboardX<3
 sacremoses<1  # for flaubert

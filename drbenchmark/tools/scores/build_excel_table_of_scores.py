@@ -53,23 +53,6 @@ metric2pretty = {
     'spearman_correlation_coef': 'Spearman',
 }
 
-task2metric = {
-    'cls': ('weighted_f1',),
-    'mcls': ('weighted_f1',),
-    'mcqa': ('hamming_score', 'exact_match'),
-    'pos': ('overall_f1',),
-    'regr': ('edrm', 'spearman_correlation_coef'),
-
-    'ner': ('overall_f1',),
-    'ner_clinical': ('overall_f1',),
-    'ner_emea': ('overall_f1',),
-    'ner_patents': ('overall_f1',),
-    'ner_medline': ('overall_f1',),
-    'ner_temporal': ('overall_f1',),
-    'ner_neg': ('overall_f1',),
-    'ner_spec': ('overall_f1',),
-}
-
 order = [
     ('cas', 'pos', 'overall_f1'),
     ('essai', 'pos', 'overall_f1'),
