@@ -38,6 +38,12 @@ def test_requirement_has_an_upper_bound(requirement):
     assert any(specifier.operator in ("<", "<=", "==", "~=") for specifier in requirement.specifier), requirement
 
 
+def test_library_that_the_package_asks_the_hub_with_has_a_lowest_version():
+    """`drbenchmark.model.store` calls it for the copies of the models: the lowest version that it works with is tested, not only the one that the other libraries allow."""
+    (requirement,) = [requirement for requirement in REQUIREMENTS if normalise(requirement.name) == "huggingface-hub"]
+    assert [specifier.operator for specifier in requirement.specifier if specifier.operator == ">="] == [">="]
+
+
 def test_constraints_are_exact_versions():
     for constraint in TESTED.values():
         (specifier,) = constraint.specifier

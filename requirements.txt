@@ -13,6 +13,9 @@ transformers>=4.40,<5  # >4.40 for compatibility
 torch<3
 dill<0.4.1  # <0.4.1 because unsupported by datasets (and somehow I ended up with 0.4.1 which disabled dataset's caching) this dependency will need be be removed at some point
 datasets>=2.21,<6  # >2.21 for HF_HUB_OFFLINE
+# The package asks the HuggingFace Hub itself for the files of the models that it copies (drbenchmark/model/store.py):
+# transformers and datasets install this library, but not a version that the copies were tested with
+huggingface_hub>=0.21.4,<1
 scikit-learn>=1.4.2,<2  # 1.4 for root_mean_squared_error, 1.4.2 for NumPy 2, which pyarrow needs
 seqeval<2  # the scores of the tasks that label words
 accelerate>=0.26,<2  # why ?
