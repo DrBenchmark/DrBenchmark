@@ -109,13 +109,39 @@ def models_to_evaluate():
     return list(models_file().values())
 
 
+def as_in_the_file(name):
+    """The name of a model as `models.yaml` writes it, when the file has this name in another case: the name itself otherwise.
+
+    The HuggingFace Hub answers for a name whatever its case: `dr-bert/drbert-7gb` is the model
+    that the file names `Dr-BERT/DrBERT-7GB`. Under the name that is typed, it would be a second
+    model, with a copy and runs of its own.
+    """
+    try:
+        names = list(models_file().values())
+    except (FileNotFoundError, ModelsFileError):
+        # A file that is not there, or that cannot be read, names no model: what needs the file says what is wrong with it
+        return name
+    if name in names:
+        return name
+    # The first one of the file, when it has a model twice
+    return next((model for model in names if model.lower() == name.lower()), name)
+
+
 def model_of_short_name(reference):
-    """The model that a short name of `models.yaml` stands for, whatever its case: anything else is what it is."""
+    """The model of `models.yaml` that a reference names, whatever its case: by its short name, or by its own name.
+
+    Anything else is what it is, and so is a path that exists: a directory is the one that its path says.
+    """
     try:
         models = models_file()
     except FileNotFoundError:
         return reference
-    return {short.lower(): model for short, model in models.items()}.get(reference.lower(), reference)
+    named = {short.lower(): model for short, model in models.items()}.get(reference.lower())
+    if named is not None:
+        return named
+    if os.path.exists(reference) or (not os.path.isabs(reference) and os.path.exists(os.path.join(paths.REPO_DIR, reference))):
+        return reference
+    return as_in_the_file(reference)
 
 
 def short_names():
@@ -159,7 +185,8 @@ def saved_copies():
                 continue
             if is_copy(path):
                 manifest = manifest_of(path)
-                found.append(((manifest or {}).get("name") or "/".join(names + [entry]), path, manifest))
+                # As the file names the model, when the copy was saved under its name in another case
+                found.append((as_in_the_file((manifest or {}).get("name") or "/".join(names + [entry])), path, manifest))
             elif not names:
                 look_in(path, [entry])
 
@@ -279,7 +306,8 @@ def resolve(reference, offline=False):
     if location is not None:
         manifest = manifest_of(location)
         if manifest is not None and manifest.get("name"):
-            return Model(manifest["name"], location, manifest["name"])
+            name = as_in_the_file(manifest["name"])
+            return Model(name, location, name)
         if manifest == {}:
             # A copy whose manifest cannot be read any more: its place among the copies still says which model it is
             for name, directory, _ in saved_copies():
@@ -289,8 +317,9 @@ def resolve(reference, offline=False):
 
     copy = local_copy(reference)
     if is_copy(copy):
-        # The copy says its name: on a disk that does not tell upper and lower case apart, it is found whatever the case that is typed
-        name = (manifest_of(copy) or {}).get("name") or reference
+        # The copy says its name: on a disk that does not tell upper and lower case apart, it is found whatever the case that is typed.
+        # A copy that was saved under the name of a model of the file in another case is the copy of this model
+        name = as_in_the_file((manifest_of(copy) or {}).get("name") or reference)
         return Model(name, copy, name)
     if offline:
         return Model(reference, copy, reference)
@@ -402,10 +431,14 @@ def name_in_results(hyperparameters):
     directory. The first scripts did not: their runs have the name on the Hub of a model that
     was not a directory, `hub_model_name`, or only its copy, in offline mode. The name is then
     rebuilt from the directory of the copy, in lower case: `dr-bert/drbert-7gb`.
+
+    A name that `models.yaml` writes in another case is read as the file writes it: such a run,
+    of the first scripts or of a model that was typed in another case, is a run of the model of
+    the file. See `as_in_the_file`.
     """
     name = str(hyperparameters.get("model") or hyperparameters.get("hub_model_name") or hyperparameters["model_name"])
     copy = earlier_copy(name)
-    return name if copy is None else "/".join(copy.split("_", 1))
+    return as_in_the_file(name if copy is None else "/".join(copy.split("_", 1)))
 
 
 def is_same(reference, names):
@@ -633,6 +666,10 @@ def save_locally(model_name, revision=None):
                             "Make this directory, or remove the link, then save the model again.")
         info = huggingface_hub.HfApi().model_info(model_name, revision=revision, files_metadata=True, timeout=HUB_TIMEOUT)
         commit, described = info.sha, {sibling.rfilename: sibling for sibling in info.siblings or []}
+        written = getattr(info, "id", None)
+        if isinstance(written, str) and written != model_name and written.lower() == model_name.lower():
+            # The Hub answers for a name whatever its case: under two cases, a model would have two copies and two sets of runs
+            logging.warning(f">> {model_name} is written {written} on the HuggingFace Hub: its copy, and its runs, have the name that is asked for, {model_name}")
         copied, not_copied = selection(list(described))
         check_selection(model_name, commit, copied, not_copied)
         if os.path.isdir(copy) and not is_copy(copy) and any(is_copy(os.path.join(copy, entry)) for entry in os.listdir(copy)):

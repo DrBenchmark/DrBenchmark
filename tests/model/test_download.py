@@ -225,6 +225,19 @@ def test_revision_that_is_asked_is_the_one_that_is_saved(command, hub, repositor
     assert command("download", "tiny", "--revision", FIRST, "--force").returncode == 0 and read_json(copy / "model.json")["revision"] == FIRST
 
 
+def test_name_in_another_case_is_the_model_of_the_file(command, hub, repository, model):
+    """The Hub answers for a name whatever its case: typed in lower case, the model of `models.yaml` is saved under its name, not as a second model."""
+    hub.add(MODEL, FIRST, model)
+    completed = command("download", MODEL.lower())
+    assert completed.returncode == 0, completed.stderr[-3000:]
+    assert os.listdir(repository / "models" / "pretrained") == ["Tiny-Org"] and os.listdir(repository / "models" / "pretrained" / "Tiny-Org") == ["Tiny-MLM"]
+    assert read_json(copy_in(repository) / "model.json")["name"] == MODEL
+    assert command("list").stdout.splitlines()[1:] == [command("list").stdout.splitlines()[1]] and command("list").stdout.splitlines()[1].split()[:3] == ["Tiny", MODEL, "yes"]
+    # It is saved: the same name, in any case, is not downloaded again
+    hub.asked()
+    assert command("download", MODEL.upper()).returncode == 0 and hub.asked() == []
+
+
 def test_copy_keeps_the_name_that_was_asked(command, hub, repository, model):
     """The Hub answers a repository that was renamed under its new name: the copy is where the model of `models.yaml` is looked for."""
     hub.add(MODEL, FIRST, model)

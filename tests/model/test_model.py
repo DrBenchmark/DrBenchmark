@@ -159,6 +159,49 @@ def test_short_name_stands_for_its_model_whatever_its_case(repository):
     assert store.model_of_short_name("DrBERT-FS") == "DrBERT-FS"
 
 
+def test_name_of_a_model_of_the_file_is_the_one_of_the_file_whatever_its_case(repository, tmp_path, monkeypatch):
+    """The HuggingFace Hub answers for `dr-bert/drbert-7gb` too: typed so, it is the model of the file, not a second one with a copy and runs of its own."""
+    name, place = "Dr-BERT/DrBERT-7GB", str(repository / "models" / "pretrained" / "Dr-BERT" / "DrBERT-7GB")
+    for typed in ("Dr-BERT/DrBERT-7GB", "dr-bert/drbert-7gb", "DR-BERT/DRBERT-7GB", "Dr-Bert/DrBert-7GB", "drbert-fs"):
+        assert store.resolve(typed) == store.Model(name, name, name)
+        assert store.resolve(typed, offline=True) == store.Model(name, place, name)
+        assert store.short_name(typed) == "DrBERT-FS"
+    assert store.as_in_the_file("dr-bert/drbert-7gb") == name
+    # A file that has a model under two cases keeps what it says of each, and its first one is the one of any other case
+    (repository / "models.yaml").write_text("DrBERT-FS: Dr-BERT/DrBERT-7GB\nCamemBERT: almanach/camembert-base\nLower: dr-bert/drbert-7gb\n")
+    assert [store.as_in_the_file(typed) for typed in (name, "dr-bert/drbert-7gb", "DR-BERT/DRBERT-7GB")] == [name, "dr-bert/drbert-7gb", name]
+    (repository / "models.yaml").write_text("DrBERT-FS: Dr-BERT/DrBERT-7GB\nCamemBERT: almanach/camembert-base\n")
+    # A model that the file does not have keeps the name that is typed
+    assert store.resolve("another/Model") == store.Model("another/Model", "another/Model", "another/Model")
+    assert store.as_in_the_file("another/Model") == "another/Model" and store.short_name("another/Model") == "another/Model"
+    # A directory is the one that its path says, whatever the file has
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "dr-bert" / "drbert-7gb").mkdir(parents=True)
+    assert store.resolve("dr-bert/drbert-7gb") == store.Model(str(tmp_path / "dr-bert" / "drbert-7gb"), str(tmp_path / "dr-bert" / "drbert-7gb"), None)
+    # From the current directory, or from the root of the repository
+    (repository / "dr-bert" / "DrBERT-7GB").mkdir(parents=True)
+    (tmp_path / "elsewhere").mkdir()
+    monkeypatch.chdir(tmp_path / "elsewhere")
+    assert store.resolve("dr-bert/DrBERT-7GB") == store.Model("dr-bert/DrBERT-7GB", str(repository / "dr-bert" / "DrBERT-7GB"), None)
+    # Without the file, a name is what it is
+    (repository / "models.yaml").unlink()
+    assert store.as_in_the_file("dr-bert/drbert-7gb") == "dr-bert/drbert-7gb" and store.resolve("dr-bert/drbert-7gb").name == "dr-bert/drbert-7gb"
+
+
+def test_copy_that_was_saved_under_another_case_is_the_copy_of_the_model_of_the_file(repository):
+    """As a copy that an earlier `download dr-bert/drbert-7gb` saved on a disk that does not tell the cases apart: its runs are the ones of the model of the file."""
+    copy = copy_of(repository, "Dr-BERT/DrBERT-7GB")
+    write_manifest_of_a_copy(copy, "dr-bert/drbert-7gb")
+    expected = store.Model("Dr-BERT/DrBERT-7GB", str(copy), "Dr-BERT/DrBERT-7GB")
+    for reference in ("drbert-fs", "Dr-BERT/DrBERT-7GB", "dr-bert/drbert-7gb", str(copy)):
+        assert store.resolve(reference) == store.resolve(reference, offline=True) == expected
+    assert [name for name, _, _ in store.saved_copies()] == ["Dr-BERT/DrBERT-7GB"]
+    # The copy of a model that the file does not have keeps the name of its manifest
+    other = copy_of(repository, "Other/Model")
+    write_manifest_of_a_copy(other, "other/model")
+    assert store.resolve(str(other)) == store.Model("other/model", str(other), "other/model")
+
+
 def test_tables_name_a_model_by_its_short_name(repository):
     assert store.short_names() == {"Dr-BERT/DrBERT-7GB": "DrBERT-FS", "almanach/camembert-base": "CamemBERT"}
     assert store.short_name("Dr-BERT/DrBERT-7GB") == store.short_name("drbert-fs") == "DrBERT-FS"
@@ -185,7 +228,8 @@ def test_run_of_a_short_name_is_the_one_of_its_model(repository, monkeypatch):
         return script_arguments.parse_args()
 
     by_its_name = parse("Dr-BERT/DrBERT-7GB")
-    for short in ("DrBERT-FS", "drbert-fs"):
+    # Or by its name in another case, for which the Hub answers too: the run is not the one of a second model
+    for short in ("DrBERT-FS", "drbert-fs", "dr-bert/drbert-7gb"):
         args = parse(short)
         assert (args.model, args.hub_model_name) == ("Dr-BERT/DrBERT-7GB", "Dr-BERT/DrBERT-7GB")
         assert vars(args) == vars(by_its_name)
@@ -896,6 +940,28 @@ def test_copy_is_named_as_the_model_is_asked(repository, hub):
     assert store.resolve(MODEL) == store.Model(MODEL, copy, MODEL)
 
 
+def test_name_that_the_hub_writes_in_another_case_is_said(repository, hub, caplog):
+    """Of a model that the file does not have: its copy keeps the name that is asked for, and the download says how the Hub writes it."""
+    described = Hub.model_info
+
+    def as_the_hub_names_it(written):
+        hub.model_info = lambda name, **options: types.SimpleNamespace(id=written, sha=COMMIT, siblings=described(hub, name, **options).siblings)
+
+    as_the_hub_names_it("Some-Org/Some-Model")
+    with caplog.at_level(logging.WARNING):
+        copy = store.save_locally("some-org/some-model")
+    assert caplog.messages == [">> some-org/some-model is written Some-Org/Some-Model on the HuggingFace Hub: its copy, and its runs, have the name "
+                               "that is asked for, some-org/some-model"]
+    assert read_json(os.path.join(copy, "model.json"))["name"] == "some-org/some-model"
+    # Neither of the name as the Hub writes it, nor of a repository that was renamed: its former name is the one of its runs
+    caplog.clear()
+    with caplog.at_level(logging.WARNING):
+        store.save_locally("Some-Org/Some-Model")
+        as_the_hub_names_it("New-Org/New-Name")
+        store.save_locally("Some-Org/Some-Model")
+    assert caplog.messages == []
+
+
 def test_copy_that_was_there_is_replaced_by_the_new_one(repository, hub):
     """Whole: none of its files is left, and nothing next to it."""
     copy = copy_of(repository, MODEL, revision="an earlier commit")
@@ -1284,6 +1350,9 @@ def test_download_saves_the_models_that_are_given(model_command, repository, sav
     model_command("download", "drbert-fs", "another/model")
     assert saved == [("Dr-BERT/DrBERT-7GB", None), ("another/model", None)]
     assert sorted(name for name, _, _ in store.saved_copies()) == ["Dr-BERT/DrBERT-7GB", "another/model"]
+    # The name of a model of the file in another case is this model: it is saved, and already saved, under the name of the file
+    model_command("download", "almanach/CamemBERT-Base", "dr-bert/drbert-7gb")
+    assert saved[2:] == [("almanach/camembert-base", None)]
 
     # One revision of one model
     model_command("download", "another/model", "--revision", "v2", "--force")

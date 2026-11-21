@@ -166,6 +166,40 @@ def test_model_of_results_of_the_first_scripts_is_found_by_its_name(runs, predic
     assert predict.read_runs(model="a-third/model") == []
 
 
+def test_runs_under_another_case_are_the_ones_of_the_model_of_the_file(runs, predict, tmp_path, monkeypatch):
+    """A model of `models.yaml` whose name was typed in another case, when the runs took the name that was typed: they are not the runs of a second model."""
+    from drbenchmark import paths
+
+    models = tmp_path / "models.yaml"
+    models.write_text(f"Mine: {MODEL}\n")
+    monkeypatch.setattr(paths, "MODELS_FILE", str(models))
+    runs.write(seed=0, validation=0.5)
+    typed = runs.write(seed=1, validation=0.75, model="some-org/some-model")
+    # A run of the first scripts, which only has the copy of its model, and a run of a model that the file does not have
+    earlier = runs.write(seed=2, validation=0.25, recent=False, offline=True)
+    results = read_json(earlier)
+    del results["hyperparameters"]["model"]
+    earlier.write_text(json.dumps(results))
+    runs.write(seed=3, validation=0.9, model="another/Model")
+
+    assert [(run.model, run.seed) for run in predict.read_runs()] == [(MODEL, 0), (MODEL, 1), (MODEL, 2), ("another/Model", 3)]
+    for reference in (MODEL, "some-org/some-model", "SOME-ORG/SOME-MODEL", "mine"):
+        run, among = predict.chosen_run("cas-pos", reference)
+        assert run.path == str(typed) and [other.seed for other in among] == [0, 1, 2], reference
+    # One model in the list, with one run that is taken
+    lines = predict.list_runs("cas-pos", MODEL).splitlines()[1:4]
+    assert [re.split(r"  +", line)[1::4] for line in lines] == [[MODEL, "yes"], [MODEL, "yes, taken"], [MODEL, "yes"]]
+    # A model that the file does not have keeps the name that was typed, and its case
+    assert predict.read_runs(model="another/model") == [] and len(predict.read_runs(model="another/Model")) == 1
+
+    # Without the file, or with one that cannot be read, a run has the name that it wrote
+    written = [(MODEL, 0), ("another/Model", 3), ("some-org/some-model", 1), ("some-org/some-model", 2)]
+    models.unlink()
+    assert [(run.model, run.seed) for run in predict.read_runs()] == written
+    models.write_text("Mine: [not, a, model]\n")
+    assert [(run.model, run.seed) for run in predict.read_runs()] == written
+
+
 def test_model_of_a_run_is_found_by_the_path_of_its_copy(runs, predict):
     """The copy that `drbenchmark.model.cli download` saved is the model: by its path too."""
     runs.write()
