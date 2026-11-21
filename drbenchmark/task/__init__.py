@@ -1,0 +1,12 @@
+"""The tasks of the benchmark.
+
+The script of a task, in its recipe, only states what is specific to it: it creates the
+`Task` of its kind, which trains a model and says how to predict with it.
+
+- `registry`: the tasks of the benchmark, and what is started for each of them
+- `base`: what a task is
+- `token_classification`: part-of-speech tagging and named-entity recognition
+- `sequence_classification`: multi-class classification
+- `multi_label_classification`: multi-label classification
+- `regression`: semantic textual similarity
+"""

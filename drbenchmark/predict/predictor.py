@@ -1,0 +1,297 @@
+"""The runs that kept a model, and a model that is loaded to predict, with its task.
+
+The libraries that predict are only loaded when a model is: listing the runs does not need them.
+"""
+
+import importlib.util
+import json
+import os
+import re
+
+from .. import paths
+from ..task import registry
+from ..train.run import DESCRIPTION
+from ..train.runs import best_run, read_runs
+
+
+# The words of a sentence, as most datasets of the benchmark split it: the punctuation is
+# apart, and the article of "l'examen" is a word with its apostrophe
+WORD = re.compile(
+    r"aujourd['’]hui"          # one word
+    r"|\d+(?:[.,]\d+)+"        # 7,5 or 10.25
+    r"|\w+['’](?=\w)"          # l' d' qu'
+    r"|\w+(?:-\w+)*"           # a word, with its hyphens: glairo-sanglantes
+    r"|\.{2,}"                 # ...
+    r"|[^\w\s]",               # a punctuation sign
+    re.IGNORECASE,
+)
+
+
+class PredictError(Exception):
+    """What is asked for cannot be done: the message says why."""
+
+
+def split_words(text):
+    """The words of a sentence that is typed as a text."""
+    return WORD.findall(text)
+
+
+def load_module(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def script_of(task):
+    """Path of the script that trains the models of a task of the benchmark."""
+    if task not in registry.TASKS:
+        raise PredictError(f"{task} is not a task of the benchmark. Its tasks are: {', '.join(sorted(registry.TASKS))}")
+    return registry.script_of(task)
+
+
+def script_for(description):
+    """Path of the script that defines the task of a model, from what describes the model.
+
+    The description that a run writes next to its model names the script, from the root of
+    the repository. It is only loaded when it is a script of the recipes of this repository:
+    a model, and what describes it, may come from somewhere else. Otherwise the script is
+    the one of the task in the table of the tasks.
+    """
+    script = description.get("script")
+    if script is not None:
+        recipes = os.path.realpath(paths.RECIPES_DIR)
+        script = os.path.realpath(os.path.join(paths.REPO_DIR, script))
+        if script.endswith(".py") and os.path.isfile(script) and os.path.commonpath([script, recipes]) == recipes:
+            return script
+    return script_of(description["task"])
+
+
+def load_task(script):
+    """The task that a script of a recipe defines: what is specific to it, to train and to predict."""
+    name = "drbenchmark_task_" + re.sub(r"\W", "_", os.path.relpath(script, paths.RECIPES_DIR))
+    module = load_module(name, script)
+    if not hasattr(module, "TASK"):
+        raise PredictError(f"{script} does not define its task: a line `TASK = ...`, as the scripts of recipes/ do")
+    return module.TASK
+
+
+def main_scores(metrics):
+    """The scores of a run that the tables of the benchmark show: {name: score}."""
+    if "overall_f1" in metrics:
+        return {"f1": metrics["overall_f1"], "accuracy": metrics["overall_accuracy"]}
+    if "macro avg" in metrics:
+        return {"macro_f1": metrics["macro avg"]["f1-score"], "weighted_f1": metrics["weighted avg"]["f1-score"]}
+    if "hamming_score" in metrics:
+        return {"hamming": metrics["hamming_score"], "exact_match": metrics["exact_match"]}
+    if "EDRM" in metrics:
+        return {"edrm": metrics["EDRM"], "spearman": metrics["spearman_correlation_coef"]}
+    return {name: value for name, value in metrics.items() if isinstance(value, float)}
+
+
+def number(value):
+    return "-" if value is None else f"{value:.4f}"
+
+
+def list_runs(task=None, model=None):
+    """A table of the runs: their scores, whether their model is there, and the one that is taken for each model."""
+    runs = read_runs(task, model)
+    if not runs:
+        return f"No run in {os.path.join(paths.RECIPES_DIR, task.split('-')[0] if task else '*', 'runs')}" \
+            + (f" for the task {task}" if task else "") + (f" for the model {model}" if model else "") + "."
+
+    taken = set()
+    for name in sorted({(run.task, run.model) for run in runs}):
+        best = best_run([run for run in runs if (run.task, run.model) == name])
+        if best is not None:
+            taken.add(best.path)
+
+    few_shot = any(run.fewshot != 1.0 for run in runs)
+    header = ["task", "model", "seed"] + (["train"] if few_shot else []) + ["validation", "test", "kept model"]
+    rows = []
+    for run in runs:
+        validation = number(run.validation) + (f" ({run.validation_metric})" if run.validation_metric and run.validation is not None else "")
+        test = ", ".join(f"{name} {number(score)}" for name, score in main_scores(run.metrics).items())
+        kept = ("yes, taken" if run.path in taken else "yes") if run.model_dir is not None else run.missing
+        rows.append([run.task, run.model, str(run.seed)] + ([f"{run.fewshot:g}"] if few_shot else []) + [validation, test, kept])
+
+    widths = [max(len(row[column]) for row in [header] + rows) for column in range(len(header))]
+    lines = ["  ".join(cell.ljust(width) for cell, width in zip(row, widths)).rstrip() for row in [header] + rows]
+    lines.append("")
+    lines.append("validation: score, on the validation set, of the checkpoint that the run kept. For a task and a model, "
+                 "the model that is taken is the one of the run with the best one, among the runs on the whole training set.")
+    return "\n".join(lines)
+
+
+def chosen_run(task, model, seed=None):
+    """The run of a task for a model whose kept model is used, and the runs it was chosen among."""
+    runs = [run for run in read_runs(task, model) if run.fewshot == 1.0]
+    if not runs:
+        others = sorted({run.model for run in read_runs(task)})
+        raise PredictError(
+            f"No run of {task} for {model} in {os.path.join(paths.RECIPES_DIR, task.split('-')[0], 'runs')}.\n"
+            + ("The models that have runs of this task: " + ", ".join(others) if others else "No model has a run of this task.")
+            + f"\nA run is computed with `python -m drbenchmark.train.cli --tasks {task} --models {model}`."
+        )
+    names = sorted({run.model for run in runs})
+    if len(names) > 1:
+        raise PredictError(f"{model} is the name of several models that have runs of {task}: {', '.join(names)}")
+
+    if seed is not None:
+        with_seed = [run for run in runs if run.seed == seed]
+        if not with_seed:
+            raise PredictError(f"No run of {task} for {model} has the seed {seed}: the seeds of its runs are "
+                               + ", ".join(str(run.seed) for run in runs) + ".")
+        run = with_seed[0]
+        if run.model_dir is None:
+            raise PredictError(f"The model of the run of {task} for {model} with the seed {seed} is {run.missing}: {run.path}")
+        return run, runs
+
+    run = best_run(runs)
+    if run is None:
+        raise PredictError(
+            f"No run of {task} for {model} kept its model:\n"
+            + "\n".join(f"  seed {run.seed}: {run.missing} ({run.path})" for run in runs)
+            + "\nA run keeps its model unless it is given `--keep_model false`."
+        )
+    return run, runs
+
+
+class Predictor:
+    """A model that a run kept, loaded to predict.
+
+    Args:
+        task: the task of the model.
+        directory: where the model and its tokenizer were saved.
+        max_length: number of sub-word tokens the texts are cut at: the one of the run that trained the model.
+        model_name: name of the model that was fine-tuned, as `task.base.model_of` gives it.
+    """
+
+    def __init__(self, task, directory, max_length=None, model_name=None):
+        from transformers import AutoTokenizer
+
+        self.task = task
+        self.max_length = max_length
+        self.tokenizer = AutoTokenizer.from_pretrained(directory)
+        # Without the name of the model that was fine-tuned, the one of its tokenizer says which model it is
+        self.model_name = model_name or type(self.tokenizer).__name__
+        self.model = task.model_class.from_pretrained(directory)
+        self.model.eval()
+        # The names that the run gave to the outputs of the model
+        self.labels = [self.model.config.id2label[index] for index in range(self.model.config.num_labels)]
+        unnamed = self.labels == [f"LABEL_{index}" for index in range(len(self.labels))]
+        if unnamed and task.labels is not None and len(task.labels) == len(self.labels):
+            # A model that the first scripts saved without these names, for a task that knows them without its dataset
+            self.labels = list(task.labels)
+
+    def __call__(self, examples):
+        """Predictions for examples: dictionaries that have the columns of `task.inputs`."""
+        import torch
+
+        predictions = []
+        with torch.no_grad():
+            for example in examples:
+                encoded = self.task.encode(example, self.tokenizer, self.max_length, self.model_name)
+                inputs = {name: torch.tensor([values]) for name, values in encoded["inputs"].items()}
+                logits = self.model(**inputs).logits[0]
+                predictions.append(self.task.decode(logits.numpy(), encoded, self.labels))
+        return predictions
+
+
+# ---------------------------------------------------------------------------------------------
+# A model that is loaded
+# ---------------------------------------------------------------------------------------------
+
+class Model:
+    """A model that a run kept, with the task it was trained for.
+
+    Attributes:
+        name: the name of the task, e.g. `cas-pos`.
+        task: what the script of the task defines.
+        labels: the names of the outputs of the model.
+        description: what is known of the model: the model that was fine-tuned, the seed, the scores.
+    """
+
+    def __init__(self, name, task, predictor, description):
+        self.name = name
+        self.task = task
+        self.predictor = predictor
+        self.labels = predictor.labels
+        self.description = description
+
+    def example(self, *texts, words=False):
+        """An example of the task, from the texts that it reads, in the order of `task.inputs`.
+
+        A text which is the words of a sentence is split into words: at its spaces when
+        `words` says that it is already split, as the datasets of the benchmark are otherwise.
+        """
+        columns = self.task.inputs
+        if len(texts) != len(columns):
+            raise PredictError(
+                f"{self.name} reads {len(columns)} text{'s' if len(columns) > 1 else ''} ({', '.join(columns)}): {len(texts)} given")
+        return {
+            column: (text.split() if words else split_words(text)) if kind == "words" else text
+            for (column, kind), text in zip(columns.items(), texts)
+        }
+
+    def predict(self, examples):
+        """The predictions for examples: dictionaries that have the columns of `task.inputs`."""
+        return self.predictor(examples)
+
+
+def load(task=None, model=None, seed=None, model_dir=None):
+    """Load the model that a run kept: the one of a task for a model, or the one of a directory."""
+    description = {}
+    if model_dir is not None:
+        if not os.path.isfile(os.path.join(model_dir, "config.json")):
+            raise PredictError(f"{model_dir} is not the directory of a model: it has no config.json")
+    else:
+        if task is None or model is None:
+            raise PredictError("give the task and the model that was fine-tuned, or the directory of a kept model")
+        run, runs = chosen_run(task, model, seed)
+        model_dir = run.model_dir
+        description = {
+            "task": run.task, "model": run.model, "seed": run.seed, "max_length": run.hyperparameters.get("max_position_embeddings"),
+            "validation": {"metric": run.validation_metric, "score": run.validation},
+            "metrics": run.metrics, "results": run.path,
+            # The number of runs the model was chosen among: one when its seed is given
+            "chosen_among": 1 if seed is not None else len([other for other in runs if other.model_dir is not None]),
+        }
+
+    # What the run wrote next to its model
+    written = os.path.join(model_dir, DESCRIPTION)
+    if os.path.isfile(written):
+        with open(written, encoding="utf-8") as f:
+            description = {**description, **json.load(f)}
+    elif task is not None:
+        description.setdefault("task", task)
+    if "task" not in description:
+        raise PredictError(
+            f"{model_dir} has no {DESCRIPTION}, which says what the task of the model is: "
+            "it was kept by an earlier version of the scripts. Give its task with --task.")
+
+    # Once the model is found: what predicts is slow to load
+    script = script_for(description)
+    task_of_the_model = load_task(script)
+    predictor = Predictor(task_of_the_model, model_dir, max_length=description.get("max_length"), model_name=description.get("model"))
+    description["directory"] = model_dir
+    return Model(description["task"], predictor.task, predictor, description)
+
+
+def what_is_loaded(model):
+    """A line that says which model predicts."""
+    description = model.description
+    name = description.get("model") or description["directory"]
+    if os.path.isabs(name):
+        # A model that is not one of the HuggingFace Hub: the name of its directory
+        name = os.path.basename(os.path.normpath(name))
+    line = f"Model: {name} fine-tuned on {model.name}"
+    if description.get("seed") is not None:
+        line += f", seed {description['seed']}"
+    validation = description.get("validation") or {}
+    if validation.get("score") is not None:
+        line += f" (validation{' ' + validation['metric'] if validation.get('metric') else ''}: {validation['score']:.4f}"
+        if description.get("chosen_among", 1) > 1:
+            line += f", the best of the {description['chosen_among']} runs that kept their model"
+        line += ")"
+    return line

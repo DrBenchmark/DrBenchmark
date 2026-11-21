@@ -48,7 +48,7 @@ This version differs from the original corpus on two points:
 - Nested entities are not kept: when several annotations overlap, only the longest one is used.
 - The EMEA documents are split into sentences, as some of them are longer than the maximum input length of the models. The MEDLINE titles are left as they are. The table above therefore counts sentences for `emea` and titles for `medline`.
 
-The subsets are downloaded automatically when `offline` is set to `False` in `config.yaml`. When it is set to `True`, which is the default value of the repository, they are read from `./data/local_hf_<subset>/`: these directories are created by `python download_datasets_locally.py`, run from the root of the repository.
+The subsets are downloaded automatically when `offline` is set to `False` in `config.yaml`. When it is set to `True`, which is the default value of the repository, they are read from `./data/local_hf_<subset>/`: these directories are created by `python -m drbenchmark.corpus.cli download`, run from the root of the repository.
 
 ## Run Training
 
@@ -56,14 +56,14 @@ The launcher can be run from any directory: it finds its files from its own loca
 
 ```bash
 cd scripts/
-bash run.sh "Dr-BERT/DrBERT-7GB" "emea"
-bash run.sh "Dr-BERT/DrBERT-7GB" "medline"
+bash run_ner.sh "Dr-BERT/DrBERT-7GB" "emea"
+bash run_ner.sh "Dr-BERT/DrBERT-7GB" "medline"
 ```
 
 Or, from the root of the repository:
 
 ```bash
-python run.py --tasks quaero-ner_emea quaero-ner_medline --models "Dr-BERT/DrBERT-7GB"
+python -m drbenchmark.train.cli --tasks quaero-ner_emea quaero-ner_medline --models "Dr-BERT/DrBERT-7GB"
 ```
 
 ## Named-Entity Recognition
@@ -72,7 +72,7 @@ The entities are annotated in the IOB2 format with the ten UMLS Semantic Groups,
 
 **Entities** : `O`, and `B-` / `I-` for `ANAT`, `CHEM`, `DEVI`, `DISO`, `GEOG`, `LIVB`, `OBJC`, `PHEN`, `PHYS` and `PROC`
 
-- **Launcher**: `run.sh` (configuration: `yaml/ner.yaml`)
+- **Launcher**: `run_ner.sh` (configuration: `yaml/ner.yaml`)
 - **Metric**: SeqEval F1
 - **Reference results** for `Dr-BERT/DrBERT-7GB` (average of 4 runs, reported in Table 6 of the [DrBenchmark paper](https://hal.science/hal-04470938)):
 

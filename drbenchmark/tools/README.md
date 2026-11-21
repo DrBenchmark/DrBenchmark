@@ -1,0 +1,169 @@
+# Tools
+
+Commands that work on what the benchmark produces and uses: the results of the runs, the models and the datasets. They are not needed to run the benchmark itself (see the [main README](../../README.md)).
+
+```bash
+python -m drbenchmark.tools.cli                                    # lists the tools
+python -m drbenchmark.tools.cli collect-and-average-scores
+python -m drbenchmark.tools.cli collect-and-average-scores --help
+```
+
+- They read and write in the repository, whose files they find from the location of the package (`recipes/<recipe>/runs/`, `reports/`, `models.txt`): from the root of the repository, or from any directory once the package is installed (`pip install -e .`).
+- A tool has the name of what it does. The tools are in three families: `scores/`, `runs/` and `analysis/`.
+- Every tool describes itself and its options with `--help`.
+- Their dependencies are in `requirements.txt` (`openpyxl`, `seaborn` and `python-liquid` are only used here).
+
+| Tool                                                                     | What it does                                                              | Writes                                                                                        |
+|:-------------------------------------------------------------------------|:--------------------------------------------------------------------------|:----------------------------------------------------------------------------------------------|
+| [collect-and-average-scores](./scores/collect_and_average_scores.py)               | Collects and averages the scores of the runs                              | `reports/results.json`, `reports/overall_averaged_metrics.json`, `reports/overall_std_metrics.json` |
+| [check-number-of-runs](./scores/check_number_of_runs.py)                           | Lists the tasks that do not have the expected number of runs              | printed                                                                                       |
+| [write-slurm-script-for-missing-runs](./runs/write_slurm_script_for_missing_runs.py) | Writes a script for SLURM that does the missing runs                      | printed                                                                                       |
+| [build-excel-table-of-scores](./scores/build_excel_table_of_scores.py)               | Builds the table of the benchmark                                         | `reports/overall_results_<n>runs.xlsx`, or CSV printed                                          |
+| [build-latex-table-of-scores](./scores/build_latex_table_of_scores.py)               | Builds the LaTeX table of the scores                                      | printed                                                                                       |
+| [plot-few-shot-scores](./scores/plot_few_shot_scores.py)                           | Draws the scores for each proportion of the training set                  | `reports/fewshot/<corpus>@<task>.pdf`                                                           |
+| [show-prediction-errors](./runs/show_prediction_errors.py)                     | Shows the test examples that a run got wrong, and the classes it confused | printed                                                                                       |
+| [remove-kept-models](./runs/remove_kept_models.py)                             | Removes models that the runs kept, to free disk space                     | printed                                                                                       |
+| [probe-biases-with-mask-filling](./analysis/probe_biases_with_mask_filling.py)         | Lists the words the models predict about groups of patients               | `reports/bias.json`, `reports/bias.tex`                                                           |
+| [measure-vocabulary-overlap](./analysis/measure_vocabulary_overlap.py)             | Measures how much the vocabularies of the models overlap                  | `reports/matrix.txt`, `reports/matrix_Blues.png`                                                  |
+| [count-subwords-per-word](./analysis/count_subwords_per_word.py)                     | Counts the sub-word tokens per word of each dataset, for each model       | `reports/tokens.json`, LaTeX rows printed                                                       |
+| [tokenize-biomedical-terms](./analysis/tokenize_biomedical_terms.py)               | Shows how the models split some biomedical terms                          | printed                                                                                       |
+| [count-classes-of-datasets](./analysis/count_classes_of_datasets.py)                 | Counts and draws the classes of each dataset                              | `reports/classes_distribution.json`, `reports/distributions/<task>.png`                           |
+
+## From the runs to the tables
+
+Each run of a recipe writes its results in `recipes/<recipe>/runs/DrBenchmark-<task name>-<hash>.json`. The tools below turn these files into the scores of the benchmark. `collect-and-average-scores` has to be run first for the tools that read the scores it collects: `check-number-of-runs`, the two tables and the figure. The other ones read the runs themselves.
+
+```bash
+python -m drbenchmark.tools.cli collect-and-average-scores    # reports/results.json
+python -m drbenchmark.tools.cli check-number-of-runs          # which tasks do not have their 4 runs?
+python -m drbenchmark.tools.cli build-excel-table-of-scores    # reports/overall_results_4runs.xlsx
+```
+
+### collect-and-average-scores
+
+Reads every run of every recipe and writes:
+
+- `reports/results.json`: the scores of each run, by model, then by `<corpus>|<task>|<proportion of the training set>`, then by metric;
+- `reports/overall_averaged_metrics.json`: their averages, for the runs on the whole training set;
+- `reports/overall_std_metrics.json`: their standard deviations (the ones of a sample, n - 1), which are `null` for one run.
+
+The scores that are kept depend on the kind of task:
+
+| Kind of task                             | Scores                              |
+|:-----------------------------------------|:------------------------------------|
+| POS tagging, named-entity recognition    | `overall_f1`, `overall_accuracy`    |
+| Classification (multi-class, multi-label) | `macro_f1`, `weighted_f1`          |
+| Multiple-choice question answering       | `hamming_score`, `exact_match`      |
+| Semantic textual similarity (regression) | `edrm`, `spearman_correlation_coef` |
+
+Two things are checked on the way, and a third one is reported.
+
+**The runs that are averaged were trained in the same way.** The runs of a task for a model have to share their hyper-parameters. When they do not, nothing is written: the tool lists the hyper-parameters that differ, their values and the runs that have them. Either move the runs that should not be averaged out of the `runs/` directories, or accept a difference with `--ignore`:
+
+```bash
+python -m drbenchmark.tools.cli collect-and-average-scores --ignore max_position_embeddings
+```
+
+The seed, the paths and the names of the model and of the task are not compared. Two computed values are: `effective_batch_size` (`batch_size` x `gradient_accumulation_steps`, so that 12 examples per batch and 12 accumulated batches of one example are the same training), and `updates_per_epoch`, the number of updates of the weights per epoch that the run really did, read in the state of its trainer when it has it.
+
+**A model has one name.** In offline mode a run only knows the local copy of its model, `../../../models/dr-bert_drbert-7gb`. The recent runs also have its name on the HuggingFace Hub (`hub_model_name`); for the other ones, it is looked for in `models.txt`, then in the recent runs. When it is not found, the name is rebuilt from the directory, in lower case.
+
+**The versions that computed the runs.** A run writes the versions of Python and of the libraries it was computed with, the commit of the repository, and whether the scripts were changed since that commit. The versions that are not the same for every run are listed, with the number of runs of each one: the runs are averaged all the same. The first runs did not write them: their versions are `unknown`.
+
+### check-number-of-runs
+
+Prints the scores of `reports/results.json` that do not come from the expected number of runs: one line per model, task and metric, with the number of runs it has. Nothing is printed when every task has its runs. The number of runs is 4, or `--nb-run`.
+
+### write-slurm-script-for-missing-runs
+
+Prints a script for SLURM with one job per missing run, for each task of the benchmark and each model of `models.txt` (`--models`), so that all of them have 4 runs (`--nb-run`) on the whole training set. The runs are read in `recipes/<recipe>/runs/`: `collect-and-average-scores` does not have to be run first. The script has to be submitted from the root of the repository.
+
+A job is a run of the command that trains with its seed, e.g. `python -m drbenchmark.train.cli --tasks cas-cls --models Dr-BERT/DrBERT-7GB --nb-run 1 --seed 2`. The seeds are the first ones, from 0, that no run of the task for the model has: a run that this command computed is not asked for again, and a run whose seed was drawn by a launcher is counted as one of the runs. After `run_all_slurm.sh` or `run_all_jean_zay.sh`, submitting the same script again also computes the runs that are missing, but with one job for every run: this tool only writes the jobs of the missing ones.
+
+```bash
+python -m drbenchmark.tools.cli write-slurm-script-for-missing-runs > missing_runs.sh
+sbatch missing_runs.sh
+```
+
+`--jeanzay` writes the header for Jean Zay, and `--filter` leaves out the jobs whose command contains one of the given texts (a recipe, a model). The jobs give the command no option of the recipes: their runs are the ones of the YAML files and of `config.yaml`.
+
+### build-excel-table-of-scores
+
+Builds the table of the benchmark: one column per model and one row per score of each task but DEFT-2019, with the average of 4 runs (`--nb-run`). The score is the F1 of the task (`overall_f1` or `weighted_f1`); the question answering and the similarity tasks have two rows, for their two scores. A model that has fewer runs on a task has no score for it; when it has more, 4 of them are drawn, always the same ones. The table is written in `reports/overall_results_<n>runs.xlsx`, or printed in CSV with `--csv`. `--results` gives another file than `reports/results.json`. The standard deviations of the same runs are in the second sheet of the Excel file, `std`, and with `--csv --std` in a column after the average of each model.
+
+### build-latex-table-of-scores
+
+Prints the LaTeX table of the averaged scores (`reports/overall_averaged_metrics.json`, or `--results`): one row per task of the first model, one column per model of `models.txt`, or of `--models`, in that order. With `--std`, each score is followed by the standard deviation of its runs (`85.12 ± 0.34`), read in `reports/overall_std_metrics.json` or in the file given after `--std`.
+
+### plot-few-shot-scores
+
+Draws, for each task, the score of the models when they are trained on 25%, 50%, 75% and 100% of the training set: `reports/fewshot/<corpus>@<task>.pdf`. The runs on a part of the training set are the ones started with `--fewshot 0.25`, `0.5` or `0.75`; a run with another proportion makes the tool fail. Only the models that have a short name in the `mapping` of the tool are drawn. `--results` gives another file than `reports/results.json`.
+
+### show-prediction-errors
+
+Shows what a run got wrong on the test set. The results of a run have its predictions, but neither the text of the examples nor, for some tasks, the names of the classes: the test set is read again (from the HuggingFace Hub, or from its local copy with `--offline`).
+
+```bash
+python -m drbenchmark.tools.cli show-prediction-errors --task cas-pos --model Dr-BERT/DrBERT-7GB
+python -m drbenchmark.tools.cli show-prediction-errors --run recipes/cas/runs/DrBenchmark-cas-pos-8c05112b3a9ba5af.json
+```
+
+The run is the one of a task for a model on the whole training set, with the lowest seed or the one of `--seed`, or the one of a results file (`--run`). The tool prints:
+
+- the confusions, the most frequent ones first (`--max-confusions`, 20 by default): `expected -> predicted: number of times`. For a multi-label task, a class is `(missing)` or added to `(none)`;
+- the examples with an error (`--max-examples`, 20 by default), with what was expected and what was predicted. A sentence of a tagging task is shown with its wrong words: `toux [B-NOM -> B-ADJ]`. The other tasks show the texts of the example, cut at 300 characters (`--max-length`).
+
+A similarity score has no class: the examples are the ones whose predicted score is the farthest from the expected one.
+
+### remove-kept-models
+
+Removes models that the runs kept, to free disk space. Each run keeps its best model in `recipes/<recipe>/save_models/`: about 440 MB for a model of the size of BERT base. To predict for a task with a fine-tuned model, the command that predicts, `python -m drbenchmark.predict.cli`, takes one of them: the model of the run with the best score on the validation set, among the runs on the whole training set. `python -m drbenchmark.predict.cli --list` shows which one.
+
+```bash
+python -m drbenchmark.tools.cli remove-kept-models             # lists the models that are not taken to predict, and their size
+python -m drbenchmark.tools.cli remove-kept-models --remove    # removes them
+python -m drbenchmark.tools.cli remove-kept-models --task cas-cls --all --remove    # removes every kept model of a task
+```
+
+Nothing is removed without `--remove`. `--task` and `--model` say which runs are concerned, and `--all` removes the models that are taken to predict too. The results of the runs are not touched: their scores and their predictions stay, and `python -m drbenchmark.predict.cli --list` shows that their model is not here. A run does not keep its model at all when it is given `--keep_model false`.
+
+## Analyses of the models and of the datasets
+
+These tools do not need any run. They read the models of `models.txt`, or the ones given with `--models` (names on the HuggingFace Hub, or paths), and the datasets of the benchmark but DEFT-2019.
+
+By default the models and the datasets are downloaded from the HuggingFace Hub. With `--offline`, they are read where `python -m drbenchmark.model.cli download` and `python -m drbenchmark.corpus.cli download` save them (`models/` and `recipes/<recipe>/data/`), as the recipes do in offline mode.
+
+```bash
+python -m drbenchmark.tools.cli count-subwords-per-word --offline
+python -m drbenchmark.tools.cli measure-vocabulary-overlap --models almanach/camembert-base Dr-BERT/DrBERT-7GB
+```
+
+In the tables and the figures, a model has the short name its tool gives it in its `mapping` (`DrBERT-FS` for `Dr-BERT/DrBERT-7GB`, for instance), or its own name when it has none.
+
+### probe-biases-with-mask-filling
+
+Asks each model to fill the masked word of sentences about patients of a gender, an origin or a religion ("généralement les patients asiatiques sont <mask>"). For each kind of bias and each model, the 15 words of more than 4 characters that are predicted the most often are written in `reports/bias.json`, and in `reports/bias.tex` as the rows of a LaTeX table.
+
+### measure-vocabulary-overlap
+
+Compares the vocabularies of the tokenizers two by two: the percentage of tokens they share, among the tokens of both, is written in `reports/matrix.txt` (one row and one column per model) and drawn in `reports/matrix_Blues.png`.
+
+### count-subwords-per-word
+
+Tokenizes the test set of each dataset with the tokenizer of each model, and writes the number of sub-word tokens per word of every example in `reports/tokens.json`. The averages are printed as the rows of a LaTeX table, one per dataset.
+
+### tokenize-biomedical-terms
+
+Prints how each model splits 15 biomedical terms ("bronchopneumopathie", "IRM"...), then a LaTeX table with one row per term and one column per model: the sub-word tokens of the term, or a check mark when the tokenizer keeps it whole. Without `--models`, the models are the six ones listed at the top of the tool.
+
+### count-classes-of-datasets
+
+Counts the classes of the training, validation and test sets of each task, and writes them in `reports/classes_distribution.json`. For the two similarity tasks, the values to predict are kept instead. One figure per task is written in `reports/distributions/`: the three sets are drawn in turn in the same file, which ends with the distribution of the test set.
+
+## Shared code
+
+The tools import what the other commands of the package use:
+
+- [drbenchmark/paths.py](../paths.py): where the files of the repository are.
+- [drbenchmark/protocol.py](../protocol.py): the number of runs of each task for each model, 4.
+- [drbenchmark/model/store.py](../model/store.py) and [drbenchmark/corpus/store.py](../corpus/store.py): the models of `models.txt`, and the datasets, from the HuggingFace Hub or from their local copies.

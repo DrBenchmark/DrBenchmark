@@ -1,3 +1,6 @@
 .DS_Store
 __pycache__
 hf_datasets
+# What `pip install -e .` writes
+*.egg-info
+build

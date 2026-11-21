@@ -15,11 +15,11 @@ dill<0.4.1  # <0.4.1 because unsupported by datasets (and somehow I ended up wit
 datasets>=2.21,<6  # >2.21 for HF_HUB_OFFLINE
 evaluate>=0.4.1,<1
 scikit-learn>=1.4.2,<2  # 1.4 for root_mean_squared_error, 1.4.2 for NumPy 2, which pyarrow needs
-seqeval<2  # for metrics/seqeval.py
+seqeval<2  # for drbenchmark/metrics/seqeval.py
 accelerate>=0.26,<2  # why ?
 tensorboardX<3
 sacremoses<1  # for flaubert
 sentencepiece<1  # for flaubert
-openpyxl<4  # for tools/*
-seaborn<1  # for tools/*
-python-liquid>=2,<4  # for tools/WriteSlurmScriptForMissingRuns.py
+openpyxl<4  # for the tools
+seaborn<1  # for the tools
+python-liquid>=2,<4  # for the tool write-slurm-script-for-missing-runs

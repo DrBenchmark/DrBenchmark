@@ -14,6 +14,14 @@ import yaml
 
 REPO = Path(__file__).resolve().parents[1]
 RECIPES = REPO / "recipes"
+PACKAGE = REPO / "drbenchmark"
+
+# The package is the one of the repository that has these tests, wherever they are run from
+if str(REPO) not in sys.path:
+    sys.path.insert(0, str(REPO))
+
+from drbenchmark import paths  # noqa: E402
+from drbenchmark.task import registry  # noqa: E402
 
 
 def relative_path(path, start):
@@ -32,10 +40,9 @@ def load_module(name, path):
     return module
 
 
-# {task name: what `run.py` starts in `recipes/<recipe>/scripts/`}: a script, its YAML file and maybe a subset, e.g.
-# {"e3c-ner_clinical": Script(name="finetuning_bert_ner.py", config="ner.yaml", subset="French_clinical")}
-RUN_PY = load_module("drbenchmark_run", REPO / "run.py")
-TASKS = RUN_PY.task2script
+# {task name: what is started in `recipes/<recipe>/scripts/`}: a script, its YAML file and maybe a subset, e.g.
+# {"e3c-ner_clinical": Script(name="ner.py", config="ner.yaml", subset="French_clinical")}
+TASKS = registry.TASKS
 
 # The recipe that a new task is made from: it is not one of the benchmark
 TEMPLATE = RECIPES / "template"
@@ -50,16 +57,16 @@ MODELS_OF_THE_FILE = ["first/model", "second/model"]
 
 
 class Task:
-    """Everything `run.py` says about a task, and the launcher of its recipe that does the same."""
+    """Everything the table of the tasks says about a task, and the launcher of its recipe that does the same."""
 
     def __init__(self, name):
         self.name = name
         self.recipe, detail = name.split("-")
         # pos, cls, ner, regr or mcqa
         self.kind = detail.split("_")[0]
-        # Python script that `run.py` starts, and the subset it gives to a script that reads several
+        # Python script that is started for the task, and the subset that is given to a script that reads several
         self.script, config, self.cli_subset = TASKS[name]
-        # Path of the YAML file that `run.py` gives, relative to `scripts/`
+        # Path of the YAML file that is given to the script, relative to `scripts/`
         self.config_arg = f"../yaml/{config}"
         self.scripts_dir = RECIPES / self.recipe / "scripts"
 
@@ -106,8 +113,8 @@ class Task:
         return args
 
     def command(self, model):
-        """What `run.py` starts in `scripts/` for the task: the program and its arguments, without the seed and the options."""
-        return RUN_PY.command(self.name, str(model))
+        """What is started in `scripts/` for the task: the program and its arguments, without the seed and the options."""
+        return registry.command(self.name, str(model))
 
     def launcher_command(self, model, cwd=None):
         """The command of the launcher of the task for a shell, typed from `cwd`: `scripts/` by default."""
@@ -129,26 +136,43 @@ def run_command(command, cwd, timeout=900):
     return subprocess.run(command, shell=shell, cwd=cwd, env=environ, capture_output=True, text=True, timeout=timeout)
 
 
-def copy_tools(repository):
-    """Make `repository` a directory where the tools work as in the real one.
+def copy_package(repository):
+    """Make `repository` a directory where the commands of the package work as in the real one.
 
-    The tools find `stats/`, `recipes/` and `models.txt` from their own location: their
-    copies use the ones of `repository`.
+    The package finds `reports/`, `recipes/` and `models.txt` from its own location: its copy
+    uses the ones of `repository`.
     """
-    shutil.copytree(REPO / "tools", repository / "tools", ignore=shutil.ignore_patterns("__pycache__"))
-    # `tools/WriteSlurmScriptForMissingRuns.py` reads the tasks in `run.py`
-    shutil.copy(REPO / "run.py", repository)
-    # `tools/RemoveKeptModels.py` reads the runs as `predict.py` does
-    shutil.copy(REPO / "predict.py", repository)
-    (repository / "stats").mkdir()
+    shutil.copytree(PACKAGE, repository / "drbenchmark", ignore=shutil.ignore_patterns("__pycache__"))
+    (repository / "reports").mkdir()
 
 
-def run_tool(script, repository, *arguments, cwd):
-    """Run the copy of a tool which is in `repository`, from the directory `cwd`."""
+def environ_of(repository, **variables):
+    """The environment of a command of the package of `repository`: Python finds this package, whatever the current directory."""
+    environ = dict(os.environ, TOKENIZERS_PARALLELISM="false", **variables)
+    environ["PYTHONPATH"] = os.pathsep.join([str(repository)] + ([environ["PYTHONPATH"]] if environ.get("PYTHONPATH") else []))
+    return environ
+
+
+def python_m(module, *arguments, repository=REPO, cwd=None, timeout=900, **variables):
+    """Run a command of the package of `repository`, `python -m <module>`, from the directory `cwd`: the repository by default."""
     return subprocess.run(
-        [sys.executable, str(repository / "tools" / script), *arguments],
-        cwd=cwd, capture_output=True, text=True, timeout=300,
+        [sys.executable, "-m", module, *(str(argument) for argument in arguments)],
+        cwd=repository if cwd is None else cwd, env=environ_of(repository, **variables), capture_output=True, text=True, timeout=timeout,
     )
+
+
+def run_tool(tool, repository, *arguments, cwd):
+    """Run a tool of the package of `repository`, by its name for the command, from the directory `cwd`."""
+    return python_m("drbenchmark.tools.cli", tool, *arguments, repository=repository, cwd=cwd, timeout=300)
+
+
+def use_repository(monkeypatch, repository):
+    """Make the package that is imported here read and write in `repository`, for the time of a test."""
+    repository = str(repository)
+    monkeypatch.setattr(paths, "REPO_DIR", repository)
+    for name, relative in (("RECIPES_DIR", "recipes"), ("MODELS_DIR", "models"), ("REPORTS_DIR", "reports"),
+                           ("MODELS_FILE", "models.txt"), ("CONFIG_FILE", "config.yaml")):
+        monkeypatch.setattr(paths, name, os.path.join(repository, relative))
 
 
 def run_without_slurm(script, cwd, directory, task_id=0, last_task_id=None, run_python=False):

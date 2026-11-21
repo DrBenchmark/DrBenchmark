@@ -26,10 +26,10 @@ The commands of the tutorial are typed at the root of the repository. The first 
 ## 1. Train a model on a task
 
 ```bash
-python run.py --tasks quaero-ner_medline --models Dr-BERT/DrBERT-7GB --offline false --epochs 5
+python -m drbenchmark.train.cli --tasks quaero-ner_medline --models Dr-BERT/DrBERT-7GB --offline false --epochs 5
 ```
 
-- `--tasks`: the task, one of the 27 names that `python run.py --help` lists and that [recipes/README.md](./recipes/README.md) describes. Several names can be given, or `all`.
+- `--tasks`: the task, one of the 27 names that `python -m drbenchmark.train.cli --help` lists and that [recipes/README.md](./recipes/README.md) describes. Several names can be given, or `all`.
 - `--models`: the model to fine-tune, by its name on the HuggingFace Hub or by the path of its directory. Without `--models`, the models are the ones of `models.txt`.
 - `--offline false`: the dataset and the model are downloaded from the HuggingFace Hub. Without it they are read from local copies, which have to be made first: this is the default mode of the repository, for a machine without network access (see [Running the benchmark](./README.md#running-the-benchmark)).
 - `--epochs 5`: 5 epochs instead of the 15 of the task, to make the tutorial short. The hyper-parameters of a task are in its YAML file, [recipes/quaero/yaml/ner.yaml](./recipes/quaero/yaml/ner.yaml): a run of the benchmark is given none on its command line.
@@ -57,7 +57,7 @@ The name of a run is built from its arguments: the task, the model, the seed and
 The same command, a second time, computes nothing: the results of its run exist.
 
 ```bash
-python run.py --tasks quaero-ner_medline --models Dr-BERT/DrBERT-7GB --offline false --epochs 5
+python -m drbenchmark.train.cli --tasks quaero-ner_medline --models Dr-BERT/DrBERT-7GB --offline false --epochs 5
 ```
 
 ```plain
@@ -70,10 +70,10 @@ This configuration was already computed (seed: 0, model: Dr-BERT/DrBERT-7GB).
 2026-11-20 19:05:45 INFO::1 run(s): 0 computed, 1 already computed, 0 failed
 ```
 
-A score of the benchmark is the average of several runs that only differ by their seed: 4 runs in the paper. `run.py` gives the seed 0 to the first run of a task for a model, the seed 1 to the second one, and so on. With `--nb-run 2`, the first run is skipped and the second one is computed:
+A score of the benchmark is the average of several runs that only differ by their seed: 4 runs in the paper. The command gives the seed 0 to the first run of a task for a model, the seed 1 to the second one, and so on. With `--nb-run 2`, the first run is skipped and the second one is computed:
 
 ```bash
-python run.py --tasks quaero-ner_medline --models Dr-BERT/DrBERT-7GB --offline false --epochs 5 --nb-run 2
+python -m drbenchmark.train.cli --tasks quaero-ner_medline --models Dr-BERT/DrBERT-7GB --offline false --epochs 5 --nb-run 2
 ```
 
 ```plain
@@ -91,18 +91,18 @@ A benchmark that was interrupted is resumed in the same way: the same command on
 ## 3. Collect the scores
 
 ```bash
-python tools/CollectAndAverageScores.py
+python -m drbenchmark.tools.cli collect-and-average-scores
 ```
 
 ```plain
 Reading run results...
-Dumping to stats/results.json
+Dumping to reports/results.json
 Averaging runs...
-Dumping to stats/overall_averaged_metrics.json
-Dumping to stats/overall_std_metrics.json
+Dumping to reports/overall_averaged_metrics.json
+Dumping to reports/overall_std_metrics.json
 ```
 
-The tool reads the results of every run of every recipe. `stats/results.json` has the scores of each run on the test set, by model then by task. The two other files have their averages and their standard deviations.
+The tool reads the results of every run of every recipe. `reports/results.json` has the scores of each run on the test set, by model then by task. The two other files have their averages and their standard deviations.
 
 ```json
 {
@@ -126,7 +126,7 @@ The tool reads the results of every run of every recipe. `stats/results.json` ha
 The table of the benchmark has one row for each score of each task and one column for each model, with the average of its runs:
 
 ```bash
-python tools/BuildExcelTableOfScores.py --nb-run 2 --csv --std
+python -m drbenchmark.tools.cli build-excel-table-of-scores --nb-run 2 --csv --std
 ```
 
 ```plain
@@ -139,14 +139,14 @@ E3C,NER Clinical,F1,,
 ...
 ```
 
-The F1 of the two runs is 55.94 on average, and their standard deviation is 0.08. The other tasks have no run. The table expects 4 runs for a task: `--nb-run 2` is for the two runs of the tutorial. Without `--csv`, it is written in an Excel file, `stats/overall_results_2runs.xlsx`. The other tools that read the runs are described in [tools/README.md](./tools/README.md).
+The F1 of the two runs is 55.94 on average, and their standard deviation is 0.08. The other tasks have no run. The table expects 4 runs for a task: `--nb-run 2` is for the two runs of the tutorial. Without `--csv`, it is written in an Excel file, `reports/overall_results_2runs.xlsx`. The other tools that read the runs are described in [drbenchmark/tools/README.md](./drbenchmark/tools/README.md).
 
 ## 4. Test the model on a sentence
 
-Each run kept its best model. `predict.py` lists the runs and their models:
+Each run kept its best model. The command that predicts lists the runs and their models:
 
 ```bash
-python predict.py --list
+python -m drbenchmark.predict.cli --list
 ```
 
 ```plain
@@ -160,7 +160,7 @@ validation: score, on the validation set, of the checkpoint that the run kept. F
 The model that predicts is the one of the run of seed 0, which has the best score on the validation set. `--seed 1` takes the other one.
 
 ```bash
-python predict.py --task quaero-ner_medline --model Dr-BERT/DrBERT-7GB "Une femme de 44 ans était hospitalisée pour une toux sèche."
+python -m drbenchmark.predict.cli --task quaero-ner_medline --model Dr-BERT/DrBERT-7GB "Une femme de 44 ans était hospitalisée pour une toux sèche."
 ```
 
 ```plain
@@ -170,14 +170,14 @@ Une [femme de 44 ans]/LIVB était hospitalisée pour une [toux sèche]/DISO .
 
 The words between brackets are an entity, followed by its class: a living being (`LIVB`) and a disorder (`DISO`), two of the ten classes of QUAERO, which [its README](./recipes/quaero/README.md) lists. The other words are in no entity.
 
-- Without a sentence, `predict.py` asks for sentences, until an empty line.
+- Without a sentence, the command asks for sentences, until an empty line.
 - `--input sentences.txt` labels the sentences of a file, and `--evaluate corpus.conll` scores the model on an annotated corpus of yours: see [Using a trained model](./README.md#using-a-trained-model).
 - The notebook [predict_demo.ipynb](./predict_demo.ipynb) highlights the entities of a sentence that is typed.
 
 ## 5. Look at the errors of the model
 
 ```bash
-python tools/ShowPredictionErrors.py --task quaero-ner_medline --model Dr-BERT/DrBERT-7GB --max-confusions 5 --max-examples 2
+python -m drbenchmark.tools.cli show-prediction-errors --task quaero-ner_medline --model Dr-BERT/DrBERT-7GB --max-confusions 5 --max-examples 2
 ```
 
 ```plain
@@ -207,10 +207,10 @@ The results of a run have its predictions on the test set. The tool takes the ru
 
 ## 6. Free the disk space
 
-The two runs kept 890 MB of models, and `predict.py` takes one of them. `tools/RemoveKeptModels.py` lists the other ones:
+The two runs kept 890 MB of models, and one of them is taken to predict. `remove-kept-models` lists the other ones:
 
 ```bash
-python tools/RemoveKeptModels.py
+python -m drbenchmark.tools.cli remove-kept-models
 ```
 
 ```plain
@@ -218,18 +218,18 @@ python tools/RemoveKeptModels.py
 1 model to remove, 445.3 MB: 1 model stays. Nothing was removed: give --remove to remove them.
 ```
 
-`--remove` removes them. The results of the runs stay: their scores are collected as before. With `--keep_model false`, `run.py` does not keep the model of a run at all.
+`--remove` removes them. The results of the runs stay: their scores are collected as before. With `--keep_model false`, the command that trains does not keep the model of a run at all.
 
 ## What next
 
-**The runs of the tutorial are not runs of the benchmark**: they were trained for 5 epochs. The scores of runs that were not trained in the same way are not averaged: `CollectAndAverageScores.py` stops, and lists what differs. Before the benchmark is run for this task and this model, remove the two runs of the tutorial: the models that the runs of the task kept for the model, then their results.
+**The runs of the tutorial are not runs of the benchmark**: they were trained for 5 epochs. The scores of runs that were not trained in the same way are not averaged: `collect-and-average-scores` stops, and lists what differs. Before the benchmark is run for this task and this model, remove the two runs of the tutorial: the models that the runs of the task kept for the model, then their results.
 
 ```bash
-python tools/RemoveKeptModels.py --task quaero-ner_medline --model Dr-BERT/DrBERT-7GB --all --remove
+python -m drbenchmark.tools.cli remove-kept-models --task quaero-ner_medline --model Dr-BERT/DrBERT-7GB --all --remove
 rm recipes/quaero/runs/DrBenchmark-quaero-ner_medline-3af4cf7540034bff.json recipes/quaero/runs/DrBenchmark-quaero-ner_medline-e5de16c4954b4c11.json
 ```
 
-- **The whole benchmark**: `python run.py --tasks all --nb-run 4` does 4 runs of every task for each model of `models.txt`, which is where [other models](./README.md#evaluate-other-models) are added. On a cluster, the scripts for SLURM do one run per job: see [Running with SLURM](./README.md#running-with-slurm).
-- **Without network access**: `python download_datasets_locally.py` and `python download_models_locally.py` save the datasets and the models where the runs read them in offline mode, which is the default one. `run.py` is then typed without `--offline false`, and `ShowPredictionErrors.py` with `--offline`.
-- **Your own data**: `predict.py` labels the sentences of a file, and scores a model on an annotated corpus: see [Using a trained model](./README.md#using-a-trained-model).
+- **The whole benchmark**: `python -m drbenchmark.train.cli --tasks all --nb-run 4` does 4 runs of every task for each model of `models.txt`, which is where [other models](./README.md#evaluate-other-models) are added. On a cluster, the scripts for SLURM do one run per job: see [Running with SLURM](./README.md#running-with-slurm).
+- **Without network access**: `python -m drbenchmark.corpus.cli download` and `python -m drbenchmark.model.cli download` save the datasets and the models where the runs read them in offline mode, which is the default one. The command that trains is then typed without `--offline false`, and `show-prediction-errors` with `--offline`.
+- **Your own data**: the command that predicts labels the sentences of a file, and scores a model on an annotated corpus: see [Using a trained model](./README.md#using-a-trained-model).
 - **A task of your own**: [recipes/ADDING_A_TASK.md](./recipes/ADDING_A_TASK.md) adds a task to the benchmark, from a template recipe.

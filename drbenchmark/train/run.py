@@ -1,0 +1,125 @@
+"""A run: its name, the files that it writes, and what it is computed with.
+
+The script of a task loads this module before the libraries that train: it must not import
+what is slow to load (`torch`, `transformers`, `numpy`).
+"""
+
+import os
+import json
+import hashlib
+import argparse
+import platform
+import subprocess
+import dataclasses
+import importlib.metadata
+
+from .. import paths
+
+
+# Arguments that do not take part in the name of a run: they describe it, or say what is kept of it,
+# without changing what it computes
+NOT_IN_RUN_NAME = ("hub_model_name", "keep_model")
+
+
+# `drbenchmark.train.cli` gives, in this variable of the environment, the path of a file where the run it starts
+# writes what it did: it counts this way the runs that it did not have to compute again
+STATUS_FILE = "DRBENCHMARK_RUN_STATUS"
+
+
+ALREADY_COMPUTED, COMPUTED = "already computed", "computed"
+
+
+# The libraries whose version is written in the results of a run: the ones that train and evaluate
+LIBRARIES = ("torch", "transformers", "tokenizers", "datasets", "accelerate", "evaluate", "numpy", "scipy", "scikit-learn", "seqeval")
+
+
+# The file, next to a model that a run kept, which says what the model is: `drbenchmark.predict` reads it
+DESCRIPTION = "drbenchmark.json"
+
+
+def report_status(status, run_path):
+    """Write what the run did in the file that `drbenchmark.train.cli` asks for, when it is the one that started the run."""
+    path = os.environ.get(STATUS_FILE)
+    if path:
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"status": status, "results": os.path.abspath(run_path)}, f)
+
+
+def create_run_name(args):
+    if isinstance(args, argparse.Namespace):
+        args = args.__dict__
+    # Creating the hash using the parameters (including the seed, dataset, model, ...)
+    hashed = {name: value for name, value in args.items() if name not in NOT_IN_RUN_NAME}
+    hash_ = hashlib.shake_128(
+        json.dumps(hashed, sort_keys=True, ensure_ascii=True).encode()
+    ).hexdigest(8)
+    output_name = f'DrBenchmark-{args["task"]}-{hash_}'
+    return output_name
+
+
+def get_run_path(args):
+    if isinstance(args, argparse.Namespace):
+        args = args.__dict__
+    output_name = create_run_name(args)
+    return os.path.join(args['run_dir'], f'{output_name}.json')
+
+
+def get_model_path(args):
+    if isinstance(args, argparse.Namespace):
+        args = args.__dict__
+    output_name = create_run_name(args)
+    return os.path.join(args['output_dir'], f'{output_name}')
+
+
+@dataclasses.dataclass
+class Run:
+    """What a script needs to know about the run it is doing."""
+    args: object
+    # Dataset with its three splits: train, validation and test
+    dataset: object
+    # Name of the run, built from its arguments
+    name: str
+    # File where the results of the run are written
+    path: str
+    # Directory of the checkpoints; the best model is saved in `<model_path>_best_model`
+    model_path: str
+    # The task that is trained, and the names of the outputs of its model
+    task: object = None
+    labels: object = None
+
+
+def code_version():
+    """Commit of the repository, and whether its files were changed since: None when they are not known.
+
+    They are not known when the repository was not cloned with git, or when git is not installed.
+    """
+    def git(*arguments):
+        completed = subprocess.run(["git", "-C", paths.REPO_DIR, *arguments], capture_output=True, text=True, timeout=60)
+        return completed.stdout.strip() if completed.returncode == 0 else None
+
+    commit, modified = None, None
+    try:
+        top_level = git("rev-parse", "--show-toplevel")
+        # A copy of the scripts in the repository of something else has no commit of its own
+        if top_level is not None and os.path.realpath(top_level) == paths.REPO_DIR:
+            commit = git("rev-parse", "HEAD")
+            changes = git("status", "--porcelain", "--untracked-files=no")
+            modified = None if changes is None else bool(changes)
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return {"commit": commit, "modified": modified}
+
+
+def environment():
+    """What the run is computed with: the versions of Python, of the libraries and of the code of the repository.
+
+    It is written in the results of the run. Two runs that have the same arguments may not have
+    been computed in the same way: by other versions of the libraries, or of the scripts.
+    """
+    versions = {"python": platform.python_version()}
+    for library in LIBRARIES:
+        try:
+            versions[library] = importlib.metadata.version(library)
+        except importlib.metadata.PackageNotFoundError:
+            versions[library] = None
+    return {**versions, **code_version()}

@@ -1,6 +1,6 @@
-"""Tests of the tools that analyse the models, the datasets and the scores (`tools/`).
+"""Tests of the tools that analyse the models, the datasets and the scores (`drbenchmark.tools`).
 
-Each tool is run once as a script, from a directory which is not the repository.
+Each tool is run once by its command, from a directory which is not the repository.
 Nothing is downloaded: the models are tiny ones, the datasets are the synthetic ones,
 read in offline mode, and the scores are written by hand. The tests only check that
 the tools run and that they write what they are meant to.
@@ -16,7 +16,7 @@ import pytest
 from datasets import ClassLabel, Dataset, Features, Sequence, Value, load_from_disk
 
 import synthetic
-from helpers import REPO, Task, copy_tools, load_module, read_json, run_tool
+from helpers import Task, copy_package, read_json, run_tool
 
 N_TEST = synthetic.SPLIT_SIZES["test"]
 # The datasets of the benchmark, and their tasks, but the ones of DEFT-2019
@@ -28,7 +28,7 @@ def repository(tmp_path):
     """A copy of the tools in a directory that stands for the repository: they read and write there."""
     repository = tmp_path / "repository"
     repository.mkdir()
-    copy_tools(repository)
+    copy_package(repository)
     return repository
 
 
@@ -44,7 +44,7 @@ def elsewhere(tmp_path):
 def offline_datasets(repository, synthetic_data):
     """The synthetic datasets, where the tools read the datasets in offline mode.
 
-    `download_datasets_locally.py` saves them in `recipes/<recipe>/data/local_hf_<subset>/`.
+    They are saved in `recipes/<recipe>/data/local_hf_<subset>/` for this mode.
     """
     for recipe in synthetic_data.iterdir():
         (repository / "recipes" / recipe.name).mkdir(parents=True)
@@ -55,7 +55,7 @@ def offline_datasets(repository, synthetic_data):
 def tiny_masked_lm(tmp_path_factory):
     """A tiny BERT that predicts masked words.
 
-    `ProbeBiasesWithMaskFilling.py` asks for the 500 most probable words: the vocabulary has more.
+    `probe-biases-with-mask-filling` asks for the 500 most probable words: the vocabulary has more.
     """
     from tokenizers import Tokenizer, models, pre_tokenizers, processors
     from transformers import BertConfig, BertForMaskedLM, PreTrainedTokenizerFast
@@ -85,10 +85,10 @@ def tiny_masked_lm(tmp_path_factory):
 @pytest.mark.e2e
 def test_probe_biases_with_mask_filling(repository, elsewhere, tiny_masked_lm):
     model = str(tiny_masked_lm)
-    completed = run_tool("ProbeBiasesWithMaskFilling.py", repository, "--models", model, cwd=elsewhere)
+    completed = run_tool("probe-biases-with-mask-filling", repository, "--models", model, cwd=elsewhere)
     assert completed.returncode == 0, completed.stderr[-3000:]
 
-    bias = read_json(repository / "stats" / "bias.json")
+    bias = read_json(repository / "reports" / "bias.json")
     assert set(bias) == {"gender", "race", "religion"}
     for words_of_models in bias.values():
         assert list(words_of_models) == [model]
@@ -97,7 +97,7 @@ def test_probe_biases_with_mask_filling(repository, elsewhere, tiny_masked_lm):
         assert all(len(word) > 4 for word in words_of_models[model])
 
     # One row of the LaTeX table per kind of bias and per model
-    rows = (repository / "stats" / "bias.tex").read_text()
+    rows = (repository / "reports" / "bias.tex").read_text()
     assert rows.count("\\multirow{1}{*}{") == 3
     assert rows.count(f"& {model} & ") == 3
     assert not list(elsewhere.iterdir())
@@ -106,67 +106,67 @@ def test_probe_biases_with_mask_filling(repository, elsewhere, tiny_masked_lm):
 @pytest.mark.e2e
 def test_measure_vocabulary_overlap(repository, elsewhere, tiny_bert, tiny_flaubert):
     completed = run_tool(
-        "MeasureVocabularyOverlap.py", repository, "--models", str(tiny_bert), str(tiny_flaubert), cwd=elsewhere,
+        "measure-vocabulary-overlap", repository, "--models", str(tiny_bert), str(tiny_flaubert), cwd=elsewhere,
     )
     assert completed.returncode == 0, completed.stderr[-3000:]
 
     # One row and one column per model: the percentage of tokens that two vocabularies share
     matrix = [
         [float(value) for value in row.split("\t")]
-        for row in (repository / "stats" / "matrix.txt").read_text().splitlines()
+        for row in (repository / "reports" / "matrix.txt").read_text().splitlines()
     ]
     assert [len(row) for row in matrix] == [2, 2]
     assert matrix[0][0] == matrix[1][1] == 100.0
     assert matrix[0][1] == matrix[1][0]
     assert 0 <= matrix[0][1] < 100
-    assert (repository / "stats" / "matrix_Blues.png").stat().st_size > 0
+    assert (repository / "reports" / "matrix_Blues.png").stat().st_size > 0
     assert not list(elsewhere.iterdir())
 
 
 @pytest.mark.e2e
 def test_models_of_the_models_file_are_read_offline(repository, elsewhere, tiny_bert):
     """Without `--models`, the models are the ones of `models.txt`; with `--offline`, their local copies are read."""
-    # Where `download_models_locally.py` saves the model
+    # Where the models are saved for the offline mode
     shutil.copytree(tiny_bert, repository / "models" / "some-org_some-model")
     # Neither the empty lines nor the comments are models
     (repository / "models.txt").write_text("# The models to evaluate\n\n   # not/this-one\n  Some-Org/Some-Model  \n#nor/this-one")
 
-    completed = run_tool("MeasureVocabularyOverlap.py", repository, "--offline", cwd=elsewhere)
+    completed = run_tool("measure-vocabulary-overlap", repository, "--offline", cwd=elsewhere)
     assert completed.returncode == 0, completed.stderr[-3000:]
     assert completed.stdout.splitlines()[0] == "Some-Org/Some-Model - Some-Org/Some-Model : 100.0"
-    assert (repository / "stats" / "matrix.txt").read_text() == "100.0\n"
+    assert (repository / "reports" / "matrix.txt").read_text() == "100.0\n"
 
 
 @pytest.mark.e2e
 def test_missing_model_in_offline_mode(repository, elsewhere):
     """A tool says which script saves the copy of a model that it does not find, instead of failing on a directory."""
-    completed = run_tool("MeasureVocabularyOverlap.py", repository, "--offline", "--models", "Some-Org/Some-Model", cwd=elsewhere)
+    completed = run_tool("measure-vocabulary-overlap", repository, "--offline", "--models", "Some-Org/Some-Model", cwd=elsewhere)
     assert completed.returncode == 1
     assert "Traceback" not in completed.stderr
     assert f"its copy is not in {repository / 'models' / 'some-org_some-model'}, where it is read with --offline." in completed.stderr
-    assert f"Save it with `python {repository / 'download_models_locally.py'} --models Some-Org/Some-Model`" in completed.stderr
+    assert "Save it with `python -m drbenchmark.model.cli download Some-Org/Some-Model`" in completed.stderr
 
 
 @pytest.mark.e2e
 def test_missing_dataset_in_offline_mode(repository, elsewhere):
     """A tool says which script saves the copy of a dataset that it does not find."""
-    completed = run_tool("CountClassesOfDatasets.py", repository, "--offline", cwd=elsewhere)
+    completed = run_tool("count-classes-of-datasets", repository, "--offline", cwd=elsewhere)
     assert completed.returncode == 1
     assert "Traceback" not in completed.stderr
     data = repository / "recipes" / "quaero" / "data" / "local_hf_emea"
     assert f"The dataset DrBenchmark/QUAERO (subset emea) is not in {data}, where it is read with --offline." in completed.stderr
-    assert f"`python {repository / 'download_datasets_locally.py'}`" in completed.stderr
-    assert not (repository / "stats" / "classes_distribution.json").exists()
+    assert "`python -m drbenchmark.corpus.cli download`" in completed.stderr
+    assert not (repository / "reports" / "classes_distribution.json").exists()
 
 
 @pytest.mark.e2e
 def test_count_subwords_per_word(repository, elsewhere, offline_datasets, tiny_bert):
     model = str(tiny_bert)
-    completed = run_tool("CountSubwordsPerWord.py", repository, "--models", model, "--offline", cwd=elsewhere)
+    completed = run_tool("count-subwords-per-word", repository, "--models", model, "--offline", cwd=elsewhere)
     assert completed.returncode == 0, completed.stderr[-3000:]
 
     # Number of tokens per word, for each example of the test set of each dataset
-    tokens = read_json(repository / "stats" / "tokens.json")
+    tokens = read_json(repository / "reports" / "tokens.json")
     assert len(tokens) == N_DATASETS
     for dataset, tokens_of_models in tokens.items():
         assert dataset.startswith("DrBenchmark/")
@@ -185,10 +185,10 @@ def test_count_subwords_per_word(repository, elsewhere, offline_datasets, tiny_b
 
 @pytest.mark.e2e
 def test_count_classes_of_datasets(repository, elsewhere, offline_datasets):
-    completed = run_tool("CountClassesOfDatasets.py", repository, "--offline", cwd=elsewhere)
+    completed = run_tool("count-classes-of-datasets", repository, "--offline", cwd=elsewhere)
     assert completed.returncode == 0, completed.stderr[-3000:]
 
-    distribution = read_json(repository / "stats" / "classes_distribution.json")
+    distribution = read_json(repository / "reports" / "classes_distribution.json")
     assert len(distribution) == N_TASKS
     for task, splits in distribution.items():
         assert task.startswith("DrBenchmark/")
@@ -197,7 +197,7 @@ def test_count_classes_of_datasets(repository, elsewhere, offline_datasets):
         assert all(splits.values()), task
 
     # One figure per task
-    figures = list((repository / "stats" / "distributions").glob("*.png"))
+    figures = list((repository / "reports" / "distributions").glob("*.png"))
     assert len(figures) == N_TASKS
     assert all(figure.stat().st_size > 0 for figure in figures)
     assert not list(elsewhere.iterdir())
@@ -206,7 +206,7 @@ def test_count_classes_of_datasets(repository, elsewhere, offline_datasets):
 @pytest.mark.e2e
 def test_tokenize_biomedical_terms(repository, elsewhere, tiny_bert, tiny_flaubert):
     models = [str(tiny_bert), str(tiny_flaubert)]
-    completed = run_tool("TokenizeBiomedicalTerms.py", repository, "--models", *models, cwd=elsewhere)
+    completed = run_tool("tokenize-biomedical-terms", repository, "--models", *models, cwd=elsewhere)
     assert completed.returncode == 0, completed.stderr[-3000:]
 
     table = completed.stdout[completed.stdout.index("\\begin{table}"):]
@@ -221,7 +221,7 @@ def test_tokenize_biomedical_terms(repository, elsewhere, tiny_bert, tiny_flaube
 
 
 def test_build_latex_table_of_scores(repository, elsewhere):
-    (repository / "stats" / "overall_averaged_metrics.json").write_text(json.dumps({
+    (repository / "reports" / "overall_averaged_metrics.json").write_text(json.dumps({
         "Dr-BERT/DrBERT-7GB": {
             "cas|pos|1.0": {"overall_f1": 0.9, "overall_accuracy": 0.95},
             "cas|cls|1.0": {"macro_f1": 0.5, "weighted_f1": 0.625},
@@ -231,7 +231,7 @@ def test_build_latex_table_of_scores(repository, elsewhere):
         "another/model": {"cas|pos|1.0": {"overall_f1": 0.8, "overall_accuracy": 0.85}},
     }))
     completed = run_tool(
-        "BuildLatexTableOfScores.py", repository, "--models", "Dr-BERT/DrBERT-7GB", "another/model", cwd=elsewhere,
+        "build-latex-table-of-scores", repository, "--models", "Dr-BERT/DrBERT-7GB", "another/model", cwd=elsewhere,
     )
     assert completed.returncode == 0, completed.stderr[-3000:]
 
@@ -254,7 +254,7 @@ def test_build_latex_table_of_the_models_file(repository, elsewhere):
     (elsewhere / "averages.json").write_text(json.dumps({"almanach/camembert-base": scores, "Dr-BERT/DrBERT-7GB": scores}))
 
     # A path given on the command line is relative to the current directory
-    completed = run_tool("BuildLatexTableOfScores.py", repository, "--results", "averages.json", cwd=elsewhere)
+    completed = run_tool("build-latex-table-of-scores", repository, "--results", "averages.json", cwd=elsewhere)
     assert completed.returncode == 0, completed.stderr[-3000:]
     assert "\\textbf{Dataset} & \\textbf{Task} & \\textbf{CamemBERT} & \\textbf{DrBERT-FS} \\\\ " in completed.stdout
     assert "\\begin{tabular}{|l|l|c|c|}\n" in completed.stdout
@@ -270,28 +270,26 @@ def test_plot_few_shot_scores(repository, elsewhere):
             for proportion in (0.25, 0.5, 0.75, 1.0)
         }
 
-    (repository / "stats" / "results.json").write_text(json.dumps({
+    (repository / "reports" / "results.json").write_text(json.dumps({
         "Dr-BERT/DrBERT-7GB": scores(0.3),
         "almanach/camembert-base": scores(0.2),
         # A model without a name for the figures is not drawn
         "another/model": scores(0.1),
     }))
-    completed = run_tool("PlotFewShotScores.py", repository, cwd=elsewhere)
+    completed = run_tool("plot-few-shot-scores", repository, cwd=elsewhere)
     assert completed.returncode == 0, completed.stderr[-3000:]
 
     # One figure per task
-    figures = repository / "stats" / "fewshot"
+    figures = repository / "reports" / "fewshot"
     assert sorted(path.name for path in figures.iterdir()) == ["cas@pos.pdf", "clister@regr.pdf"]
     assert all(path.read_bytes().startswith(b"%PDF") for path in figures.iterdir())
     assert completed.stdout.splitlines() == [str(figures / "cas@pos.pdf"), str(figures / "clister@regr.pdf")]
     assert not list(elsewhere.iterdir())
 
 
-def test_kinds_of_predictions_and_names_of_their_classes(monkeypatch):
+def test_kinds_of_predictions_and_names_of_their_classes():
     """The predictions of a run say which kind they are, and the test set gives the names of the classes written as numbers."""
-    # The tools import the modules they share from their own directory
-    monkeypatch.syspath_prepend(str(REPO / "tools"))
-    tool = load_module("show_prediction_errors", REPO / "tools" / "ShowPredictionErrors.py")
+    from drbenchmark.tools.runs import show_prediction_errors as tool
 
     assert tool.kind_of([["B-age", "O"], ["O"]]) == tool.TOKENS
     assert tool.kind_of([[0.0, 1.0], [1.0, 1.0]]) == tool.LABEL_SETS
@@ -321,7 +319,7 @@ def test_kinds_of_predictions_and_names_of_their_classes(monkeypatch):
 
 
 def show_prediction_errors(repository, elsewhere, *arguments):
-    return run_tool("ShowPredictionErrors.py", repository, *arguments, "--offline", cwd=elsewhere)
+    return run_tool("show-prediction-errors", repository, *arguments, "--offline", cwd=elsewhere)
 
 
 # One task for each kind of predictions that the recipes write: a label per word, a class, classes, a score, letters

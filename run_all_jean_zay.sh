@@ -19,8 +19,8 @@
 # 2. Edit source ~/.profile for your environment file
 # 3. Edit --account for your JZ account
 
-# run.py, models.txt, recipes/ and logs/ are looked for in the directory the job is submitted from
-if [ ! -f run.py ] || [ ! -f models.txt ] || [ ! -d recipes ]; then
+# drbenchmark/, models.txt, recipes/ and logs/ are looked for in the directory the job is submitted from
+if [ ! -d drbenchmark ] || [ ! -f models.txt ] || [ ! -d recipes ]; then
     echo "This script has to be submitted from the root of the DrBenchmark repository, not from $PWD" >&2
     exit 1
 fi
@@ -33,8 +33,8 @@ conda activate DrBenchmark
 
 NBR_RUNS=4
 
-# Each job of the array does one run. run.py numbers the runs of every task for every model of
+# Each job of the array does one run. The command numbers the runs of every task for every model of
 # models.txt, and only does the one that has the number of the job: neither the tasks nor the
 # models are listed here. A run whose results exist is not computed again: submitting this
 # script again only computes the runs that are missing.
-srun python run.py --tasks all --nb-run "$NBR_RUNS" --job "$SLURM_ARRAY_TASK_ID"
+srun python -m drbenchmark.train.cli --tasks all --nb-run "$NBR_RUNS" --job "$SLURM_ARRAY_TASK_ID"

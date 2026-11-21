@@ -14,7 +14,7 @@ The corpus is hosted on the HuggingFace Hub: [DrBenchmark/MANTRAGSC](https://hug
 | `fr_medline` | Medline abstract titles   |    70 |         10 |   20 |
 | `fr_patents` | Biomedical patent claims  |    35 |          5 |   10 |
 
-The subsets are downloaded automatically when `offline` is set to `False` in `config.yaml`. When it is set to `True`, which is the default value of the repository, they are read from `./data/local_hf_<subset>/`: these directories are created by `python download_datasets_locally.py`, run from the root of the repository.
+The subsets are downloaded automatically when `offline` is set to `False` in `config.yaml`. When it is set to `True`, which is the default value of the repository, they are read from `./data/local_hf_<subset>/`: these directories are created by `python -m drbenchmark.corpus.cli download`, run from the root of the repository.
 
 ## Run Training
 
@@ -22,15 +22,15 @@ The launcher can be run from any directory: it finds its files from its own loca
 
 ```bash
 cd scripts/
-bash run.sh "Dr-BERT/DrBERT-7GB" "fr_emea"
-bash run.sh "Dr-BERT/DrBERT-7GB" "fr_medline"
-bash run.sh "Dr-BERT/DrBERT-7GB" "fr_patents"
+bash run_ner.sh "Dr-BERT/DrBERT-7GB" "fr_emea"
+bash run_ner.sh "Dr-BERT/DrBERT-7GB" "fr_medline"
+bash run_ner.sh "Dr-BERT/DrBERT-7GB" "fr_patents"
 ```
 
 Or, from the root of the repository:
 
 ```bash
-python run.py --tasks mantragsc-ner_emea mantragsc-ner_medline mantragsc-ner_patents --models "Dr-BERT/DrBERT-7GB"
+python -m drbenchmark.train.cli --tasks mantragsc-ner_emea mantragsc-ner_medline mantragsc-ner_patents --models "Dr-BERT/DrBERT-7GB"
 ```
 
 ## Named-Entity Recognition
@@ -39,7 +39,7 @@ The entities are annotated in the IOB2 format with UMLS Semantic Groups.
 
 **Entities** : `O`, and `B-` / `I-` for `ANAT`, `CHEM`, `DEVI`, `DISO`, `LIVB`, `OBJC`, `PHEN`, `PHYS` and `PROC`. The subset `fr_medline` also contains `GEOG`.
 
-- **Launcher**: `run.sh` (configuration: `yaml/ner.yaml`)
+- **Launcher**: `run_ner.sh` (configuration: `yaml/ner.yaml`)
 - **Metric**: SeqEval F1
 - **Reference results** for `Dr-BERT/DrBERT-7GB` (average of 4 runs, reported in Table 6 of the [DrBenchmark paper](https://hal.science/hal-04470938)):
 

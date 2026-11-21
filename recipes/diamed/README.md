@@ -12,7 +12,7 @@ The corpus is hosted on the HuggingFace Hub: [DrBenchmark/DiaMED](https://huggin
 
 The dataset also contains the figures of the clinical cases, which are not used by this recipe: about 730 MB have to be downloaded.
 
-The corpus is downloaded automatically when `offline` is set to `False` in `config.yaml`. When it is set to `True`, which is the default value of the repository, it is read from `./data/local_hf_None/`: this directory is created by `python download_datasets_locally.py`, run from the root of the repository.
+The corpus is downloaded automatically when `offline` is set to `False` in `config.yaml`. When it is set to `True`, which is the default value of the repository, it is read from `./data/local_hf_None/`: this directory is created by `python -m drbenchmark.corpus.cli download`, run from the root of the repository.
 
 ## Run Training
 
@@ -20,13 +20,13 @@ The launcher can be run from any directory: it finds its files from its own loca
 
 ```bash
 cd scripts/
-bash run.sh "Dr-BERT/DrBERT-7GB"
+bash run_cls.sh "Dr-BERT/DrBERT-7GB"
 ```
 
 Or, from the root of the repository:
 
 ```bash
-python run.py --tasks diamed-cls --models "Dr-BERT/DrBERT-7GB"
+python -m drbenchmark.train.cli --tasks diamed-cls --models "Dr-BERT/DrBERT-7GB"
 ```
 
 ## Multi-class Classification
@@ -58,7 +58,7 @@ Each clinical case (field `clinical_case`) is classified into one of the 22 foll
 
 The text of the clinical case is lowercased and its stop words are removed before being given to the model.
 
-- **Launcher**: `run.sh` (configuration: `yaml/cls.yaml`)
+- **Launcher**: `run_cls.sh` (configuration: `yaml/cls.yaml`)
 - **Metric**: weighted F1
 - **Reference result**: 60.45 for `Dr-BERT/DrBERT-7GB` (average of 4 runs, reported in Table 6 of the [DrBenchmark paper](https://hal.science/hal-04470938))
 

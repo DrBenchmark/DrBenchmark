@@ -10,7 +10,7 @@ The corpus is hosted on the HuggingFace Hub: [DrBenchmark/CLISTER](https://huggi
 |:---------|------:|-----------:|-----:|
 | `source` |   499 |        101 |  400 |
 
-The subset is downloaded automatically when `offline` is set to `False` in `config.yaml`. When it is set to `True`, which is the default value of the repository, it is read from `./data/local_hf_source/`: this directory is created by `python download_datasets_locally.py`, run from the root of the repository.
+The subset is downloaded automatically when `offline` is set to `False` in `config.yaml`. When it is set to `True`, which is the default value of the repository, it is read from `./data/local_hf_source/`: this directory is created by `python -m drbenchmark.corpus.cli download`, run from the root of the repository.
 
 ## Run Training
 
@@ -18,18 +18,18 @@ The launcher can be run from any directory: it finds its files from its own loca
 
 ```bash
 cd scripts/
-bash run.sh "Dr-BERT/DrBERT-7GB"
+bash run_regr.sh "Dr-BERT/DrBERT-7GB"
 ```
 
 Or, from the root of the repository:
 
 ```bash
-python run.py --tasks clister-regr --models "Dr-BERT/DrBERT-7GB"
+python -m drbenchmark.train.cli --tasks clister-regr --models "Dr-BERT/DrBERT-7GB"
 ```
 
 ## Result
 
-- **Launcher**: `run.sh` (configuration: `yaml/regr.yaml`)
+- **Launcher**: `run_regr.sh` (configuration: `yaml/regr.yaml`)
 - **Metrics**: EDRM and Spearman correlation
 
 ```plain

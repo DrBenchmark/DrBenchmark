@@ -1,4 +1,4 @@
-"""Tests of the tools that work on the results of the runs (`tools/`)."""
+"""Tests of the tools that work on the results of the runs (`drbenchmark.tools`)."""
 
 import ast
 import json
@@ -6,17 +6,25 @@ import os
 import re
 import shutil
 import statistics
-import subprocess
-import sys
 
 import pandas
 import pytest
 
-from helpers import ALL_TASKS, REPO, Runs, copy_tools, load_module, read_json, run_tool, run_without_slurm
+from helpers import ALL_TASKS, PACKAGE, REPO, Runs, copy_package, read_json, run_tool, run_without_slurm
 
-TOOLS = sorted(path.name for path in (REPO / "tools").glob("*.py"))
+from drbenchmark import protocol
+from drbenchmark.tools import cli as tools_cli
 
-# Metrics collected by `tools/CollectAndAverageScores.py` for each kind of task
+# The names of the tools for the command, `python -m drbenchmark.tools.cli <tool>`
+TOOLS = sorted(tools_cli.TOOLS)
+
+
+def file_of(tool):
+    """The file of a tool, from the directory of the tools: `scores/collect_and_average_scores.py`."""
+    return tools_cli.TOOLS[tool].replace(".", "/") + ".py"
+
+
+# Metrics collected by the tool `collect-and-average-scores` for each kind of task
 COLLECTED_METRICS = {
     "pos": {"overall_f1", "overall_accuracy"},
     "ner": {"overall_f1", "overall_accuracy"},
@@ -27,7 +35,7 @@ COLLECTED_METRICS = {
 
 
 def results_key(task):
-    """Key of a task in `stats/results.json`, for the runs on the whole training set."""
+    """Key of a task in `reports/results.json`, for the runs on the whole training set."""
     return f"{task.recipe}|{task.name.split('-')[1]}|1.0"
 
 
@@ -46,9 +54,9 @@ def beginning_of_literal(node):
 
 @pytest.mark.parametrize("tool", TOOLS)
 def test_tool_does_not_use_a_path_relative_to_the_current_directory(tool):
-    """The tools find the files of the repository with `tools/repository_paths.py`: they can be run from any directory."""
+    """The tools find the files of the repository with `drbenchmark.paths`: they can be run from any directory."""
     relative_paths = []
-    for node in ast.walk(ast.parse((REPO / "tools" / tool).read_text())):
+    for node in ast.walk(ast.parse((PACKAGE / "tools" / file_of(tool)).read_text())):
         if isinstance(node, ast.Call) and node.args:
             function = getattr(node.func, "id", getattr(node.func, "attr", None))
             path = beginning_of_literal(node.args[0])
@@ -59,23 +67,24 @@ def test_tool_does_not_use_a_path_relative_to_the_current_directory(tool):
 
 @pytest.mark.parametrize("tool", TOOLS)
 def test_tool_does_nothing_when_it_is_imported(tool):
-    """The work of a tool is in functions, or under `if __name__ == '__main__'`: it has options and can be tested."""
-    tree = ast.parse((REPO / "tools" / tool).read_text())
+    """The work of a tool is in its function `main`, which the command calls: it has options and can be tested."""
+    tree = ast.parse((PACKAGE / "tools" / file_of(tool)).read_text())
     work = [f"line {node.lineno}" for node in tree.body if isinstance(node, (ast.For, ast.While, ast.With))]
     assert not work
+    assert "main" in [node.name for node in tree.body if isinstance(node, ast.FunctionDef)]
 
 
 @pytest.mark.parametrize("tool", TOOLS)
 def test_tool_is_documented(tool):
-    """`tools/README.md` says what each tool does."""
-    assert f"[{tool}](./{tool})" in (REPO / "tools" / "README.md").read_text()
+    """The README of the tools says what each tool does."""
+    assert f"[{tool}](./{file_of(tool)})" in (PACKAGE / "tools" / "README.md").read_text()
 
 
 @pytest.fixture(scope="module")
 def results_repository(run_recipe, tiny_bert, tmp_path_factory):
     """A copy of the layout of the repository, with the tools and one run of every task."""
     repository = tmp_path_factory.mktemp("results")
-    copy_tools(repository)
+    copy_package(repository)
     for task in ALL_TASKS:
         run = run_recipe(task.name, tiny_bert)
         run.check()
@@ -89,12 +98,12 @@ def results_repository(run_recipe, tiny_bert, tmp_path_factory):
 @pytest.mark.e2e
 def test_collect_and_average_scores(results_repository, tiny_bert, tmp_path):
     # The tool is run from another directory: it must find the results in its repository
-    completed = run_tool("CollectAndAverageScores.py", results_repository, cwd=tmp_path)
+    completed = run_tool("collect-and-average-scores", results_repository, cwd=tmp_path)
     assert completed.returncode == 0, completed.stderr[-3000:]
     assert not list(tmp_path.iterdir())
 
-    results = read_json(results_repository / "stats" / "results.json")
-    averages = read_json(results_repository / "stats" / "overall_averaged_metrics.json")
+    results = read_json(results_repository / "reports" / "results.json")
+    averages = read_json(results_repository / "reports" / "overall_averaged_metrics.json")
     assert list(results) == list(averages) == [str(tiny_bert)]
 
     expected = {results_key(task): COLLECTED_METRICS[task.kind] for task in ALL_TASKS}
@@ -106,8 +115,8 @@ def test_collect_and_average_scores(results_repository, tiny_bert, tmp_path):
 
 @pytest.mark.e2e
 def test_build_excel_table_of_scores(results_repository, tmp_path):
-    assert run_tool("CollectAndAverageScores.py", results_repository, cwd=tmp_path).returncode == 0
-    completed = run_tool("BuildExcelTableOfScores.py", results_repository, "--nb-run", "1", "--csv", cwd=tmp_path)
+    assert run_tool("collect-and-average-scores", results_repository, cwd=tmp_path).returncode == 0
+    completed = run_tool("build-excel-table-of-scores", results_repository, "--nb-run", "1", "--csv", cwd=tmp_path)
     assert completed.returncode == 0, completed.stderr[-3000:]
 
     lines = completed.stdout.strip().splitlines()
@@ -118,24 +127,24 @@ def test_build_excel_table_of_scores(results_repository, tmp_path):
     assert len(lines) - 1 == len(ALL_TASKS) - 1 + two_scores
 
     # A path given on the command line is relative to the current directory, as usual
-    shutil.copy(results_repository / "stats" / "results.json", tmp_path / "copy.json")
+    shutil.copy(results_repository / "reports" / "results.json", tmp_path / "copy.json")
     with_path = run_tool(
-        "BuildExcelTableOfScores.py", results_repository, "--nb-run", "1", "--csv", "--results", "copy.json", cwd=tmp_path,
+        "build-excel-table-of-scores", results_repository, "--nb-run", "1", "--csv", "--results", "copy.json", cwd=tmp_path,
     )
     assert with_path.returncode == 0, with_path.stderr[-3000:]
     assert with_path.stdout == completed.stdout
 
 
 class RunsRepository:
-    """A copy of the tools in a directory where runs are written by hand, to run `CollectAndAverageScores.py` on them."""
+    """A copy of the tools in a directory where runs are written by hand, to run `collect-and-average-scores` on them."""
 
     def __init__(self, directory):
         self.repository = directory / "repository"
         self.repository.mkdir()
-        copy_tools(self.repository)
+        copy_package(self.repository)
         self.elsewhere = directory / "elsewhere"
         self.elsewhere.mkdir()
-        self.stats = self.repository / "stats"
+        self.reports = self.repository / "reports"
 
     def write_run(self, name, *, task="morfitt-cls", updates_per_epoch=None, scores=(0.5, 0.25), environment=None,
                   **hyperparameters):
@@ -164,10 +173,10 @@ class RunsRepository:
         (runs_directory / f"{name}.json").write_text(json.dumps(run))
 
     def collect_and_average_scores(self, *arguments):
-        return run_tool("CollectAndAverageScores.py", self.repository, *arguments, cwd=self.elsewhere)
+        return run_tool("collect-and-average-scores", self.repository, *arguments, cwd=self.elsewhere)
 
     def results(self):
-        return read_json(self.stats / "results.json")
+        return read_json(self.reports / "results.json")
 
 
 @pytest.fixture
@@ -186,7 +195,7 @@ def test_runs_trained_in_the_same_way_are_averaged(runs):
     assert {metric: sorted(values) for metric, values in runs.results()["some/model"]["morfitt|cls|1.0"].items()} == {
         "macro_f1": [0.5, 1.0], "weighted_f1": [0.25, 0.75],
     }
-    averages = read_json(runs.stats / "overall_averaged_metrics.json")
+    averages = read_json(runs.reports / "overall_averaged_metrics.json")
     assert averages["some/model"]["morfitt|cls|1.0"] == {"macro_f1": 0.75, "weighted_f1": 0.5}
 
 
@@ -200,20 +209,20 @@ def test_standard_deviation_of_the_runs(runs):
 
     completed = runs.collect_and_average_scores()
     assert completed.returncode == 0, completed.stderr[-3000:]
-    deviations = read_json(runs.stats / "overall_std_metrics.json")
+    deviations = read_json(runs.reports / "overall_std_metrics.json")
     # The one of a sample: n - 1
     expected = {"macro_f1": statistics.stdev(macro), "weighted_f1": statistics.stdev(weighted)}
     assert deviations["some/model"]["morfitt|cls|1.0"] == pytest.approx(expected)
     assert deviations["some/model"]["deft2021|cls|1.0"] == {"macro_f1": None, "weighted_f1": None}
     # The averages are the ones of the same tasks
     assert {model: set(tasks) for model, tasks in deviations.items()} == {
-        model: set(tasks) for model, tasks in read_json(runs.stats / "overall_averaged_metrics.json").items()
+        model: set(tasks) for model, tasks in read_json(runs.reports / "overall_averaged_metrics.json").items()
     }
     average, deviation = round(100 * statistics.mean(weighted), 2), round(100 * expected["weighted_f1"], 2)
 
     # The table of the benchmark: the score of a classification task is its weighted F1
     def table(*arguments):
-        completed = run_tool("BuildExcelTableOfScores.py", runs.repository, *arguments, cwd=runs.elsewhere)
+        completed = run_tool("build-excel-table-of-scores", runs.repository, *arguments, cwd=runs.elsewhere)
         assert completed.returncode == 0, completed.stderr[-3000:]
         return completed.stdout.splitlines()
 
@@ -226,7 +235,7 @@ def test_standard_deviation_of_the_runs(runs):
 
     # The Excel file: the averages in its first sheet, as before, and the standard deviations in a second one
     table()
-    sheets = pandas.read_excel(runs.stats / "overall_results_4runs.xlsx", sheet_name=None)
+    sheets = pandas.read_excel(runs.reports / "overall_results_4runs.xlsx", sheet_name=None)
     assert list(sheets) == ["Sheet1", "std"]
     for name, value in (("Sheet1", average), ("std", deviation)):
         (row,) = [row for _, row in sheets[name].iterrows() if row["dataset"] == "MorFITT"]
@@ -236,7 +245,7 @@ def test_standard_deviation_of_the_runs(runs):
 
     # The LaTeX table
     def latex(*arguments):
-        completed = run_tool("BuildLatexTableOfScores.py", runs.repository, "--models", "some/model", *arguments, cwd=runs.elsewhere)
+        completed = run_tool("build-latex-table-of-scores", runs.repository, "--models", "some/model", *arguments, cwd=runs.elsewhere)
         assert completed.returncode == 0, completed.stderr[-3000:]
         return completed.stdout
 
@@ -245,7 +254,7 @@ def test_standard_deviation_of_the_runs(runs):
     assert f"& CLS & {average} {{\\scriptsize $\\pm$ {deviation}}} \\\\" in with_deviations
     # No standard deviation for the task that has one run
     assert "& CLS & 25.0 \\\\" in with_deviations
-    assert latex("--std", str(runs.stats / "overall_std_metrics.json")) == with_deviations
+    assert latex("--std", str(runs.reports / "overall_std_metrics.json")) == with_deviations
 
 
 def test_versions_that_differ_between_the_runs_are_listed(runs):
@@ -282,8 +291,8 @@ def test_runs_with_different_hyperparameters_are_not_averaged(runs):
 
     completed = runs.collect_and_average_scores()
     assert completed.returncode == 1
-    assert not (runs.stats / "results.json").exists()
-    assert not (runs.stats / "overall_averaged_metrics.json").exists()
+    assert not (runs.reports / "results.json").exists()
+    assert not (runs.reports / "overall_averaged_metrics.json").exists()
     # The report says which runs differ, on what, and how to go on
     for expected in (
         "some/model | morfitt-cls | 1.0 of the training set",
@@ -381,7 +390,7 @@ def test_runs_of_a_model_are_gathered_under_its_name_on_the_hub(runs):
     results = runs.results()
     assert list(results) == [name]
     assert sorted(results[name]["morfitt|cls|1.0"]["macro_f1"]) == [0.1, 0.2, 0.3, 0.4, 0.5]
-    assert list(read_json(runs.stats / "overall_averaged_metrics.json")) == [name]
+    assert list(read_json(runs.reports / "overall_averaged_metrics.json")) == [name]
 
 
 def test_name_of_an_old_run_is_looked_for_in_the_models_file(runs):
@@ -436,15 +445,15 @@ MODEL_OF_THE_FILE = "Dr-BERT/DrBERT-7GB"
 
 @pytest.fixture
 def write_slurm_script(tmp_path):
-    """Run `tools/WriteSlurmScriptForMissingRuns.py` in a repository whose `models.txt` has one model.
+    """Run `the tool write-slurm-script-for-missing-runs` in a repository whose `models.txt` has one model.
 
     `write_slurm_script(seeds, *arguments)` first writes the results of runs of this model: the
     seeds given for each task.
     """
-    pytest.importorskip("liquid", reason="python-liquid is needed by tools/WriteSlurmScriptForMissingRuns.py")
+    pytest.importorskip("liquid", reason="python-liquid is needed by the tool write-slurm-script-for-missing-runs")
     repository = tmp_path / "repository"
     repository.mkdir()
-    copy_tools(repository)
+    copy_package(repository)
     (repository / "models.txt").write_text(f"# The models to evaluate\n{MODEL_OF_THE_FILE}\n")
     runs = Runs(repository / "recipes")
     elsewhere = tmp_path / "elsewhere"
@@ -454,25 +463,25 @@ def write_slurm_script(tmp_path):
         for task_name, seeds in seeds_of_tasks.items():
             for seed in seeds:
                 runs.write(task=task_name, seed=seed, model=MODEL_OF_THE_FILE, **how_they_are_written)
-        return run_tool("WriteSlurmScriptForMissingRuns.py", repository, *arguments, cwd=elsewhere)
+        return run_tool("write-slurm-script-for-missing-runs", repository, *arguments, cwd=elsewhere)
 
     run.repository, run.runs = repository, runs
     return run
 
 
 def job(task_name, seed, model=MODEL_OF_THE_FILE):
-    """The job of a missing run: a run of `run.py`, with the seed of the run."""
-    return f"python run.py --tasks {task_name} --models {model} --nb-run 1 --seed {seed}"
+    """The job of a missing run: a run of the command that trains, with the seed of the run."""
+    return f"python -m drbenchmark.train.cli --tasks {task_name} --models {model} --nb-run 1 --seed {seed}"
 
 
 def jobs_of(script, task_name=None):
     """The jobs of a generated script, or its jobs for a task."""
-    jobs = re.findall(r'^    "(python run\.py .+)"$', script, re.M)
+    jobs = re.findall(r'^    "(python -m drbenchmark\.train\.cli .+)"$', script, re.M)
     return jobs if task_name is None else [command for command in jobs if f" --tasks {task_name} " in command]
 
 
 def test_write_slurm_script_for_missing_runs(write_slurm_script):
-    """The generated job array has one job per missing run, for 4 runs per task: `run.py` with the seed that has no run."""
+    """The generated job array has one job per missing run, for 4 runs per task: the command that trains with the seed that has no run."""
     completed = write_slurm_script({"cas-pos": [0, 1, 2, 3], "cas-cls": [0, 2]})
     assert completed.returncode == 0, completed.stderr[-3000:]
     script = completed.stdout
@@ -483,8 +492,8 @@ def test_write_slurm_script_for_missing_runs(write_slurm_script):
     assert jobs_of(script, "cas-pos") == []
     assert jobs_of(script, "cas-cls") == [job("cas-cls", 1), job("cas-cls", 3)]
     assert jobs_of(script, "quaero-ner_emea") == [job("quaero-ner_emea", seed) for seed in (0, 1, 2, 3)]
-    # The tasks are in the order `run.py --tasks all` does them
-    tasks = [command.split()[3] for command in jobs]
+    # The tasks are in the order `--tasks all` does them
+    tasks = [command.split()[command.split().index("--tasks") + 1] for command in jobs]
     assert tasks == sorted(tasks) and set(tasks) == {task.name for task in ALL_TASKS} - {"cas-pos"}
 
     first, last = re.search(r"^#SBATCH --array=(\d+)-(\d+)%\d+", script, re.M).groups()
@@ -532,7 +541,7 @@ def test_run_of_the_copy_of_a_model_is_one_of_the_model(write_slurm_script):
 
 
 def test_models_that_have_to_have_their_runs(write_slurm_script):
-    """The models of `models.txt`, or the ones of `--models`: a name is given to `run.py` as one argument."""
+    """The models of `models.txt`, or the ones of `--models`: a name is given to the command that trains as one argument."""
     completed = write_slurm_script({"cas-cls": [0, 1, 2, 3]}, "--models", MODEL_OF_THE_FILE, "some org/a model")
     assert completed.returncode == 0, completed.stderr[-3000:]
     assert jobs_of(completed.stdout, "cas-cls") == [job("cas-cls", seed, "'some org/a model'") for seed in (0, 1, 2, 3)]
@@ -554,11 +563,11 @@ def test_jobs_can_be_left_out_of_the_slurm_script(write_slurm_script):
 
 
 def test_number_of_runs_is_checked(tmp_path):
-    """`CheckNumberOfRuns.py` lists the scores that do not come from the expected number of runs: 4, or `--nb-run`."""
+    """`check-number-of-runs` lists the scores that do not come from the expected number of runs: 4, or `--nb-run`."""
     repository = tmp_path / "repository"
     repository.mkdir()
-    copy_tools(repository)
-    (repository / "stats" / "results.json").write_text(json.dumps({
+    copy_package(repository)
+    (repository / "reports" / "results.json").write_text(json.dumps({
         "some/model": {
             "cas|pos|1.0": {"overall_f1": [0.5] * 4, "overall_accuracy": [0.5] * 4},
             "cas|cls|1.0": {"macro_f1": [0.5] * 2, "weighted_f1": [0.5] * 2},
@@ -567,7 +576,7 @@ def test_number_of_runs_is_checked(tmp_path):
     }))
 
     def listed(*arguments):
-        completed = run_tool("CheckNumberOfRuns.py", repository, *arguments, cwd=tmp_path)
+        completed = run_tool("check-number-of-runs", repository, *arguments, cwd=tmp_path)
         assert completed.returncode == 0, completed.stderr[-3000:]
         # model  ->  dataset|task|fewshot  ->  metric  ->  number of runs
         return [tuple(line.split("  ->  ")) for line in completed.stdout.splitlines()]
@@ -586,30 +595,29 @@ def test_number_of_runs_is_checked(tmp_path):
     ]
 
 
-@pytest.mark.parametrize("tool", ["CheckNumberOfRuns.py", "WriteSlurmScriptForMissingRuns.py", "BuildExcelTableOfScores.py"])
+@pytest.mark.parametrize("tool", ["check-number-of-runs", "write-slurm-script-for-missing-runs", "build-excel-table-of-scores"])
 def test_tools_expect_the_same_number_of_runs(tool):
-    """The number of runs of the benchmark is written once, in `tools/number_of_runs.py`."""
-    if tool == "WriteSlurmScriptForMissingRuns.py":
-        pytest.importorskip("liquid", reason="python-liquid is needed by tools/WriteSlurmScriptForMissingRuns.py")
-    nb_runs = load_module("drbenchmark_number_of_runs", REPO / "tools" / "number_of_runs.py").NB_RUNS
-    usage = subprocess.run([sys.executable, str(REPO / "tools" / tool), "--help"], capture_output=True, text=True, timeout=120)
+    """The number of runs of the benchmark is written once, in `drbenchmark.protocol`."""
+    if tool == "write-slurm-script-for-missing-runs":
+        pytest.importorskip("liquid", reason="python-liquid is needed by the tool write-slurm-script-for-missing-runs")
+    nb_runs = protocol.NB_RUNS
+    usage = run_tool(tool, REPO, "--help", cwd=REPO)
     assert usage.returncode == 0, usage.stderr[-3000:]
     assert f"(default: {nb_runs})" in " ".join(usage.stdout.split())
 
 
 @pytest.mark.parametrize("arguments", [[], ["--jeanzay"]], ids=["slurm", "jean-zay"])
 def test_generated_slurm_script_is_submitted_from_the_root_of_the_repository(arguments, write_slurm_script, tmp_path):
-    """The jobs of the generated script run `run.py` in the directory it is submitted from: it refuses to run elsewhere."""
+    """The jobs of the generated script run the command that trains in the directory it is submitted from: it refuses to run elsewhere."""
     script = tmp_path / "missing_runs.sh"
     script.write_text(write_slurm_script({"cas-pos": [0, 1, 2, 3], "cas-cls": [0]}, *arguments).stdout)
     root = tmp_path / "root"
     (root / "recipes").mkdir(parents=True)
-    # A directory that has a file named `run.py`, without the recipes
+    # A directory that has a directory named `drbenchmark`, without the recipes
     not_the_repository = tmp_path / "not_the_repository"
-    not_the_repository.mkdir()
-    (not_the_repository / "run.py").touch()
+    (not_the_repository / "drbenchmark").mkdir(parents=True)
 
-    # Without `run.py` or without `recipes/`, or elsewhere: nothing is run, neither the set up of the environment nor a job
+    # Without `drbenchmark/` or without `recipes/`, or elsewhere: nothing is run, neither the set up of the environment nor a job
     for directory in (tmp_path / "elsewhere", root, not_the_repository):
         refused, commands = run_without_slurm(script, cwd=directory, directory=tmp_path / "slurm")
         assert refused.returncode == 1
@@ -617,7 +625,7 @@ def test_generated_slurm_script_is_submitted_from_the_root_of_the_repository(arg
         assert commands == []
 
     # From the root of the repository, the environment is set up and the job does its run
-    (root / "run.py").touch()
+    (root / "drbenchmark").mkdir()
     for task_id, command in ((0, job("cas-cls", 1)), (3, job("cas-ner_neg", 0))):
         accepted, commands = run_without_slurm(script, cwd=root, directory=tmp_path / "slurm", task_id=task_id)
         assert accepted.returncode == 0 and "has to be submitted" not in accepted.stderr

@@ -7,26 +7,29 @@ import subprocess
 
 import pytest
 
+from drbenchmark import paths
+from drbenchmark.train import run as run_module
 
-def test_versions_of_the_libraries(training):
-    environment = training.environment()
+
+def test_versions_of_the_libraries():
+    environment = run_module.environment()
     assert environment["python"] == platform.python_version()
-    assert set(training.LIBRARIES) <= set(environment)
-    for library in training.LIBRARIES:
+    assert set(run_module.LIBRARIES) <= set(environment)
+    for library in run_module.LIBRARIES:
         assert environment[library] == importlib.metadata.version(library)
     # A library that is not installed has no version
-    assert {"torch", "transformers", "datasets", "scikit-learn"} <= set(training.LIBRARIES)
-    assert set(environment) == {"python", *training.LIBRARIES, "commit", "modified"}
+    assert {"torch", "transformers", "datasets", "scikit-learn"} <= set(run_module.LIBRARIES)
+    assert set(environment) == {"python", *run_module.LIBRARIES, "commit", "modified"}
 
 
-def test_code_which_is_not_in_a_git_repository_has_no_commit(training, monkeypatch, tmp_path):
+def test_code_which_is_not_in_a_git_repository_has_no_commit(monkeypatch, tmp_path):
     """The archive of the repository, for instance: its commit is not known."""
-    monkeypatch.setattr(training.utils, "REPO_DIR", str(tmp_path))
-    assert training.code_version() == {"commit": None, "modified": None}
+    monkeypatch.setattr(paths, "REPO_DIR", str(tmp_path))
+    assert run_module.code_version() == {"commit": None, "modified": None}
 
 
 @pytest.fixture
-def repository(training, monkeypatch, tmp_path):
+def repository(monkeypatch, tmp_path):
     """A git repository with one commit, which stands for the one of the scripts: its directory and its commit."""
     if shutil.which("git") is None:
         pytest.skip("git is not installed")
@@ -43,27 +46,27 @@ def repository(training, monkeypatch, tmp_path):
     (directory / "script.py").write_text("first version\n")
     git("add", "script.py")
     git("commit", "--quiet", "-m", "First version")
-    monkeypatch.setattr(training.utils, "REPO_DIR", str(directory))
+    monkeypatch.setattr(paths, "REPO_DIR", str(directory))
     return directory, git("rev-parse", "HEAD")
 
 
-def test_commit_of_the_repository(training, repository):
+def test_commit_of_the_repository(repository):
     repository, commit = repository
     assert len(commit) == 40
-    assert training.code_version() == {"commit": commit, "modified": False}
+    assert run_module.code_version() == {"commit": commit, "modified": False}
 
     # The results of the runs and the models are not files of the repository
     (repository / "results.json").write_text("{}")
-    assert training.code_version() == {"commit": commit, "modified": False}
+    assert run_module.code_version() == {"commit": commit, "modified": False}
 
     # A script that was changed since the commit: the run was not computed by the code of the commit
     (repository / "script.py").write_text("second version\n")
-    assert training.code_version() == {"commit": commit, "modified": True}
+    assert run_module.code_version() == {"commit": commit, "modified": True}
 
 
-def test_copy_of_the_scripts_in_another_repository_has_no_commit(training, repository, monkeypatch):
+def test_copy_of_the_scripts_in_another_repository_has_no_commit(repository, monkeypatch):
     """The commit of a repository that contains a copy of the scripts is not the one of the scripts."""
     copy = repository[0] / "somewhere" / "DrBenchmark"
     copy.mkdir(parents=True)
-    monkeypatch.setattr(training.utils, "REPO_DIR", str(copy))
-    assert training.code_version() == {"commit": None, "modified": None}
+    monkeypatch.setattr(paths, "REPO_DIR", str(copy))
+    assert run_module.code_version() == {"commit": None, "modified": None}

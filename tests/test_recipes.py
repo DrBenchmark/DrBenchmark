@@ -1,8 +1,8 @@
-"""End-to-end tests: each task of `run.py` is trained and evaluated on synthetic data.
+"""End-to-end tests: each task of the benchmark is trained and evaluated on synthetic data.
 
-The script of each task is started as `run.py` starts it, with a tiny model and one
+The script of each task is started as the command that trains starts it, with a tiny model and one
 epoch. The scores are meaningless: the tests only check that every recipe runs and
-writes the results the tools of `tools/` expect.
+writes the results that the tools expect.
 """
 
 import importlib.metadata
@@ -16,6 +16,8 @@ import pytest
 
 import synthetic
 from helpers import ALL_TASKS, RECIPES, Task, read_json, run_command
+
+from drbenchmark.train import run as run_module
 
 pytestmark = pytest.mark.e2e
 
@@ -56,7 +58,7 @@ def test_recipe(task, run_recipe, tiny_bert):
     assert len(predictions["real_labels"]) == N_TEST
     assert len(predictions["system_predictions"]) == N_TEST
 
-    # The metrics read by `tools/CollectAndAverageScores.py`
+    # The metrics read by the tool that collects the scores
     metrics = result["metrics"]
     if task.kind in ("pos", "ner"):
         for name in ("overall_precision", "overall_recall", "overall_f1", "overall_accuracy"):
@@ -82,7 +84,7 @@ def names(directory):
     return sorted(path.name for path in directory.iterdir() if path.name != "__pycache__")
 
 
-# A task without subset, and one with a subset: by their launcher, and by their script as `run.py` starts it
+# A task without subset, and one with a subset: by their launcher, and by their script as the command starts it
 @pytest.mark.parametrize("task_name", ["cas-pos", "e3c-ner_clinical"])
 @pytest.mark.parametrize("with_launcher", [True, False], ids=["launcher", "script"])
 def test_recipe_started_from_another_directory(task_name, with_launcher, run_recipe, tiny_bert, synthetic_data, tmp_path):
@@ -121,7 +123,7 @@ def test_recipe_started_from_another_directory(task_name, with_launcher, run_rec
     assert os.path.realpath(best_model).startswith(str(tmp_path / "models"))
     assert (best_model / "config.json").is_file()
 
-    # The run is the one that `run.py` does, from `scripts/`
+    # The run is the one that the command does, from `scripts/`
     reference = run_recipe(task_name, tiny_bert).result
     assert result["predictions"]["identifiers"] == reference["predictions"]["identifiers"]
     assert result["predictions"]["real_labels"] == reference["predictions"]["real_labels"]
@@ -211,12 +213,12 @@ def test_names_of_the_classes_are_saved_with_the_model(task, run_recipe, tiny_be
     assert config["label2id"] == {name: index for index, name in enumerate(names)}
 
 
-def test_kept_model_is_described(run_recipe, tiny_bert, training):
+def test_kept_model_is_described(run_recipe, tiny_bert):
     """What a run writes next to its model: the directory is enough to know what the model is."""
     result = run_recipe("quaero-ner_emea", tiny_bert).result
     directory = result["model_name"]
-    description = read_json(os.path.join(directory, training.DESCRIPTION))
-    assert training.DESCRIPTION == "drbenchmark.json"
+    description = read_json(os.path.join(directory, run_module.DESCRIPTION))
+    assert run_module.DESCRIPTION == "drbenchmark.json"
 
     hyperparameters = result["hyperparameters"]
     assert description == {
@@ -226,7 +228,7 @@ def test_kept_model_is_described(run_recipe, tiny_bert, training):
         "subset": "emea",
         "model": str(tiny_bert),
         "seed": 0,
-        "script": "recipes/quaero/scripts/finetuning_bert_ner.py",
+        "script": "recipes/quaero/scripts/ner.py",
         "inputs": {"tokens": "words"},
         "labels": synthetic.UMLS_TAGS,
         "max_length": hyperparameters["max_position_embeddings"],
@@ -251,8 +253,8 @@ def test_kept_model_is_described(run_recipe, tiny_bert, training):
     for expected in (
         "token classification, on the dataset `DrBenchmark/QUAERO` (subset `emea`)", "with the seed 0", "the best `accuracy`",
         f"| overall_f1 | {result['metrics']['overall_f1']:.4f} |", "- learning_rate: ", "- at most 512 sub-word tokens per example",
-        "The model reads `tokens` (the words of a sentence).", "`recipes/quaero/scripts/finetuning_bert_ner.py`",
-        'python predict.py --model-dir <this directory> "..."',
+        "The model reads `tokens` (the words of a sentence).", "`recipes/quaero/scripts/ner.py`",
+        'python -m drbenchmark.predict.cli --model-dir <this directory> "..."',
     ):
         assert expected in text, expected
 

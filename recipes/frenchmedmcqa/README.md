@@ -10,7 +10,7 @@ The corpus is hosted on the HuggingFace Hub: [DrBenchmark/FrenchMedMCQA](https:/
 |------:|-----------:|-----:|
 | 2,171 |        312 |  622 |
 
-The corpus is downloaded automatically when `offline` is set to `False` in `config.yaml`. When it is set to `True`, which is the default value of the repository, it is read from `./data/local_hf_None/`: this directory is created by `python download_datasets_locally.py`, run from the root of the repository.
+The corpus is downloaded automatically when `offline` is set to `False` in `config.yaml`. When it is set to `True`, which is the default value of the repository, it is read from `./data/local_hf_None/`: this directory is created by `python -m drbenchmark.corpus.cli download`, run from the root of the repository.
 
 ## Run Training
 
@@ -18,19 +18,19 @@ The launchers can be run from any directory: they find their files from their ow
 
 ```bash
 cd scripts/
-bash run_task_1.sh "Dr-BERT/DrBERT-7GB"
-bash run_task_2.sh "Dr-BERT/DrBERT-7GB"
+bash run_mcqa.sh "Dr-BERT/DrBERT-7GB"
+bash run_cls.sh "Dr-BERT/DrBERT-7GB"
 ```
 
 Or, from the root of the repository:
 
 ```bash
-python run.py --tasks frenchmedmcqa-mcqa frenchmedmcqa-cls --models "Dr-BERT/DrBERT-7GB"
+python -m drbenchmark.train.cli --tasks frenchmedmcqa-mcqa frenchmedmcqa-cls --models "Dr-BERT/DrBERT-7GB"
 ```
 
 ## Task 1 - Automatically identify the set of correct answers among the five proposed for a given question. (Multiple-choice question answering - MCQA)
 
-- **Launcher**: `run_task_1.sh` (configuration: `yaml/mcqa.yaml`)
+- **Launcher**: `run_mcqa.sh` (configuration: `yaml/mcqa.yaml`)
 - **Metrics**: Hamming score and Exact Match Ratio (EMR)
 
 ```plain
@@ -40,7 +40,7 @@ EMR: 0.14790996784565916
 
 ## Task 2 - Identify the number of answers (between 1 and 5) supposedly correct for a given question. (Introduced during DEFT 2023)
 
-- **Launcher**: `run_task_2.sh` (configuration: `yaml/cls.yaml`)
+- **Launcher**: `run_cls.sh` (configuration: `yaml/cls.yaml`)
 - **Metric**: weighted F1
 
 ```plain

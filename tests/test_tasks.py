@@ -18,7 +18,7 @@ def task_ids(task):
 
 
 def task_of(name):
-    """The task that the script of a task of `run.py` creates."""
+    """The task that the script of a task of the benchmark creates."""
     task = Task(name)
     return load_module("drbenchmark_script_of_" + name.replace("-", "_"), task.scripts_dir / task.script).TASK
 

@@ -55,11 +55,11 @@ def test_drbert_tokenizer_aligns_sub_tokens_and_words(tiny_drbert):
 
 
 # One task for each training script that loads a tokenizer: the four kinds of tasks of
-# `recipes/common/`, and the MCQA script, which also reads the tokenizer saved with the best model
+# `drbenchmark.task`, and the MCQA script, which also reads the tokenizer saved with the best model
 @pytest.mark.e2e
 @pytest.mark.parametrize("task_name", ["cas-pos", "cas-cls", "morfitt-cls", "clister-regr", "frenchmedmcqa-mcqa"])
 def test_recipe_with_the_tokenizer_of_drbert(task_name, run_recipe, tiny_drbert):
-    """The task is run as `run.py` runs it, with a model that has the tokenizer files of DrBERT."""
+    """The task is run as the command that trains runs it, with a model that has the tokenizer files of DrBERT."""
     predictions = run_recipe(task_name, tiny_drbert).result["predictions"]
     assert len(predictions["system_predictions"]) == synthetic.SPLIT_SIZES["test"]
     if task_name == "cas-pos":

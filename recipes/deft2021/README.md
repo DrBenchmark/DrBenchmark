@@ -51,7 +51,7 @@ The corpus is hosted on the HuggingFace Hub: [DrBenchmark/DEFT2021](https://hugg
 | `ner`  | Task 1 - Named-Entity Recognition   | 2,153 |        793 | 1,766 |
 | `cls`  | Task 2 - Multi-label Classification |   118 |         49 |   108 |
 
-The subsets are downloaded automatically when `offline` is set to `False` in `config.yaml`. When it is set to `True`, which is the default value of the repository, they are read from `./data/local_hf_<subset>/`: these directories are created by `python download_datasets_locally.py`, run from the root of the repository.
+The subsets are downloaded automatically when `offline` is set to `False` in `config.yaml`. When it is set to `True`, which is the default value of the repository, they are read from `./data/local_hf_<subset>/`: these directories are created by `python -m drbenchmark.corpus.cli download`, run from the root of the repository.
 
 ## Run Training
 
@@ -59,14 +59,14 @@ The launchers can be run from any directory: they find their files from their ow
 
 ```bash
 cd scripts/
-bash run_task_1.sh "Dr-BERT/DrBERT-7GB"
-bash run_task_2.sh "Dr-BERT/DrBERT-7GB"
+bash run_ner.sh "Dr-BERT/DrBERT-7GB"
+bash run_cls.sh "Dr-BERT/DrBERT-7GB"
 ```
 
 Or, from the root of the repository:
 
 ```bash
-python run.py --tasks deft2021-ner deft2021-cls --models "Dr-BERT/DrBERT-7GB"
+python -m drbenchmark.train.cli --tasks deft2021-ner deft2021-cls --models "Dr-BERT/DrBERT-7GB"
 ```
 
 ## Task 1 - Named-Entity Recognition
@@ -75,7 +75,7 @@ The thirteen categories are annotated in the IOB2 format, which gives 27 labels.
 
 **Entities** : `O`, and `B-` / `I-` for `anatomie`, `date`, `dose`, `duree`, `examen`, `frequence`, `mode`, `moment`, `pathologie`, `sosy`, `substance`, `traitement` and `valeur`
 
-- **Launcher**: `run_task_1.sh` (configuration: `yaml/ner.yaml`)
+- **Launcher**: `run_ner.sh` (configuration: `yaml/ner.yaml`)
 - **Metric**: SeqEval F1
 - **Reference result**: 60.44 for `Dr-BERT/DrBERT-7GB` (average of 4 runs, reported in Table 6 of the [DrBenchmark paper](https://hal.science/hal-04470938))
 
@@ -83,7 +83,7 @@ The thirteen categories are annotated in the IOB2 format, which gives 27 labels.
 
 Each clinical case is annotated with one or several of the 23 axes, which are named as follows in the dataset: `immunitaire`, `endocriniennes`, `blessures`, `chimiques`, `etatsosy`, `nutritionnelles`, `infections`, `virales`, `parasitaires`, `tumeur`, `osteomusculaires`, `stomatognathique`, `digestif`, `respiratoire`, `ORL`, `nerveux`, `oeil`, `homme`, `femme`, `cardiovasculaires`, `hemopathies`, `genetique` and `peau`.
 
-- **Launcher**: `run_task_2.sh` (configuration: `yaml/cls.yaml`)
+- **Launcher**: `run_cls.sh` (configuration: `yaml/cls.yaml`)
 - **Metric**: weighted F1
 - **Reference result**: 34.15 for `Dr-BERT/DrBERT-7GB` (average of 4 runs, reported in Table 6 of the [DrBenchmark paper](https://hal.science/hal-04470938))
 

@@ -1,6 +1,6 @@
 """Tests of the guide that adds a task, `recipes/ADDING_A_TASK.md`, and of the recipe it starts from.
 
-`recipes/template/` is not a recipe of the benchmark: no task of `run.py` uses it. The last
+`recipes/template/` is not a recipe of the benchmark: no task of the table of the tasks uses it. The last
 test follows the guide in a copy of the repository, and runs the task that it adds.
 """
 
@@ -9,17 +9,16 @@ import re
 import shlex
 import shutil
 import subprocess
-import sys
 
 import pytest
 import yaml
 
 import synthetic
-from helpers import ALL_TASKS, RECIPE_NAMES, RECIPES, REPO, TASKS, TEMPLATE, Task, copy_tools, read_json, run_command, run_tool
+from helpers import ALL_TASKS, PACKAGE, RECIPE_NAMES, RECIPES, REPO, TASKS, TEMPLATE, Task, copy_package, python_m, read_json, run_command, run_tool
 
 GUIDE = RECIPES / "ADDING_A_TASK.md"
-# The task that the guide adds: its line of `run.py`
-LINE_OF_RUN_PY = "    'mycorpus-cls': Script('finetuning_bert_cls.py', 'cls.yaml'),\n"
+# The task that the guide adds: its line of the table of the tasks
+LINE_OF_THE_TABLE = "    'mycorpus-cls': Script('cls.py', 'cls.yaml'),\n"
 
 
 def code_blocks(language):
@@ -34,7 +33,7 @@ def test_template_is_not_a_recipe_of_the_benchmark():
 
 def test_template_has_the_files_of_a_recipe():
     files = sorted(str(path.relative_to(TEMPLATE)) for path in TEMPLATE.rglob("*") if path.is_file() and "__pycache__" not in path.parts)
-    written = ["README.md", "scripts/finetuning_bert_cls.py", "scripts/run.sh", "yaml/cls.yaml"]
+    written = ["README.md", "scripts/cls.py", "scripts/run_cls.sh", "yaml/cls.yaml"]
     # The directories that the runs read and write in: git keeps them for the file that makes it ignore their content
     kept = [f"{directory}/.gitignore" for directory in ("data", "runs", "save_models", "scripts/logs")]
     assert files == sorted(written + kept)
@@ -49,9 +48,9 @@ def test_script_of_the_template_starts_as_the_other_ones():
     """What a script does before it states its task: it finds the shared code and reads the arguments of its run."""
     def beginning(path):
         lines = path.read_text(encoding="utf-8").splitlines()
-        return lines[lines.index("import sys"):lines.index("from common import sequence_classification  # noqa: E402") + 1]
+        return lines[lines.index("import sys"):lines.index("from drbenchmark.task import sequence_classification  # noqa: E402") + 1]
 
-    script = TEMPLATE / "scripts" / "finetuning_bert_cls.py"
+    script = TEMPLATE / "scripts" / "cls.py"
     reference = Task("cas-cls")
     assert beginning(script) == beginning(reference.scripts_dir / reference.script)
 
@@ -69,27 +68,27 @@ def test_yaml_file_of_the_template_has_the_keys_of_the_other_ones():
 
 
 def test_launcher_of_the_template_is_the_one_of_a_recipe():
-    launcher = TEMPLATE / "scripts" / "run.sh"
+    launcher = TEMPLATE / "scripts" / "run_cls.sh"
     assert os.access(launcher, os.X_OK)
     reference = Task("diamed-cls")
-    expected = reference.launcher_path.read_text().replace(reference.script, "finetuning_bert_cls.py")
-    assert launcher.read_text() == expected
+    # A script is named after its task: the one of a classification is `cls.py` in both recipes
+    assert reference.script == "cls.py" and launcher.read_text() == reference.launcher_path.read_text()
 
 
 def test_readme_of_the_template_documents_its_task():
     """As the README of a recipe has to: the task, its launcher and its YAML file."""
     readme = (TEMPLATE / "README.md").read_text(encoding="utf-8")
-    assert all(text in readme for text in ("mycorpus-cls", "`run.sh`", "`yaml/cls.yaml`"))
+    assert all(text in readme for text in ("mycorpus-cls", "`run_cls.sh`", "`yaml/cls.yaml`"))
 
 
 def test_guide_shows_the_template():
-    """The task of the template, the line of `run.py` and the synthetic dataset: the guide shows what the last test uses."""
-    script = (TEMPLATE / "scripts" / "finetuning_bert_cls.py").read_text(encoding="utf-8").splitlines()
-    task, line_of_run_py, dataset = code_blocks("python")
+    """The task of the template, the line of the table of the tasks and the synthetic dataset: the guide shows what the last test uses."""
+    script = (TEMPLATE / "scripts" / "cls.py").read_text(encoding="utf-8").splitlines()
+    task, line_of_the_table, dataset = code_blocks("python")
     # The lines of the script that state its task, without its comments
     shown = [line for line in task.splitlines() if line]
     assert shown == [line for line in script[script.index("def build_text(e, tokenizer):"):-3] if line and not line.lstrip().startswith("#")]
-    assert line_of_run_py == LINE_OF_RUN_PY
+    assert line_of_the_table == LINE_OF_THE_TABLE
     assert dataset.startswith('        "mycorpus": {\n')
 
 
@@ -100,12 +99,12 @@ def test_guide_names_what_exists():
     assert len(links) > 10 and all((GUIDE.parent / link).exists() for link in links), links
 
     named = {
-        "run.py": ["task2script = {", "Script("],
-        "recipes/common/utils.py": ["subset2task_detail = {"],
-        "tools/CollectAndAverageScores.py": ["def scores_of("],
-        "download_datasets_locally.py": ["ds = ["],
+        "drbenchmark/task/registry.py": ["TASKS = {", "Script("],
+        "drbenchmark/train/arguments.py": ["subset2task_detail = {"],
+        "drbenchmark/tools/scores/collect_and_average_scores.py": ["def scores_of("],
+        "drbenchmark/corpus/registry.py": ["CORPORA = ["],
         "tests/synthetic.py": ["def build_all("],
-        "tools/BuildExcelTableOfScores.py": ["order = [", "dataset2pretty = {"],
+        "drbenchmark/tools/scores/build_excel_table_of_scores.py": ["order = [", "dataset2pretty = {"],
     }
     for path, names in named.items():
         source = (REPO / path).read_text(encoding="utf-8")
@@ -114,9 +113,9 @@ def test_guide_names_what_exists():
             assert re.sub(r"\W.*", "", name.removeprefix("def ")) in guide, name
     # The kinds of tasks, and the options of their scripts
     for module in ("token_classification", "sequence_classification", "multi_label_classification", "regression"):
-        assert f"`{module}`" in guide and (RECIPES / "common" / f"{module}.py").is_file()
+        assert f"`{module}`" in guide and (PACKAGE / "task" / f"{module}.py").is_file()
     # The names of tasks that the tools know
-    kinds = set(re.findall(r'"(\w+)" in task\b', (REPO / "tools" / "CollectAndAverageScores.py").read_text()))
+    kinds = set(re.findall(r'"(\w+)" in task\b', (PACKAGE / "tools" / "scores" / "collect_and_average_scores.py").read_text()))
     assert kinds == {"ner", "pos", "cls", "mcqa", "regr"} == {task.kind for task in ALL_TASKS}
     assert all(f"`{kind}`" in guide for kind in kinds)
 
@@ -126,22 +125,20 @@ def test_guide_adds_a_task_that_runs(tiny_bert, tmp_path):
     """The steps of the guide, in a copy of the repository: the task is trained, its scores are collected and its model predicts."""
     repository = tmp_path / "repository"
     repository.mkdir()
-    copy_tools(repository)
+    copy_package(repository)
     shutil.copy(REPO / "config.yaml", repository)
-    not_copied = shutil.ignore_patterns("__pycache__", "logs")
-    shutil.copytree(REPO / "metrics", repository / "metrics", ignore=not_copied)
-    for name in ("common", "template"):
-        shutil.copytree(RECIPES / name, repository / "recipes" / name, ignore=not_copied)
+    shutil.copytree(TEMPLATE, repository / "recipes" / "template", ignore=shutil.ignore_patterns("__pycache__", "logs"))
 
     # The recipe is a copy of the template
     copy, = [line for block in code_blocks("bash") for line in block.splitlines() if line.startswith("cp ")]
     assert subprocess.run(copy.split(), cwd=repository).returncode == 0
     recipe = repository / "recipes" / "mycorpus"
 
-    # 3. The line of `run.py`
-    run_py = (repository / "run.py").read_text(encoding="utf-8")
-    assert run_py.count("task2script = {\n") == 1
-    (repository / "run.py").write_text(run_py.replace("task2script = {\n", "task2script = {\n" + LINE_OF_RUN_PY), encoding="utf-8")
+    # 3. The line of the table of the tasks
+    table = repository / "drbenchmark" / "task" / "registry.py"
+    tasks = table.read_text(encoding="utf-8")
+    assert tasks.count("TASKS = {\n") == 1
+    table.write_text(tasks.replace("TASKS = {\n", "TASKS = {\n" + LINE_OF_THE_TABLE), encoding="utf-8")
 
     # 4. The data, where the recipe reads them in offline mode: the synthetic dataset of the guide
     datasets = eval("{" + code_blocks("python")[2] + "}", vars(synthetic))
@@ -149,29 +146,29 @@ def test_guide_adds_a_task_that_runs(tiny_bert, tmp_path):
 
     # 5. The three commands, with a tiny model
     train, collect, predict = [shlex.split(line) for line in code_blocks("bash")[1].splitlines()]
-    assert (train[:2], collect[:2], predict[:2]) == (["python", "run.py"], ["python", "tools/CollectAndAverageScores.py"], ["python", "predict.py"])
-    with_the_tiny_model = [str(tiny_bert) if argument == "Dr-BERT/DrBERT-7GB" else argument for argument in train[2:]]
-    completed = run_command([sys.executable, repository / "run.py", *with_the_tiny_model], cwd=repository)
+    assert train[:3] == ["python", "-m", "drbenchmark.train.cli"] and predict[:3] == ["python", "-m", "drbenchmark.predict.cli"]
+    assert collect == ["python", "-m", "drbenchmark.tools.cli", "collect-and-average-scores"]
+    with_the_tiny_model = [str(tiny_bert) if argument == "Dr-BERT/DrBERT-7GB" else argument for argument in train[3:]]
+    completed = python_m("drbenchmark.train.cli", *with_the_tiny_model, repository=repository)
     assert completed.returncode == 0, (completed.stdout + completed.stderr)[-3000:]
     assert "INFO::1 run(s): 1 computed, 0 already computed, 0 failed" in completed.stderr
     (results,) = (recipe / "runs").glob("DrBenchmark-mycorpus-cls-*.json")
 
-    completed = run_tool("CollectAndAverageScores.py", repository, cwd=repository)
+    completed = run_tool("collect-and-average-scores", repository, cwd=repository)
     assert completed.returncode == 0, completed.stderr[-3000:]
-    collected = read_json(repository / "stats" / "results.json")
+    collected = read_json(repository / "reports" / "results.json")
     assert {model: list(tasks) for model, tasks in collected.items()} == {str(tiny_bert): ["mycorpus|cls|1.0"]}
     assert set(collected[str(tiny_bert)]["mycorpus|cls|1.0"]) == {"macro_f1", "weighted_f1"}
 
     # A sentence that the tiny model knows the words of
-    assert predict[2:6] == ["--task", "mycorpus-cls", "--model", "Dr-BERT/DrBERT-7GB"] and len(predict) == 7
-    completed = subprocess.run(
-        [sys.executable, str(repository / "predict.py"), "--task", "mycorpus-cls", "--model", str(tiny_bert), "le patient présente une douleur"],
-        cwd=repository, capture_output=True, text=True, timeout=300,
+    assert predict[3:7] == ["--task", "mycorpus-cls", "--model", "Dr-BERT/DrBERT-7GB"] and len(predict) == 8
+    completed = python_m(
+        "drbenchmark.predict.cli", "--task", "mycorpus-cls", "--model", tiny_bert, "le patient présente une douleur", repository=repository,
     )
     assert completed.returncode == 0, completed.stderr[-3000:]
     assert completed.stdout.strip() in ("first", "second", "third")
 
     # The launcher of the recipe does the same run: it is already computed
-    completed = run_command(f"bash recipes/mycorpus/scripts/run.sh {tiny_bert} --seed 0 --epochs 1", cwd=repository)
+    completed = run_command(f"bash recipes/mycorpus/scripts/run_cls.sh {tiny_bert} --seed 0 --epochs 1", cwd=repository)
     assert completed.returncode == 0 and "This configuration was already computed" in completed.stdout
     assert [path.name for path in (recipe / "runs").glob("*.json")] == [results.name]

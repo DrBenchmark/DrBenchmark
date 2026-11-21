@@ -1,0 +1,32 @@
+# The package `drbenchmark`, installed from the root of the repository:
+#     pip install -e .
+# The repository is still what the package works in: it finds the recipes, the models and the
+# reports from its own location. Installed this way, its commands can be run from any directory.
+
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "drbenchmark"
+description = "A language understanding evaluation benchmark for the French biomedical domain"
+readme = "README.md"
+license = { file = "LICENSE" }
+# The tests are run with Python 3.12 and above: see .github/workflows/tests.yml
+requires-python = ">=3.12"
+# The dependencies are only listed in requirements.txt, and the version in the package
+dynamic = ["version", "dependencies"]
+
+[project.urls]
+Repository = "https://github.com/DrBenchmark/DrBenchmark"
+Paper = "https://hal.science/hal-04470938"
+
+[tool.setuptools.dynamic]
+version = { attr = "drbenchmark.__version__" }
+dependencies = { file = ["requirements.txt"] }
+
+[tool.setuptools.packages.find]
+include = ["drbenchmark*"]
+
+[tool.setuptools.package-data]
+drbenchmark = ["**/*.md"]

@@ -10,7 +10,7 @@ The corpus is hosted on the HuggingFace Hub: [DrBenchmark/MORFITT](https://huggi
 |:---------|------:|-----------:|------:|
 | `source` | 1,514 |      1,022 | 1,088 |
 
-The subset is downloaded automatically when `offline` is set to `False` in `config.yaml`. When it is set to `True`, which is the default value of the repository, it is read from `./data/local_hf_source/`: this directory is created by `python download_datasets_locally.py`, run from the root of the repository.
+The subset is downloaded automatically when `offline` is set to `False` in `config.yaml`. When it is set to `True`, which is the default value of the repository, it is read from `./data/local_hf_source/`: this directory is created by `python -m drbenchmark.corpus.cli download`, run from the root of the repository.
 
 ## Run Training
 
@@ -18,20 +18,20 @@ The launcher can be run from any directory: it finds its files from its own loca
 
 ```bash
 cd scripts/
-bash run.sh "Dr-BERT/DrBERT-7GB"
+bash run_cls.sh "Dr-BERT/DrBERT-7GB"
 ```
 
 Or, from the root of the repository:
 
 ```bash
-python run.py --tasks morfitt-cls --models "Dr-BERT/DrBERT-7GB"
+python -m drbenchmark.train.cli --tasks morfitt-cls --models "Dr-BERT/DrBERT-7GB"
 ```
 
 ## Multi-label Classification
 
 Each abstract is annotated with one or several of the 12 following specialties: `microbiology`, `etiology`, `virology`, `physiology`, `immunology`, `parasitology`, `genetics`, `chemistry`, `veterinary`, `surgery`, `pharmacology` and `psychology`.
 
-- **Launcher**: `run.sh` (configuration: `yaml/cls.yaml`)
+- **Launcher**: `run_cls.sh` (configuration: `yaml/cls.yaml`)
 - **Metric**: weighted F1
 
 ## DrBERT

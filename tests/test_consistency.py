@@ -1,4 +1,4 @@
-"""Consistency between `run.py`, the recipes, the scripts for SLURM and the documentation.
+"""Consistency between the table of the tasks, the recipes, the scripts for SLURM and the documentation.
 
 These tests do not train anything: they check that the files that describe the tasks
 agree with each other.
@@ -10,7 +10,10 @@ import re
 import pytest
 import yaml
 
-from helpers import ALL_TASKS, RECIPE_NAMES, RECIPES, REPO, TASKS, load_module
+from helpers import ALL_TASKS, PACKAGE, RECIPE_NAMES, RECIPES, REPO, TASKS, load_module
+
+from drbenchmark import protocol
+from drbenchmark.corpus import registry as corpus_registry
 
 
 def task_ids(task):
@@ -31,7 +34,7 @@ def test_launcher(task):
 
 @pytest.mark.parametrize("recipe", RECIPE_NAMES)
 def test_no_unused_file(recipe):
-    """Every launcher, training script and YAML file of a recipe belongs to a task of `run.py`."""
+    """Every launcher, training script and YAML file of a recipe belongs to a task of the benchmark."""
     tasks = [task for task in ALL_TASKS if task.recipe == recipe]
     scripts_dir = RECIPES / recipe / "scripts"
 
@@ -46,28 +49,28 @@ def test_code_of_the_recipes_has_no_symbolic_link():
 
     The scripts of the recipes used to import the code they share through a link `scripts/common`.
     """
-    directories = [RECIPES / "common"] + [RECIPES / recipe / name for recipe in RECIPE_NAMES for name in ("scripts", "yaml")]
+    directories = [PACKAGE] + [RECIPES / recipe / name for recipe in RECIPE_NAMES for name in ("scripts", "yaml")]
     assert [path for directory in directories for path in directory.rglob("*") if path.is_symlink()] == []
     assert not any((RECIPES / recipe / "scripts" / "common").exists() for recipe in RECIPE_NAMES)
 
 
 @pytest.mark.parametrize("task", ALL_TASKS, ids=task_ids)
 def test_training_script_finds_the_shared_code_by_itself(task):
-    """A training script adds `recipes/` to the search path, from its own location, before it imports `common`."""
+    """A training script adds the root of the repository to the search path, from its own location, before it imports the package."""
     lines = (task.scripts_dir / task.script).read_text().splitlines()
-    path = lines.index("sys.path.insert(0, str(Path(__file__).resolve().parents[2]))")
-    assert (task.scripts_dir / task.script).resolve().parents[2] == RECIPES.resolve()
-    imports = [number for number, line in enumerate(lines) if line.startswith(("from common", "import common"))]
+    path = lines.index("sys.path.insert(0, str(Path(__file__).resolve().parents[3]))")
+    assert (task.scripts_dir / task.script).resolve().parents[3] == REPO.resolve()
+    imports = [number for number, line in enumerate(lines) if line.startswith(("from drbenchmark", "import drbenchmark"))]
     assert imports and path < min(imports)
 
 
 @pytest.mark.parametrize("task", ALL_TASKS, ids=task_ids)
 def test_training_script_uses_the_shared_code(task):
-    """A training script only states what is specific to its task: the rest is in `recipes/common/`."""
+    """A training script only states what is specific to its task: the rest is in the package."""
     script = (task.scripts_dir / task.script).read_text()
-    assert re.search(r"^from common import ", script, re.M)
+    assert re.search(r"^from drbenchmark\.task import ", script, re.M)
     for duplicated in ("TrainingArguments(", "Trainer(", "load_dataset(", "parse_args("):
-        assert duplicated not in script, f"{duplicated} should be called by recipes/common/"
+        assert duplicated not in script, f"{duplicated} should be called by the package"
 
 
 @pytest.mark.parametrize("task", ALL_TASKS, ids=task_ids)
@@ -80,7 +83,7 @@ def test_yaml_file(task):
     assert required <= set(config), required - set(config)
 
     assert config["task"].split("-")[0] == task.recipe
-    # `utils.parse_args` appends the subset to the name: e3c-ner -> e3c-ner_clinical
+    # `arguments.parse_args` appends the subset to the name: e3c-ner -> e3c-ner_clinical
     assert task.name.startswith(config["task"])
     assert config["dataset"].startswith("DrBenchmark/")
     assert config["dataset"].split("/")[1].lower() == task.recipe
@@ -89,34 +92,33 @@ def test_yaml_file(task):
 
 
 def test_datasets_saved_for_the_offline_mode():
-    """`download_datasets_locally.py` saves every dataset the recipes read in offline mode.
+    """`python -m drbenchmark.corpus.cli download` saves every dataset the recipes read in offline mode.
 
     DEFT-2019 is the exception: its access is restricted and it is not on the Hub.
     """
-    module = load_module("download_datasets_locally", REPO / "download_datasets_locally.py")
-    saved = {(corpus.lower(), subset) for corpus, subset in module.ds}
+    saved = {(corpus.lower(), subset) for corpus, subset in corpus_registry.CORPORA}
     read = {(task.recipe, task.subset) for task in ALL_TASKS}
     assert read - saved == {("deft2019", None)}
     assert saved <= read
 
     datasets = {task.recipe: task.config["dataset"] for task in ALL_TASKS}
-    for corpus, _ in module.ds:
+    for corpus, _ in corpus_registry.CORPORA:
         assert f"DrBenchmark/{corpus}" == datasets[corpus.lower()]
 
 
 def names_of_tasks(text):
-    """The names of tasks of `run.py` that are written in a text."""
+    """The names of tasks of the benchmark that are written in a text."""
     return re.findall("|".join(sorted(TASKS, key=len, reverse=True)), text)
 
 
 @pytest.mark.parametrize("script", ["run_all_slurm.sh", "run_all_jean_zay.sh"])
-def test_slurm_script_asks_run_py_for_every_task(script):
-    """The tasks are only listed in `run.py`: the scripts for SLURM ask it for a run of all of them."""
+def test_slurm_script_asks_the_command_for_every_task(script):
+    """The tasks are only listed in the table of the tasks: the scripts for SLURM ask the command for a run of all of them."""
     source = (REPO / script).read_text()
-    assert 'srun python run.py --tasks all --nb-run "$NBR_RUNS" --job "$SLURM_ARRAY_TASK_ID"' in source.splitlines()
+    assert 'srun python -m drbenchmark.train.cli --tasks all --nb-run "$NBR_RUNS" --job "$SLURM_ARRAY_TASK_ID"' in source.splitlines()
     # Neither a task nor a launcher is written in the script
     assert names_of_tasks(source) == []
-    assert "run_task_" not in source and "run.sh" not in source
+    assert not re.search(r"run_\w+\.sh", source)
 
 
 @pytest.mark.parametrize("script", ["run_all_slurm.sh", "run_all_jean_zay.sh"])
@@ -124,7 +126,7 @@ def test_slurm_script_does_the_runs_of_the_benchmark(script):
     """One job per run of each task for each model: when the job array is too small, runs are silently skipped."""
     source = (REPO / script).read_text()
     runs = int(re.search(r"^NBR_RUNS=(\d+)$", source, re.M).group(1))
-    assert runs == load_module("drbenchmark_number_of_runs", REPO / "tools" / "number_of_runs.py").NB_RUNS
+    assert runs == protocol.NB_RUNS
 
     # The models of `models.txt`: its lines, but the empty ones and the comments
     lines = [line.strip() for line in (REPO / "models.txt").read_text().splitlines()]
@@ -133,17 +135,17 @@ def test_slurm_script_does_the_runs_of_the_benchmark(script):
     assert (int(first), int(last)) == (0, len(ALL_TASKS) * len(models) * runs - 1)
 
 
-def test_task_of_run_one_jean_zay_is_one_of_run_py():
-    """`run_one_jean_zay.sh` does one task, which has a name that `run.py` accepts."""
+def test_task_of_run_one_jean_zay_is_one_of_the_benchmark():
+    """`run_one_jean_zay.sh` does one task, which has a name that the command accepts."""
     script = (REPO / "run_one_jean_zay.sh").read_text()
     (task,) = re.findall(r"^TASK='([^']+)'$", script, re.M)
     assert task in TASKS
-    # The other tasks are not listed: their names are the ones of `python run.py --help`
+    # The other tasks are not listed: their names are the ones of `python -m drbenchmark.train.cli --help`
     assert names_of_tasks(script) == [task]
 
 
 def test_recipes_readme_lists_every_task():
-    """The table of `recipes/README.md` gives the name of each task of `run.py` and the command of its launcher."""
+    """The table of `recipes/README.md` gives the name of each task of the benchmark and the command of its launcher."""
     rows = re.findall(r"\| `([a-z0-9]+-[a-z_]+)`\s*\| `(\./run[^`]*)`\s*\|$", (RECIPES / "README.md").read_text(), re.M)
     assert dict(rows) == {
         task.name: " ".join([f"./{task.launcher}", "<model>"] + ([task.cli_subset] if task.cli_subset else [])) for task in ALL_TASKS
@@ -163,9 +165,9 @@ def test_recipe_readme_documents_the_task(task):
 def text_files():
     """The files of the repository that are written by hand: code, scripts, configuration and documentation."""
     patterns = [
-        "*.md", "*.py", "*.sh", "*.txt", "*.yml", "*.yaml", "*.ini", ".flake8", ".gitignore", ".github/workflows/*.yml",
-        "data_loaders_hf/*.py", "metrics/*.py", "recipes/*.md", "recipes/common/*.py", "recipes/*/*.md",
-        "recipes/*/scripts/*.py", "recipes/*/scripts/*.sh", "recipes/*/yaml/*.yaml", "tests/*.py", "tools/*.py", "tools/*.md",
+        "*.md", "*.py", "*.sh", "*.txt", "*.toml", "*.yml", "*.yaml", "*.ini", ".flake8", ".gitignore", ".github/workflows/*.yml",
+        "drbenchmark/**/*.py", "drbenchmark/**/*.md", "recipes/*.md", "recipes/*/*.md",
+        "recipes/*/scripts/*.py", "recipes/*/scripts/*.sh", "recipes/*/yaml/*.yaml", "tests/*.py",
     ]
     return sorted({path for pattern in patterns for path in REPO.glob(pattern) if path.is_file()})
 

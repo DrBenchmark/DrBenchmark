@@ -19,7 +19,7 @@ The corpus is hosted on the HuggingFace Hub: [DrBenchmark/PxCorpus](https://hugg
 |------:|-----------:|-----:|
 | 1,386 |        198 |  397 |
 
-The corpus is downloaded automatically when `offline` is set to `False` in `config.yaml`. When it is set to `True`, which is the default value of the repository, it is read from `./data/local_hf_None/`: this directory is created by `python download_datasets_locally.py`, run from the root of the repository.
+The corpus is downloaded automatically when `offline` is set to `False` in `config.yaml`. When it is set to `True`, which is the default value of the repository, it is read from `./data/local_hf_None/`: this directory is created by `python -m drbenchmark.corpus.cli download`, run from the root of the repository.
 
 ## Run Training
 
@@ -27,14 +27,14 @@ The launchers can be run from any directory: they find their files from their ow
 
 ```bash
 cd scripts/
-bash run_task_1.sh "Dr-BERT/DrBERT-7GB"
-bash run_task_2.sh "Dr-BERT/DrBERT-7GB"
+bash run_ner.sh "Dr-BERT/DrBERT-7GB"
+bash run_cls.sh "Dr-BERT/DrBERT-7GB"
 ```
 
 Or, from the root of the repository:
 
 ```bash
-python run.py --tasks pxcorpus-ner pxcorpus-cls --models "Dr-BERT/DrBERT-7GB"
+python -m drbenchmark.train.cli --tasks pxcorpus-ner pxcorpus-cls --models "Dr-BERT/DrBERT-7GB"
 ```
 
 ## Task 1 - Named-Entity Recognition
@@ -43,7 +43,7 @@ Each word of the transcription is classified into one of 38 classes (37 types of
 
 **Entities** : `O`, and `B-` / `I-` for `A`, `cma_event`, `d_dos_form`, `d_dos_form_ext`, `d_dos_up`, `d_dos_val`, `dos_cond`, `dos_uf`, `dos_val`, `drug`, `dur_ut`, `dur_val`, `fasting`, `freq_days`, `freq_int_v1`, `freq_int_v1_ut`, `freq_int_v2`, `freq_int_v2_ut`, `freq_startday`, `freq_ut`, `freq_val`, `inn`, `max_unit_uf`, `max_unit_ut`, `max_unit_val`, `min_gap_ut`, `min_gap_val`, `qsp_ut`, `qsp_val`, `re_ut`, `re_val`, `rhythm_hour`, `rhythm_perday`, `rhythm_rec_ut`, `rhythm_rec_val`, `rhythm_tdte` and `roa` (not all types have an `I-` label)
 
-- **Launcher**: `run_task_1.sh` (configuration: `yaml/ner.yaml`)
+- **Launcher**: `run_ner.sh` (configuration: `yaml/ner.yaml`)
 - **Metric**: SeqEval F1
 - **Reference result**: 95.88 for `Dr-BERT/DrBERT-7GB` (average of 4 runs, reported in Table 6 of the [DrBenchmark paper](https://hal.science/hal-04470938))
 
@@ -51,7 +51,7 @@ Each word of the transcription is classified into one of 38 classes (37 types of
 
 Each transcription is classified into one of the 4 following intents: `medical_prescription`, `negate`, `none` and `replace`.
 
-- **Launcher**: `run_task_2.sh` (configuration: `yaml/cls.yaml`)
+- **Launcher**: `run_cls.sh` (configuration: `yaml/cls.yaml`)
 - **Metric**: weighted F1
 - **Reference result**: 94.43 for `Dr-BERT/DrBERT-7GB` (average of 4 runs, reported in Table 6 of the [DrBenchmark paper](https://hal.science/hal-04470938))
 

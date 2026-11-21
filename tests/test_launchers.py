@@ -11,6 +11,8 @@ import pytest
 
 from helpers import ALL_TASKS, RECIPES, REPO, relative_path
 
+from drbenchmark.train import arguments as script_arguments, run as run_module
+
 MODEL = "some org/a model"  # with a space, to check that it is given as one argument
 EXTRA_ARGUMENTS = ["--seed", "3", "--epochs", "2"]
 
@@ -54,7 +56,7 @@ def ways_to_launch(task, elsewhere):
     other_recipe = "essai" if task.recipe != "essai" else "cas"
     other_scripts = RECIPES / other_recipe / "scripts"
     return {
-        "from scripts/, as run.py does": (task.scripts_dir, [f"./{task.launcher}"]),
+        "from scripts/, where the command starts the scripts": (task.scripts_dir, [f"./{task.launcher}"]),
         "from scripts/, as the scripts for SLURM do": (task.scripts_dir, ["bash", task.launcher]),
         "from the root of the repository": (REPO, [relative_path(task.launcher_path, REPO)]),
         "from the root of the repository, with bash": (REPO, ["bash", relative_path(task.launcher_path, REPO)]),
@@ -83,7 +85,7 @@ def test_launcher_finds_its_files_from_any_directory(task, launch, tmp_path):
 
 
 @pytest.mark.parametrize("task", ALL_TASKS, ids=task_ids)
-def test_run_has_the_same_name_from_any_directory(task, launch, tmp_path, utils, monkeypatch):
+def test_run_has_the_same_name_from_any_directory(task, launch, tmp_path, monkeypatch):
     """The command line of the launcher gives the same arguments, hence the same name to the run."""
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
@@ -92,7 +94,7 @@ def test_run_has_the_same_name_from_any_directory(task, launch, tmp_path, utils,
         directory, command_line = launch(task, cwd, launcher)
         monkeypatch.chdir(directory)
         monkeypatch.setattr(sys, "argv", command_line)
-        return utils.parse_args()
+        return script_arguments.parse_args()
 
     (_, (cwd, launcher)), *others = ways_to_launch(task, elsewhere).items()
     reference = parse(cwd, launcher)
@@ -102,4 +104,4 @@ def test_run_has_the_same_name_from_any_directory(task, launch, tmp_path, utils,
     for description, (cwd, launcher) in others:
         args = parse(cwd, launcher)
         assert args == reference, description
-        assert utils.create_run_name(args) == utils.create_run_name(reference), description
+        assert run_module.create_run_name(args) == run_module.create_run_name(reference), description

@@ -13,7 +13,7 @@ The corpus is hosted on the HuggingFace Hub: [DrBenchmark/CAS](https://huggingfa
 | `ner_neg`  | Task 3 - Negation scope detection              | 2,653 |        379 |  758 |
 | `ner_spec` | Task 4 - Speculation scope detection           | 2,653 |        379 |  758 |
 
-The subsets are downloaded automatically when `offline` is set to `False` in `config.yaml`. When it is set to `True`, which is the default value of the repository, they are read from `./data/local_hf_<subset>/`: these directories are created by `python download_datasets_locally.py`, run from the root of the repository.
+The subsets are downloaded automatically when `offline` is set to `False` in `config.yaml`. When it is set to `True`, which is the default value of the repository, they are read from `./data/local_hf_<subset>/`: these directories are created by `python -m drbenchmark.corpus.cli download`, run from the root of the repository.
 
 ## Run Training
 
@@ -21,23 +21,23 @@ The launchers can be run from any directory: they find their files from their ow
 
 ```bash
 cd scripts/
-bash run_task_1.sh "Dr-BERT/DrBERT-7GB"
-bash run_task_2.sh "Dr-BERT/DrBERT-7GB"
-bash run_task_3.sh "Dr-BERT/DrBERT-7GB"
-bash run_task_4.sh "Dr-BERT/DrBERT-7GB"
+bash run_pos.sh "Dr-BERT/DrBERT-7GB"
+bash run_cls.sh "Dr-BERT/DrBERT-7GB"
+bash run_ner_neg.sh "Dr-BERT/DrBERT-7GB"
+bash run_ner_spec.sh "Dr-BERT/DrBERT-7GB"
 ```
 
 Or, from the root of the repository:
 
 ```bash
-python run.py --tasks cas-pos cas-cls cas-ner_neg cas-ner_spec --models "Dr-BERT/DrBERT-7GB"
+python -m drbenchmark.train.cli --tasks cas-pos cas-cls cas-ner_neg cas-ner_spec --models "Dr-BERT/DrBERT-7GB"
 ```
 
 ## Task 1 - POS Tagging
 
 Each token is annotated with one of the 31 following part-of-speech tags: `ABR`, `ADJ`, `ADV`, `DET:ART`, `DET:POS`, `INT`, `KON`, `NAM`, `NOM`, `NUM`, `PRO:DEM`, `PRO:IND`, `PRO:PER`, `PRO:REL`, `PRP`, `PRP:det`, `PUN`, `PUN:cit`, `SENT`, `SYM`, `VER:con`, `VER:cond`, `VER:futu`, `VER:impf`, `VER:infi`, `VER:pper`, `VER:ppre`, `VER:pres`, `VER:simp`, `VER:subi` and `VER:subp`. In the dataset, the tags are stored in the IOB2 format, i.e. prefixed with `B-` (e.g. `B-NOM`).
 
-- **Launcher**: `run_task_1.sh` (configuration: `yaml/pos.yaml`)
+- **Launcher**: `run_pos.sh` (configuration: `yaml/pos.yaml`)
 - **Metric**: SeqEval F1
 - **Reference result**: 96.93 for `Dr-BERT/DrBERT-7GB` (average of 4 runs, reported in Table 6 of the [DrBenchmark paper](https://hal.science/hal-04470938))
 
@@ -45,7 +45,7 @@ Each token is annotated with one of the 31 following part-of-speech tags: `ABR`,
 
 Each sentence is classified into one of 4 classes, according to the phenomena it contains: `negation`, `speculation`, `negation_speculation` (both) or `neutral` (none).
 
-- **Launcher**: `run_task_2.sh` (configuration: `yaml/cls.yaml`)
+- **Launcher**: `run_cls.sh` (configuration: `yaml/cls.yaml`)
 - **Metric**: weighted F1
 
 ## Task 3 - Negation scope detection
@@ -54,7 +54,7 @@ Token classification task, which consists in finding the tokens that are in the 
 
 **Entities** : `O`, `B_scope_neg` and `I_scope_neg`
 
-- **Launcher**: `run_task_3.sh` (configuration: `yaml/ner_neg.yaml`)
+- **Launcher**: `run_ner_neg.sh` (configuration: `yaml/ner_neg.yaml`)
 - **Metric**: SeqEval F1
 
 ## Task 4 - Speculation scope detection
@@ -63,7 +63,7 @@ Token classification task, which consists in finding the tokens that are in the 
 
 **Entities** : `O`, `B_xcope_inc` and `I_xcope_inc`
 
-- **Launcher**: `run_task_4.sh` (configuration: `yaml/ner_spec.yaml`, same Python script as Task 3)
+- **Launcher**: `run_ner_spec.sh` (configuration: `yaml/ner_spec.yaml`, same Python script as Task 3)
 - **Metric**: SeqEval F1
 
 The tasks 2, 3 and 4 are not part of the 20 tasks evaluated in the DrBenchmark paper: no reference result is available for them.

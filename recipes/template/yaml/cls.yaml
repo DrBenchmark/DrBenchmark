@@ -11,6 +11,6 @@ data_dir: "../data/"
 # TODO: the subset of the dataset that is read, when it has several
 subset: null
 fewshot: 1.0
-# TODO: the name of the task for `run.py`, and the dataset
+# TODO: the name of the task, and the dataset
 task: "mycorpus-cls"
 dataset: "DrBenchmark/MyCorpus"

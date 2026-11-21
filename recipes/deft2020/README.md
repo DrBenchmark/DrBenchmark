@@ -11,7 +11,7 @@ The corpus is hosted on the HuggingFace Hub: [DrBenchmark/DEFT2020](https://hugg
 | `task_1` | Task 1 |   498 |        102 |  410 |
 | `task_2` | Task 2 |   460 |        112 |  530 |
 
-The subsets are downloaded automatically when `offline` is set to `False` in `config.yaml`. When it is set to `True`, which is the default value of the repository, they are read from `./data/local_hf_<subset>/`: these directories are created by `python download_datasets_locally.py`, run from the root of the repository.
+The subsets are downloaded automatically when `offline` is set to `False` in `config.yaml`. When it is set to `True`, which is the default value of the repository, they are read from `./data/local_hf_<subset>/`: these directories are created by `python -m drbenchmark.corpus.cli download`, run from the root of the repository.
 
 ## Run Training
 
@@ -19,19 +19,19 @@ The launchers can be run from any directory: they find their files from their ow
 
 ```bash
 cd scripts/
-bash run_task_1.sh "Dr-BERT/DrBERT-7GB"
-bash run_task_2.sh "Dr-BERT/DrBERT-7GB"
+bash run_regr.sh "Dr-BERT/DrBERT-7GB"
+bash run_cls.sh "Dr-BERT/DrBERT-7GB"
 ```
 
 Or, from the root of the repository:
 
 ```bash
-python run.py --tasks deft2020-regr deft2020-cls --models "Dr-BERT/DrBERT-7GB"
+python -m drbenchmark.train.cli --tasks deft2020-regr deft2020-cls --models "Dr-BERT/DrBERT-7GB"
 ```
 
 ## Task 1 - identify the degree of similarity between pairs of parallel and non-parallel sentences across multiple domains
 
-- **Launcher**: `run_task_1.sh` (configuration: `yaml/regr.yaml`)
+- **Launcher**: `run_regr.sh` (configuration: `yaml/regr.yaml`)
 - **Metrics**: EDRM and Spearman correlation
 
 ```plain
@@ -42,7 +42,7 @@ Spearman Correlation:  0.8396319104009418 ( 3.3188400671693685e-110 )
 
 ## Task 2 - identify possible parallel sentences for a source sentence
 
-- **Launcher**: `run_task_2.sh` (configuration: `yaml/cls.yaml`)
+- **Launcher**: `run_cls.sh` (configuration: `yaml/cls.yaml`)
 - **Metric**: weighted F1
 
 ```plain
