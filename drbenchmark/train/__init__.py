@@ -6,4 +6,22 @@
 - `runs`: the runs that were computed, read from their results
 - `trainer`: the steps that the kinds of tasks share
 - `distributed`: the training of a run on several GPUs
+
+The package is also the function that trains, for a program: `from drbenchmark import train`,
+then `train("cas-pos", "DrBERT-FS", epochs=2)`. See `drbenchmark.api.train`.
 """
+
+import sys
+import types
+
+
+class _Package(types.ModuleType):
+    """This package, which is called as the function that trains."""
+
+    def __call__(self, task, model, seed=0, quiet=False, **options):
+        from .. import api
+
+        return api.train(task, model, seed, quiet, **options)
+
+
+sys.modules[__name__].__class__ = _Package

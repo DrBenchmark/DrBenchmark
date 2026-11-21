@@ -1,6 +1,6 @@
 # Adding a task
 
-A task of the benchmark is a Python script and a YAML file in a recipe, with a line in the table of the tasks. This guide adds the classification task of a corpus called MyCorpus, from the recipe in [template/](./template/): the same steps add a task of another kind.
+A task of the benchmark is a Python script and a YAML file in a recipe, with a line in the table of the tasks. This guide adds the classification task of a corpus called MyCorpus, from the recipe in [template/](../recipes/template/): the same steps add a task of another kind.
 
 ```bash
 cp -r recipes/template recipes/mycorpus
@@ -28,7 +28,7 @@ The code that trains and evaluates is in the package, [drbenchmark/task/](../drb
 
 - A dataset has three splits: `train`, `validation` and `test`. Its classes are `ClassLabel` features: their names are the ones a model is saved with.
 - **The name of a task says its kind.** A name is `<recipe>-<task>`, with one hyphen: `mycorpus-cls`. The recipe is the name of its directory. The scores that are kept of a run, the ones of the table of the benchmark and the score that chooses its checkpoint are the ones of the kind of its task, which is read after the hyphen (`kind_of` in [drbenchmark/metrics/registry.py](../drbenchmark/metrics/registry.py)): it has to have `pos`, `ner`, `cls`, `regr` or `mcqa`.
-- A task of another kind has a class of its own in its script, as the question answering task of [FrenchMedMCQA](./frenchmedmcqa/scripts/mcqa.py), which changes the classes and the scores of a classification.
+- A task of another kind has a class of its own in its script, as the question answering task of [FrenchMedMCQA](../recipes/frenchmedmcqa/scripts/mcqa.py), which changes the classes and the scores of a classification.
 
 ## 2. Write the script and the YAML file
 
@@ -84,7 +84,7 @@ python -m drbenchmark.tools.cli collect-and-average-scores
 python -m drbenchmark.predict.cli --task mycorpus-cls --model Dr-BERT/DrBERT-7GB "Le patient présente une toux sèche."
 ```
 
-The first command trains and evaluates a model: it writes its results in `runs/mycorpus-cls/` and keeps its model in `models/fine_tuned/mycorpus-cls/`. The second one collects the scores in `reports/results.json`. The third one predicts the class of a sentence with the model that the run kept. [TUTORIAL.md](../TUTORIAL.md) shows what these commands print, for a task of the benchmark.
+The first command trains and evaluates a model: it writes its results in `runs/mycorpus-cls/` and keeps its model in `models/fine_tuned/mycorpus-cls/`. The second one collects the scores in `reports/results.json`. The third one predicts the class of a sentence with the model that the run kept. [tutorial.md](./tutorial.md) shows what these commands print, for a task of the benchmark.
 
 ## 6. Add it to the tests
 
@@ -103,7 +103,7 @@ The tests run every task of the benchmark with a tiny model, on synthetic datase
 
 - the YAML file has the keys of the other ones, and its dataset is `DrBenchmark/<Corpus>`, for a recipe named `<corpus>`;
 - the README of the recipe names the task, its launcher (`` `run_cls.sh` ``), its YAML file (`` `yaml/cls.yaml` ``) and its subset;
-- the table of [README.md](./README.md) has a row for the task, with the command of its launcher;
+- the table of [README.md](../recipes/README.md) has a row for the task, with the command of its launcher;
 - every script, launcher and YAML file of the recipe belongs to a task;
 - its corpus is in the list `CORPORA`, with the subset of the task;
 

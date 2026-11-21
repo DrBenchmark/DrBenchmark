@@ -63,7 +63,7 @@ def hub(monkeypatch):
         return synthetic.dataset_of(self.repository.split("/")[1].lower(), subset)
 
     monkeypatch.setattr(sources.Hub, "fetch", fetch)
-    monkeypatch.setattr(sources.Hub, "describe", lambda self: ({"type": "hub", "repository": self.repository, "revision": REVISION}, "cc-by-4.0"))
+    monkeypatch.setattr(sources.Hub, "describe", lambda self: ({"type": "hub", "repository": self.repository, "revision": self.revision or REVISION}, "cc-by-4.0"))
     return asked
 
 
@@ -653,6 +653,20 @@ def test_download_saves_another_dataset_of_the_hub(corpus_command, repository, h
     assert hub == [("Someone/Data", "fr"), ("Someone/Other", None)]
     assert read_json(repository / "corpora" / "someone__data" / "fr" / "corpus.json")["corpus"] == "Someone/Data"
     assert (repository / "corpora" / "someone__other" / "default" / "corpus.json").is_file()
+
+
+def test_download_saves_a_revision_of_a_corpus(corpus_command, repository, hub):
+    """A branch, a tag or a commit of the repository of one corpus: its manifest says which one was saved."""
+    corpus_command("download", "DiaMED", "--revision", "v1.0")
+    assert read_json(repository / "corpora" / "diamed" / "default" / "corpus.json")["source"] == {
+        "type": "hub", "repository": "DrBenchmark/DiaMED", "revision": "v1.0"}
+    # The corpus that is saved is the one that the runs read: another revision is asked for with --force
+    corpus_command("download", "DiaMED", "--revision", "v2.0")
+    assert read_json(repository / "corpora" / "diamed" / "default" / "corpus.json")["source"]["revision"] == "v1.0" and len(hub) == 1
+    corpus_command("download", "DiaMED", "--revision", "v2.0", "--force")
+    assert read_json(repository / "corpora" / "diamed" / "default" / "corpus.json")["source"]["revision"] == "v2.0"
+    assert refused(corpus_command, "download", "--revision", "v1.0") == "--revision is the revision of one corpus: give this corpus"
+    assert refused(corpus_command, "download", "CAS", "DiaMED", "--revision", "v1.0") == "--revision is the revision of one corpus: give this corpus"
 
 
 def test_download_refuses_what_it_cannot_save(corpus_command, hub):

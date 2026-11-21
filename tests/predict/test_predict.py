@@ -891,8 +891,8 @@ def trained_repository(tmp_path_factory, synthetic_data, tiny_bert):
     recipe = repository / "recipes" / "cas"
     recipe.mkdir(parents=True)
     copy_package(repository)
-    for name in ("config.yaml", "predict_demo.ipynb"):
-        shutil.copy(REPO / name, repository)
+    shutil.copy(REPO / "config.yaml", repository)
+    shutil.copytree(REPO / "notebooks", repository / "notebooks")
     for name in ("scripts", "yaml"):
         shutil.copytree(RECIPES / "cas" / name, recipe / name, ignore=shutil.ignore_patterns("__pycache__"))
     # Where the corpora are saved: `corpora/<corpus>/<subset>/`
@@ -1161,7 +1161,7 @@ sys.modules["IPython.display"] = display
 
 typed = iter(["le patient présente une douleur", "pas de fièvre", ""])
 names = {"input": lambda prompt="": next(typed)}
-for cell in json.load(open(repository + "/predict_demo.ipynb", encoding="utf-8"))["cells"]:
+for cell in json.load(open(repository + "/notebooks/predict_demo.ipynb", encoding="utf-8"))["cells"]:
     if cell["cell_type"] == "code":
         source = "".join(cell["source"])
         source = source.replace('TASK = "cas-pos"', "TASK = " + repr(task)).replace('MODEL = "Dr-BERT/DrBERT-7GB"', "MODEL = " + repr(model))
@@ -1196,9 +1196,20 @@ def test_notebook_shows_the_prediction_for_what_is_typed(task_name, trained_repo
         assert all(re.fullmatch(r"<div><b>(\w+)</b></div>", html).group(1) in synthetic.NEGATION_CLASSES for html in shown)
 
 
+def test_notebook_finds_the_package_from_its_directory():
+    """Jupyter runs a notebook in its directory: the package, which is above it, is found without being installed."""
+    notebook = read_json(REPO / "notebooks" / "predict_demo.ipynb")
+    first = "".join(next(cell for cell in notebook["cells"] if cell["cell_type"] == "code")["source"])
+    environ = {name: value for name, value in os.environ.items() if name != "PYTHONPATH"}
+    completed = subprocess.run([sys.executable, "-c", first], cwd=REPO / "notebooks", env=environ, capture_output=True, text=True, timeout=120)
+    assert completed.returncode == 0, completed.stderr[-3000:]
+    # The table of the runs of the repository, or that it has none
+    assert completed.stdout.startswith(("task ", "No run in "))
+
+
 def test_notebook_is_one(predict):
     """The notebook is a file that Jupyter opens, without the outputs of someone's models."""
-    notebook = read_json(REPO / "predict_demo.ipynb")
+    notebook = read_json(REPO / "notebooks" / "predict_demo.ipynb")
     assert (notebook["nbformat"], notebook["nbformat_minor"]) == (4, 5)
     cells = notebook["cells"]
     assert len({cell["id"] for cell in cells}) == len(cells)

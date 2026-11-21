@@ -6,7 +6,7 @@
 
 # Older versions of transformers can be used but some package tweaking will be necessary.
 # transformers 5 cannot be used: its AutoTokenizer fails on the DrBERT models, whose tokenizer is a
-# BPE model declared as a CamembertTokenizer (see tests/test_tokenizer.py), and it does not split
+# BPE model declared as a CamembertTokenizer (see tests/task/test_tokenizer.py), and it does not split
 # the text as transformers 4 does for almanach/camemberta-base
 # (https://github.com/huggingface/transformers/issues/49622).
 transformers>=4.40,<5  # >4.40 for compatibility

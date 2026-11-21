@@ -1,0 +1,81 @@
+# Coming from the earlier layout
+
+The repository became a toolkit: a package, `drbenchmark/`, with one sub-package and one command for each thing it does. This page is for a repository that was used before: it says where everything went, and how to keep the runs that were computed.
+
+## In four steps
+
+```bash
+git pull
+pip install -r requirements.txt                              # `evaluate` and `python-liquid` are not needed any more
+python -m drbenchmark.tools.cli migrate-layout               # lists what would be moved
+python -m drbenchmark.tools.cli migrate-layout --move        # moves it
+```
+
+`migrate-layout` moves the runs, the kept models, the corpora and the copies of the models to their new places. **A run that was computed is not computed again**: it gets the name that it has now, which the command that trains looks for. Nothing is replaced, and what cannot be moved is listed with the reason: see [tools.md](./tools.md#migrate-layout).
+
+Then:
+
+- **`models.txt` is now `models.yaml`**, with a short name for each model: `DrBERT-FS: Dr-BERT/DrBERT-7GB`. A `models.txt` of yours is not read any more: copy its models to `models.yaml`.
+- **A YAML file of a recipe of yours** loses `output_dir`, `run_dir` and `data_dir`: `migrate-layout` removes these lines when they are the ones of the earlier layout.
+- **The scores** are collected again, in `reports/` instead of `stats/`: `python -m drbenchmark.tools.cli report`.
+- **A conda environment** that was made before can remove what is not used any more: `pip uninstall evaluate python-liquid`.
+
+## Commands
+
+| Before                                                    | Now                                                                              |
+|:----------------------------------------------------------|:---------------------------------------------------------------------------------|
+| `python run.py --tasks ... --models ...`                  | `python -m drbenchmark.train.cli --tasks ... --models ...`                       |
+| `python predict.py ...`                                   | `python -m drbenchmark.predict.cli ...`                                          |
+| `python download_datasets_locally.py`                     | `python -m drbenchmark.corpus.cli download`                                      |
+| `python download_models_locally.py`                       | `python -m drbenchmark.model.cli download`                                       |
+| `python tools/CollectAndAverageScores.py`                 | `python -m drbenchmark.tools.cli collect-and-average-scores`                     |
+| `python tools/<Tool>.py`                                  | `python -m drbenchmark.tools.cli <tool>`: the same name, in lower case with hyphens |
+| `python tools/RemoveKeptModels.py [--remove]`             | `python -m drbenchmark.model.cli remove --fine-tuned [--yes]`                    |
+| `python tools/WriteSlurmScriptForMissingRuns.py`          | `python -m drbenchmark.train.cli ... --slurm <profile>`                          |
+| `sbatch run_all_slurm.sh`                                 | `python -m drbenchmark.train.cli --tasks all --nb-run 4 --slurm default --submit` |
+| `sbatch run_all_jean_zay.sh`, `sbatch run_one_jean_zay.sh` | `python -m drbenchmark.train.cli ... --slurm jean-zay --submit`                  |
+| `import predict` in a notebook                            | `from drbenchmark import predict`                                                |
+
+New commands: `python -m drbenchmark.corpus.cli` (`list`, `info`, `verify`, `prepare`, `import`, `export`), `python -m drbenchmark.model.cli` (`list`, `info`, `remove`, `publish`), `python -m drbenchmark.metrics.cli`, and the tools `report` and `migrate-layout`.
+
+## Files and directories
+
+| Before                                                    | Now                                                                              |
+|:----------------------------------------------------------|:---------------------------------------------------------------------------------|
+| `run.py`                                                  | `drbenchmark/train/cli.py`                                                       |
+| `predict.py`                                              | `drbenchmark/predict/` (`cli.py`, `predictor.py`, `files.py`, `display.py`)      |
+| `recipes/common/utils.py`                                 | `drbenchmark/train/arguments.py`, `drbenchmark/train/run.py`                     |
+| `recipes/common/training.py`                              | `drbenchmark/train/trainer.py`                                                   |
+| `recipes/common/<kind>.py`                                | `drbenchmark/task/<kind>.py`                                                     |
+| `metrics/seqeval.py`, the library `evaluate`              | `drbenchmark/metrics/`, which calls `seqeval` itself                             |
+| `data_loaders_hf/DEFT2019.py`                             | `drbenchmark/corpus/converters/deft2019.py`                                      |
+| `tools/<Tool>.py`                                         | `drbenchmark/tools/{scores,runs,analysis}/<tool>.py`                             |
+| `tools/README.md`                                         | [docs/tools.md](./tools.md)                                                      |
+| `TUTORIAL.md`, `recipes/ADDING_A_TASK.md`                 | [docs/tutorial.md](./tutorial.md), [docs/adding_a_task.md](./adding_a_task.md)   |
+| `predict_demo.ipynb`                                      | [notebooks/predict_demo.ipynb](../notebooks/predict_demo.ipynb)                  |
+| `models.txt`                                              | `models.yaml`                                                                    |
+| `run_all_slurm.sh`, `run_all_jean_zay.sh`, `run_one_jean_zay.sh` | `slurm/default.yaml`, `slurm/jean-zay.yaml`                               |
+| `stats/`                                                  | `reports/`                                                                       |
+| `recipes/<recipe>/data/local_hf_<subset>/`                | `corpora/<corpus>/<subset>/`, with a manifest                                    |
+| `recipes/<recipe>/runs/<run>.json`                        | `runs/<task>/<run>.json`                                                         |
+| `recipes/<recipe>/save_models/<run>_best_model/`          | `models/fine_tuned/<task>/<run>/`                                                |
+| `models/<organisation>_<model>/`, in lower case           | `models/pretrained/<organisation>/<model>/`, with a manifest                     |
+
+The scripts of the recipes are named after their task, and their launchers after their YAML file:
+
+| Before                                                    | Now                                          |
+|:----------------------------------------------------------|:---------------------------------------------|
+| `scripts/task_1_finetuning_bert_pos.py`, `scripts/finetuning_bert_ner.py` | `scripts/pos.py`, `scripts/ner.py` |
+| `scripts/run_task_1.sh`, `scripts/run.sh`                 | `scripts/run_pos.sh`, `scripts/run_ner.sh`   |
+| `yaml/pos.yaml`                                           | `yaml/pos.yaml`: without `output_dir`, `run_dir` and `data_dir` |
+
+The names of the files follow four rules: lower case and underscores; a name says what the file has; neither `bert` nor the number of a task; one word for one notion.
+
+## What changed for a run
+
+- **Its name** is built from what it computes: its task, its model, its seed and its hyper-parameters. It no longer depends on where its files are, nor on the offline mode: a run that was computed with the network is not computed again without it.
+- **Its model** is named in its results (`model`): the name on the HuggingFace Hub, with or without the network.
+- **Its results** also say what it was trained on (`hardware`), and which revision of its model and which corpus it read (`sources`).
+- **`--offline`** only forbids the network. The corpus is read in the same directory in both modes: with the network, it is downloaded and saved there first when it is not.
+- **One GPU** is used by a run, even on a machine that has several: `--devices` and `--strategy` say otherwise. See [train.md](./train.md).
+- **DEFT-2019** is prepared once from the files of its distribution, `python -m drbenchmark.corpus.cli prepare DEFT2019 --from <directory>`, instead of being read from `recipes/deft2019/data/` by a loading script, which the recent versions of `datasets` do not run any more.

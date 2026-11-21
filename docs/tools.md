@@ -1,6 +1,6 @@
 # Tools
 
-Commands that work on what the benchmark produces and uses: the results of the runs, the models and the datasets. They are not needed to run the benchmark itself (see the [main README](../../README.md)). The models that the runs kept are listed, removed and published by the command of the models: `python -m drbenchmark.model.cli list --fine-tuned`, `remove --fine-tuned` and `publish`. The jobs of a SLURM cluster for the runs that are missing are written by the command that trains: `python -m drbenchmark.train.cli ... --slurm <profile>`.
+Commands that work on what the benchmark produces and uses: the results of the runs, the models and the datasets. They are not needed to run the benchmark itself (see the [main README](../README.md)). The models that the runs kept are listed, removed and published by the command of the models: `python -m drbenchmark.model.cli list --fine-tuned`, `remove --fine-tuned` and `publish`. The jobs of a SLURM cluster for the runs that are missing are written by the command that trains: `python -m drbenchmark.train.cli ... --slurm <profile>`.
 
 ```bash
 python -m drbenchmark.tools.cli                                    # lists the tools
@@ -15,19 +15,19 @@ python -m drbenchmark.tools.cli collect-and-average-scores --help
 
 | Tool                                                                     | What it does                                                              | Writes                                                                                        |
 |:-------------------------------------------------------------------------|:--------------------------------------------------------------------------|:----------------------------------------------------------------------------------------------|
-| [report](./scores/report.py)                                                       | Collects the scores, counts the runs and builds the table, in one command | what these three tools write                                                                        |
-| [collect-and-average-scores](./scores/collect_and_average_scores.py)               | Collects and averages the scores of the runs                              | `reports/results.json`, `reports/overall_averaged_metrics.json`, `reports/overall_std_metrics.json` |
-| [check-number-of-runs](./scores/check_number_of_runs.py)                           | Lists the tasks that do not have the expected number of runs              | printed                                                                                       |
-| [build-excel-table-of-scores](./scores/build_excel_table_of_scores.py)               | Builds the table of the benchmark                                         | `reports/overall_results_<n>runs.xlsx`, or CSV printed                                          |
-| [build-latex-table-of-scores](./scores/build_latex_table_of_scores.py)               | Builds the LaTeX table of the scores                                      | printed                                                                                       |
-| [plot-few-shot-scores](./scores/plot_few_shot_scores.py)                           | Draws the scores for each proportion of the training set                  | `reports/fewshot/<corpus>@<task>.pdf`                                                           |
-| [show-prediction-errors](./runs/show_prediction_errors.py)                     | Shows the test examples that a run got wrong, and the classes it confused | printed                                                                                       |
-| [migrate-layout](./runs/migrate_layout.py)                                     | Moves the runs, the corpora and the models of the earlier layout          | `runs/`, `models/`, `corpora/`                                                                |
-| [probe-biases-with-mask-filling](./analysis/probe_biases_with_mask_filling.py)         | Lists the words the models predict about groups of patients               | `reports/bias.json`, `reports/bias.tex`                                                           |
-| [measure-vocabulary-overlap](./analysis/measure_vocabulary_overlap.py)             | Measures how much the vocabularies of the models overlap                  | `reports/matrix.txt`, `reports/matrix_Blues.png`                                                  |
-| [count-subwords-per-word](./analysis/count_subwords_per_word.py)                     | Counts the sub-word tokens per word of each dataset, for each model       | `reports/tokens.json`, LaTeX rows printed                                                       |
-| [tokenize-biomedical-terms](./analysis/tokenize_biomedical_terms.py)               | Shows how the models split some biomedical terms                          | printed                                                                                       |
-| [count-classes-of-datasets](./analysis/count_classes_of_datasets.py)                 | Counts and draws the classes of each dataset                              | `reports/classes_distribution.json`, `reports/distributions/<task>.png`                           |
+| [report](../drbenchmark/tools/scores/report.py)                                                       | Collects the scores, counts the runs and builds the table, in one command | what these three tools write                                                                        |
+| [collect-and-average-scores](../drbenchmark/tools/scores/collect_and_average_scores.py)               | Collects and averages the scores of the runs                              | `reports/results.json`, `reports/overall_averaged_metrics.json`, `reports/overall_std_metrics.json` |
+| [check-number-of-runs](../drbenchmark/tools/scores/check_number_of_runs.py)                           | Lists the tasks that do not have the expected number of runs              | printed                                                                                       |
+| [build-excel-table-of-scores](../drbenchmark/tools/scores/build_excel_table_of_scores.py)               | Builds the table of the benchmark                                         | `reports/overall_results_<n>runs.xlsx`, or CSV printed                                          |
+| [build-latex-table-of-scores](../drbenchmark/tools/scores/build_latex_table_of_scores.py)               | Builds the LaTeX table of the scores                                      | printed                                                                                       |
+| [plot-few-shot-scores](../drbenchmark/tools/scores/plot_few_shot_scores.py)                           | Draws the scores for each proportion of the training set                  | `reports/fewshot/<corpus>@<task>.pdf`                                                           |
+| [show-prediction-errors](../drbenchmark/tools/runs/show_prediction_errors.py)                     | Shows the test examples that a run got wrong, and the classes it confused | printed                                                                                       |
+| [migrate-layout](../drbenchmark/tools/runs/migrate_layout.py)                                     | Moves the runs, the corpora and the models of the earlier layout          | `runs/`, `models/`, `corpora/`                                                                |
+| [probe-biases-with-mask-filling](../drbenchmark/tools/analysis/probe_biases_with_mask_filling.py)         | Lists the words the models predict about groups of patients               | `reports/bias.json`, `reports/bias.tex`                                                           |
+| [measure-vocabulary-overlap](../drbenchmark/tools/analysis/measure_vocabulary_overlap.py)             | Measures how much the vocabularies of the models overlap                  | `reports/matrix.txt`, `reports/matrix_Blues.png`                                                  |
+| [count-subwords-per-word](../drbenchmark/tools/analysis/count_subwords_per_word.py)                     | Counts the sub-word tokens per word of each dataset, for each model       | `reports/tokens.json`, LaTeX rows printed                                                       |
+| [tokenize-biomedical-terms](../drbenchmark/tools/analysis/tokenize_biomedical_terms.py)               | Shows how the models split some biomedical terms                          | printed                                                                                       |
+| [count-classes-of-datasets](../drbenchmark/tools/analysis/count_classes_of_datasets.py)                 | Counts and draws the classes of each dataset                              | `reports/classes_distribution.json`, `reports/distributions/<task>.png`                           |
 
 ## From the runs to the tables
 
@@ -169,6 +169,6 @@ Counts the classes of the training, validation and test sets of each task, and w
 
 The tools import what the other commands of the package use:
 
-- [drbenchmark/paths.py](../paths.py): where the files of the repository are.
-- [drbenchmark/protocol.py](../protocol.py): the number of runs of each task for each model, 4.
-- [drbenchmark/model/store.py](../model/store.py) and [drbenchmark/corpus/store.py](../corpus/store.py): the models of `models.yaml`, and the datasets, from the HuggingFace Hub or from their local copies.
+- [drbenchmark/paths.py](../drbenchmark/paths.py): where the files of the repository are.
+- [drbenchmark/protocol.py](../drbenchmark/protocol.py): the number of runs of each task for each model, 4.
+- [drbenchmark/model/store.py](../drbenchmark/model/store.py) and [drbenchmark/corpus/store.py](../drbenchmark/corpus/store.py): the models of `models.yaml`, and the datasets, from the HuggingFace Hub or from their local copies.

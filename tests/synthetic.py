@@ -17,7 +17,7 @@ WORDS = (
 ).split()
 
 # Number of examples of each split. 12 training examples keep the arithmetic of the
-# gradient accumulation tests simple (see tests/test_recipes.py).
+# gradient accumulation tests simple (see tests/train/test_recipes.py).
 SPLIT_SIZES = {"train": 12, "validation": 6, "test": 6}
 
 

@@ -75,8 +75,8 @@ def test_tool_does_nothing_when_it_is_imported(tool):
 
 @pytest.mark.parametrize("tool", TOOLS)
 def test_tool_is_documented(tool):
-    """The README of the tools says what each tool does."""
-    assert f"[{tool}](./{file_of(tool)})" in (PACKAGE / "tools" / "README.md").read_text()
+    """The page of the tools says what each tool does."""
+    assert f"[{tool}](../drbenchmark/tools/{file_of(tool)})" in (REPO / "docs" / "tools.md").read_text()
 
 
 def test_tools_are_listed_by_family():
@@ -103,8 +103,8 @@ def test_every_tool_has_a_name_for_the_command():
     modules = sorted(f"{family}.{path.stem}" for family in families for path in (PACKAGE / "tools" / family).glob("*.py") if path.stem != "__init__")
     assert sorted(tools_cli.TOOLS.values()) == modules
     assert all(name == module.split(".")[1].replace("_", "-") for name, module in tools_cli.TOOLS.items())
-    # Nothing else in the directory of the tools: its command and what describes it
-    assert sorted(path.name for path in (PACKAGE / "tools").glob("*.*") if not path.name.startswith(".")) == ["README.md", "__init__.py", "cli.py"]
+    # Nothing else in the directory of the tools, but its command: they are described in docs/tools.md
+    assert sorted(path.name for path in (PACKAGE / "tools").glob("*.*") if not path.name.startswith(".")) == ["__init__.py", "cli.py"]
 
 
 @pytest.fixture(scope="module")

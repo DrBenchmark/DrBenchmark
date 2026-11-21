@@ -135,6 +135,20 @@ def test_text_files_have_unix_line_endings():
     assert [str(path.relative_to(REPO)) for path in files if b"\r" in path.read_bytes()] == []
 
 
+def test_tests_are_laid_out_as_the_package():
+    """One directory of tests for each sub-package, with the name of the sub-package: what they share is above them."""
+    tests = REPO / "tests"
+    packages = sorted(path.name for path in PACKAGE.iterdir() if path.is_dir() and (path / "__init__.py").is_file())
+    directories = sorted(path.name for path in tests.iterdir() if path.is_dir() and not path.name.startswith((".", "__")))
+    assert directories == sorted(packages + ["docs", "recipes"])
+    assert all(list((tests / directory).glob("test_*.py")) for directory in directories)
+    # What is not about one sub-package: the functions of the package itself, and the files of the dependencies
+    assert sorted(path.name for path in tests.glob("*.py")) == ["conftest.py", "helpers.py", "minimum_versions.py", "synthetic.py", "test_api.py", "test_dependencies.py"]
+    # A test file is imported by its path: the directories are not packages
+    assert not list(tests.rglob("__init__.py"))
+    assert "--import-mode=importlib" in (REPO / "pytest.ini").read_text() and "pythonpath = . tests" in (REPO / "pytest.ini").read_text()
+
+
 def test_conda_environment_installs_the_requirements():
     """`environment.yml` does not list the dependencies a second time: pip installs the ones of `requirements.txt`."""
     dependencies = yaml.safe_load((REPO / "environment.yml").read_text())["dependencies"]

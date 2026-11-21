@@ -1,4 +1,4 @@
-"""Tests of the guide that adds a task, `recipes/ADDING_A_TASK.md`, and of the recipe it starts from.
+"""Tests of the guide that adds a task, `docs/adding_a_task.md`, and of the recipe it starts from.
 
 `recipes/template/` is not a recipe of the benchmark: no task of the table of the tasks uses it. The last
 test follows the guide in a copy of the repository, and runs the task that it adds.
@@ -14,12 +14,12 @@ import pytest
 import yaml
 
 import synthetic
-from helpers import ALL_TASKS, PACKAGE, RECIPE_NAMES, RECIPES, REPO, TASKS, TEMPLATE, Task, copy_package, python_m, read_json, run_command, run_tool
+from helpers import ALL_TASKS, PACKAGE, RECIPE_NAMES, REPO, TASKS, TEMPLATE, Task, copy_package, python_m, read_json, run_command, run_tool
 
 from drbenchmark.corpus import cli as corpus_cli, formats as corpus_formats
 from drbenchmark.metrics import registry as metrics_registry
 
-GUIDE = RECIPES / "ADDING_A_TASK.md"
+GUIDE = REPO / "docs" / "adding_a_task.md"
 # The task that the guide adds: its line of the table of the tasks
 LINE_OF_THE_TABLE = "    'mycorpus-cls': Script('cls.py', 'cls.yaml'),\n"
 

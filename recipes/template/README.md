@@ -1,6 +1,6 @@
 # MyCorpus
 
-This directory is the template of a recipe: [ADDING_A_TASK.md](../ADDING_A_TASK.md) says how to make a task of the benchmark of it. This file is the README of the recipe, to fill in.
+This directory is the template of a recipe: [docs/adding_a_task.md](../../docs/adding_a_task.md) says how to make a task of the benchmark of it. This file is the README of the recipe, to fill in.
 
 TODO: what the corpus is, where it comes from and how to cite it.
 

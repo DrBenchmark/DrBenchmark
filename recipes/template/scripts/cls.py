@@ -4,7 +4,7 @@
 
 """Template of the script of a task: here, the classification of a text.
 
-Copy the directory of this recipe and change what is marked TODO: see recipes/ADDING_A_TASK.md.
+Copy the directory of this recipe and change what is marked TODO: see docs/adding_a_task.md.
 """
 
 import sys

@@ -1,0 +1,95 @@
+# Training
+
+```bash
+python -m drbenchmark.train.cli --tasks cas-pos --models DrBERT-FS
+python -m drbenchmark.train.cli --tasks all --nb-run 4
+python -m drbenchmark.train.cli --tasks cas-pos quaero-ner_medline --models DrBERT-FS CamemBERT --nb-run 4 --epochs 5
+```
+
+The command trains and evaluates models on tasks. [tutorial.md](./tutorial.md) goes through it with one task, and shows what it prints.
+
+## Runs
+
+A run is a task, a model and a seed. For each run the command starts the script of the task, `recipes/<recipe>/scripts/<task>.py`, with the Python that runs it.
+
+- `--tasks`: names of tasks, or `all`. `--help` lists them, and [recipes/README.md](../recipes/README.md) describes them.
+- `--models`: short names of `models.yaml`, names of the HuggingFace Hub, or paths of directories. Without it, the models of `models.yaml`: see [model.md](./model.md).
+- `--nb-run`: the number of runs of each task for each model. The first one has the seed 0, the second one the seed 1, and so on: `--seed` gives another seed to the first one.
+- **The options of the recipes** are given to every run, where they take the place of the values of the YAML file of its task and of `config.yaml`: `--epochs`, `--batch_size`, `--gradient_accumulation_steps`, `--learning_rate`, `--weight_decay`, `--max_position_embeddings`, `--fewshot`, `--max_train_samples`, `--max_val_samples`, `--max_test_samples`, `--offline`, `--keep_model`.
+
+**A run whose results exist is not computed again.** The same command resumes a benchmark that was interrupted, and `--nb-run 4` after `--nb-run 2` only computes the two runs that are missing. Such a run is skipped at once, before the libraries that train are loaded. The last message of the command says how many runs were computed, were already computed, and failed: a run that fails does not stop the other ones, and the command then ends with an error.
+
+## The name of a run, and its files
+
+| What                         | Where                                                         |
+|:-----------------------------|:--------------------------------------------------------------|
+| The results of a run         | `runs/<task>/DrBenchmark-<task>-<hash>.json`                  |
+| The model that it kept       | `models/fine_tuned/<task>/DrBenchmark-<task>-<hash>/`         |
+| The corpus that it read      | `corpora/<corpus>/<subset>/`                                  |
+
+The hash is the one of **what the run computes**: its task and its dataset, its model, its seed and its hyper-parameters. What is not part of it: where the files are (`--run_dir`, `--output_dir`, `--data_dir`, the YAML file), whether the network is used (`--offline`), what is kept (`--keep_model`), and what the run is computed on (`--devices`, `--strategy`). A run has the same name on every machine, with or without the network.
+
+The results of a run have:
+
+| Key                | What it has                                                                                                            |
+|:-------------------|:-----------------------------------------------------------------------------------------------------------------------|
+| `metrics`          | Its scores on the test set                                                                                             |
+| `predictions`      | The identifiers of the test examples, what was expected and what the model predicts                                    |
+| `hyperparameters`  | The arguments of the run. `model` names the model; the paths are written from the root of the repository               |
+| `validation`       | The score of the validation set that chose the checkpoint which is kept, and its name                                  |
+| `model_name`       | The directory of the kept model, from the directory of the results: they can be moved together. `null` when it was not kept |
+| `environment`      | The versions of Python and of the libraries, the commit of the repository, and whether its files were changed since    |
+| `hardware`         | What the run was trained on: the device, its GPUs, the number of processes and how they shared the training            |
+| `sources`          | The model and its revision; the corpus, its source, its revision and the fingerprint of its examples                   |
+| `trainer_state`    | The state of the trainer: the scores of each epoch on the validation set                                               |
+
+The script of a task can also be started by hand, or by its launcher, with the same options and three more, `--run_dir`, `--output_dir` and `--data_dir`, for other directories than the ones of the repository: see [recipes/README.md](../recipes/README.md).
+
+## What the runs are computed on
+
+| Option                          | What it does                                                                                              |
+|:--------------------------------|:----------------------------------------------------------------------------------------------------------|
+| nothing                         | One run after the other, each on one GPU: the first one that is visible, even when the machine has several. Without a GPU, the one of a Mac, or the CPU |
+| `--devices cpu`                 | One run after the other, on the CPU, whatever the machine has                                              |
+| `--devices N`                   | N runs at the same time, each on one of N GPUs                                                             |
+| `--devices N --strategy ddp`    | One run after the other, each trained on N GPUs                                                            |
+| `--slurm <profile>`             | Nothing is computed: a job array for SLURM is written                                                      |
+
+- **One GPU for a run.** A machine that has several GPUs would give all of them to a run, each reading a batch (`DataParallel`): the run would not train with the batch size of its task. A run takes the first GPU of `CUDA_VISIBLE_DEVICES`, or the GPU 0.
+- **`--devices N`: one run per GPU.** The GPUs are the first N ones of `CUDA_VISIBLE_DEVICES`, or the N first GPUs of the machine. A run has its GPU until it ends, then the next run takes it. What each run prints is written in `logs/<task>_<model>_seed<seed>.log`, and the command says which run starts on which GPU, and how it ends.
+- **`--devices N --strategy ddp`: N GPUs for a run.** N processes train the run together, one per GPU (`DistributedDataParallel`). Each of them reads `batch_size / N` examples of a batch: the batch is the one of the task, which has to be divisible by N, and the weights are updated as often as on one GPU. The processes evaluate on the validation set after each epoch, keep the best model, and stop. The run then evaluates this model on the test set and writes its results, alone, as a run on one GPU does. `DRBENCHMARK_DISTRIBUTED_ON_CPU=1`, in the environment, makes the processes share the CPU: a way to try it without GPUs.
+- The results of a run say what it was trained on (`hardware`). A training does not give exactly the same numbers on every device: [collect-and-average-scores](./tools.md) says when the runs that it averages were not trained on the same hardware.
+
+## SLURM
+
+```bash
+python -m drbenchmark.train.cli --tasks all --nb-run 4 --slurm default > jobs.sh    # look at it, then: sbatch jobs.sh
+python -m drbenchmark.train.cli --tasks all --nb-run 4 --slurm jean-zay --submit
+```
+
+`--slurm <profile>` writes a job array with one job for each run that is asked for and that is not computed yet. It is printed, or given to `sbatch` with `--submit`.
+
+- A job is the command for one run: `python -m drbenchmark.train.cli --tasks <task> --models <model> --nb-run 1 --seed <seed>`, with the options of the recipes that were given, as a step of the job (`srun`).
+- A job goes to the repository first: the job array is submitted from any directory. The logs of the jobs are in `logs/`.
+- Once the jobs are done, the same command only writes the jobs of the runs that failed or were not done. When every run is computed, it says so, and writes nothing.
+
+A profile is a YAML file of [slurm/](../slurm/), named after its cluster:
+
+```yaml
+# What each job asks SLURM for: the `#SBATCH` lines. An option that is true has no value
+options:
+  job-name: DrBenchmark
+  gpus-per-node: 1
+  time: "01:30:00"
+  partition: gpu
+# How many jobs of the array run at the same time
+max_running_jobs: 100
+# What a job runs before the command
+setup: |
+  source ~/.profile
+  conda activate DrBenchmark
+```
+
+`srun: false` starts the command without `srun`. With `--devices N --strategy ddp`, each job trains its run on N GPUs: the profile has to ask for them (`gpus-per-node: N`). For a job array of your own, `--job $SLURM_ARRAY_TASK_ID` makes the command do the run that has this number among the ones it is asked for.
+
+The modules are in [drbenchmark/train/](../drbenchmark/train/): `cli` (the command), `arguments` (the options of the script of a task), `run` (the name of a run and its files), `runs` (the runs that were computed), `trainer` (the steps that the kinds of tasks share), `distributed` (the training on several GPUs) and `slurm` (the job arrays).

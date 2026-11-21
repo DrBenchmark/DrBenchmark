@@ -15,6 +15,7 @@ columns, the names of its classes and a fingerprint of its examples. The runs re
 
 - `download` saves the corpora of the benchmark that are on the HuggingFace Hub: the ones that are
   named, or all of them. A corpus that is saved is not downloaded again without `--force`.
+  `--revision` saves another revision of one corpus than the last one.
 - `list` shows the corpora, their subsets and whether they are saved; `info` prints the manifest of
   a corpus; `verify` checks that the saved corpora are as their manifests say.
 - `prepare` saves a corpus that is not on the Hub, from the files of its distribution: DEFT-2019.
@@ -24,6 +25,7 @@ columns, the names of its classes and a fingerprint of its examples. The runs re
 """
 
 import argparse
+import dataclasses
 import importlib
 import json
 import logging
@@ -44,6 +46,7 @@ def arguments():
                           help=f"Corpora to save (default: all the ones of the benchmark that are on the Hub). The corpora: {names}. "
                                "Another dataset of the Hub is given by the name of its repository: `organisation/dataset`.")
     download.add_argument("--subset", default=None, help="Subset to save of a dataset that is not a corpus of the benchmark (default: it has none).")
+    download.add_argument("--revision", default=None, help="Branch, tag or commit to save of one corpus (default: the last commit of its main branch).")
     download.add_argument("--force", action="store_true", help="Download again the corpora that are saved.")
 
     commands.add_parser("list", help="List the corpora, their subsets and whether they are saved.")
@@ -97,13 +100,17 @@ def named(corpus, subset):
     return corpus + (f" ({subset})" if subset else "")
 
 
-def download(names, force, only_subset=None):
+def download(names, force, only_subset=None, revision=None):
     asked = [corpus_of(name) for name in names] or [corpus for corpus in registry.CORPORA.values() if corpus.source is not None]
     if only_subset is not None and (len(asked) != 1 or registry.is_of_the_benchmark(asked[0].name)):
         raise store.CorpusError("--subset is the subset of one dataset that is not a corpus of the benchmark: the subsets of its corpora are all saved")
+    if revision is not None and len(names) != 1:
+        raise store.CorpusError("--revision is the revision of one corpus: give this corpus")
     for corpus in asked:
         if corpus.source is None:
             raise store.CorpusError(f"{corpus.name}: " + store.how_to_save(corpus.name, None))
+        if revision is not None:
+            corpus = dataclasses.replace(corpus, source=sources.Hub(corpus.source.repository, revision))
         for subset in corpus.subsets if only_subset is None else (only_subset,):
             path = store.directory(corpus.name, subset)
             if store.is_saved(path) and not force:
@@ -265,7 +272,7 @@ def main():
         level=logging.INFO
     )
     if args.command == "download":
-        download(args.corpora, args.force, args.subset)
+        download(args.corpora, args.force, args.subset, args.revision)
     elif args.command == "list":
         print(listed())
     elif args.command == "info":

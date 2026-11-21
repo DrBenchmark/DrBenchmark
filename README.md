@@ -24,7 +24,7 @@ python -m drbenchmark.train.cli --tasks frenchmedmcqa-mcqa --models Dr-BERT/DrBE
 python -m drbenchmark.train.cli --tasks all --nb-run 4
 ```
 
-**New to the benchmark?** [TUTORIAL.md](./TUTORIAL.md) goes through one task step by step, with what each command prints: it trains a model, collects the scores of its runs and tests the model on a sentence.
+**New to the benchmark?** [docs/tutorial.md](./docs/tutorial.md) goes through one task step by step, with what each command prints: it trains a model, collects the scores of its runs and tests the model on a sentence.
 
 **Note**: With conda, `conda env create -f environment.yml` creates the `DrBenchmark` environment and installs the dependencies of `requirements.txt` in it: it does what the two commands above do.
 
@@ -80,6 +80,20 @@ python -m drbenchmark.train.cli --tasks all --nb-run 4 --slurm default --submit
 2. Edit [slurm/jean-zay.yaml](./slurm/jean-zay.yaml) to replace `<ACCOUNT>` by your account identifier
 3. Run `python -m drbenchmark.train.cli --tasks all --nb-run 4 --slurm jean-zay --submit`
 
+### Documentation
+
+[docs/](./docs/README.md) has a page for each part of the toolkit: the [corpora](./docs/corpus.md), the [models](./docs/model.md), the [tasks](./docs/task.md), the [training](./docs/train.md), the [predictions](./docs/predict.md), the [metrics](./docs/metrics.md) and the [tools](./docs/tools.md). [docs/migration.md](./docs/migration.md) is for a repository that was used before the package `drbenchmark`: it says where everything went, and how to keep the runs that were computed.
+
+The benchmark is also used from Python ([docs/api.md](./docs/api.md)):
+
+```python
+from drbenchmark import train, predict, load_corpus
+
+run = train("cas-pos", "DrBERT-FS", epochs=2)
+predict("cas-pos", "DrBERT-FS", ["Le patient présente une toux sèche."])
+corpus = load_corpus("CAS", "pos")
+```
+
 ## Evaluate other models
 
 1. Open the `./models.yaml` file.
@@ -104,7 +118,7 @@ The short name of a model is its name in the tables and the figures. It also nam
 
 ## Add a task
 
-A task is a Python script and a YAML file in a recipe, with a line in the table of the tasks, `drbenchmark/task/registry.py`. [recipes/ADDING_A_TASK.md](./recipes/ADDING_A_TASK.md) is a guide to add one, from the template recipe [recipes/template/](./recipes/template/): its data, its script, its tests and its place in the tables.
+A task is a Python script and a YAML file in a recipe, with a line in the table of the tasks, `drbenchmark/task/registry.py`. [docs/adding_a_task.md](./docs/adding_a_task.md) is a guide to add one, from the template recipe [recipes/template/](./recipes/template/): its data, its script, its tests and its place in the tables.
 
 ## Using a trained model
 
@@ -158,7 +172,7 @@ The predictions of `--input` are written on the standard output, or in the file 
 
 **Models kept before the command that predicts existed**: the ones of the tasks that label words, of the similarity tasks and of `frenchmedmcqa-mcqa` predict as the recent ones. The classification models were saved without the names of their classes: a class is shown as `LABEL_<number>`. A directory given with `--model-dir` needs its task (`--task`).
 
-**In a notebook**: [predict_demo.ipynb](./predict_demo.ipynb) does the same with the functions of `drbenchmark.predict`: choose a task and a model, type a sentence, and see its entities highlighted (`pip install notebook`).
+**In a notebook**: [notebooks/predict_demo.ipynb](./notebooks/predict_demo.ipynb) does the same with the functions of `drbenchmark.predict`: choose a task and a model, type a sentence, and see its entities highlighted (`pip install notebook`).
 
 ## Tasks
 
@@ -228,9 +242,13 @@ The tasks 2, 3 and 4 of CAS and ESSAI, and DEFT-2019, are additional tasks: they
 pip install pytest
 # Everything: a few minutes on a laptop
 pytest
-# Only the fast checks, without any training: a few seconds
+# Only the fast checks, without any training: about one minute
 pytest -m "not e2e"
+# Only the tests of a sub-package
+pytest tests/corpus
 ```
+
+The tests are laid out as the package: `tests/corpus/`, `tests/model/`, `tests/task/`, `tests/train/`, `tests/predict/`, `tests/metrics/` and `tests/tools/` have the tests of the sub-package that has their name, `tests/recipes/` and `tests/docs/` the ones of the recipes and of the documentation.
 
 The tests need neither the data nor a network access: each task of the benchmark is run end to end with a tiny randomly initialised model on synthetic datasets that have the schema of the real ones (see [tests/](./tests/)). The scores they produce are meaningless: the tests check that every recipe runs and writes the results expected by the tools.
 

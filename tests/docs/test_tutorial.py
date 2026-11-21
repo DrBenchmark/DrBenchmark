@@ -1,4 +1,4 @@
-"""Tests of the tutorial, `TUTORIAL.md`: its commands, and what it says that they print.
+"""Tests of the tutorial, `docs/tutorial.md`: its commands, and what it says that they print.
 
 The outputs that the tutorial shows are the ones of two real runs of DrBERT. The last test types
 its commands in a copy of the repository, with a tiny model on the synthetic dataset of the task,
@@ -19,7 +19,7 @@ from helpers import RECIPES, REPO, TASKS, Task, copy_package, python_m, read_jso
 from drbenchmark import protocol
 from drbenchmark.train import arguments as script_arguments, run as run_module
 
-TUTORIAL = REPO / "TUTORIAL.md"
+TUTORIAL = REPO / "docs" / "tutorial.md"
 TASK = "quaero-ner_medline"
 MODEL = "Dr-BERT/DrBERT-7GB"
 # The first command of the tutorial: the next ones do the same runs
@@ -86,15 +86,16 @@ def anchors(path):
 
 
 def test_tutorial_is_linked_and_its_links_lead_somewhere():
-    assert "[TUTORIAL.md](./TUTORIAL.md)" in (REPO / "README.md").read_text(encoding="utf-8")
+    assert "[docs/tutorial.md](./docs/tutorial.md)" in (REPO / "README.md").read_text(encoding="utf-8")
     links = [link for link in re.findall(r"\]\(([^)]*)\)", tutorial()) if not link.startswith("https://")]
     assert len(links) > 15
     for link in links:
         path, _, anchor = link.partition("#")
-        assert path == "" or path.startswith("./"), link
-        assert (REPO / path).exists(), link
+        # From the directory of the tutorial: another page of the documentation, or a file of the repository
+        assert path == "" or path.startswith(("./", "../")), link
+        assert (TUTORIAL.parent / path).exists(), link
         if anchor:
-            assert anchor in anchors(REPO / path if path else TUTORIAL), link
+            assert anchor in anchors(TUTORIAL.parent / path if path else TUTORIAL), link
 
 
 def test_tutorial_shows_the_output_of_its_commands():

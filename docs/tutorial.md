@@ -2,7 +2,7 @@
 
 This tutorial goes through the benchmark with one task and one model, from the installation to a model that labels a sentence of yours:
 
-1. [train a model on a task](#1-train-a-model-on-a-task): [DrBERT](https://huggingface.co/Dr-BERT/DrBERT-7GB) learns to recognise the entities of the MEDLINE titles of [QUAERO](./recipes/quaero/), which is the task `quaero-ner_medline`;
+1. [train a model on a task](#1-train-a-model-on-a-task): [DrBERT](https://huggingface.co/Dr-BERT/DrBERT-7GB) learns to recognise the entities of the MEDLINE titles of [QUAERO](../recipes/quaero/), which is the task `quaero-ner_medline`;
 2. [do a second run](#2-do-a-second-run), as a score of the benchmark is the average of several runs;
 3. [collect the scores](#3-collect-the-scores) of the runs;
 4. [test the model on a sentence](#4-test-the-model-on-a-sentence) that is typed;
@@ -29,10 +29,10 @@ The commands of the tutorial are typed at the root of the repository. The first 
 python -m drbenchmark.train.cli --tasks quaero-ner_medline --models Dr-BERT/DrBERT-7GB --offline false --epochs 5
 ```
 
-- `--tasks`: the task, one of the 27 names that `python -m drbenchmark.train.cli --help` lists and that [recipes/README.md](./recipes/README.md) describes. Several names can be given, or `all`.
+- `--tasks`: the task, one of the 27 names that `python -m drbenchmark.train.cli --help` lists and that [recipes/README.md](../recipes/README.md) describes. Several names can be given, or `all`.
 - `--models`: the model to fine-tune, by its name on the HuggingFace Hub, by its short name of `models.yaml` (`DrBERT-FS`) or by the path of its directory. Without `--models`, the models are the ones of `models.yaml`.
-- `--offline false`: the network is used. The corpus is downloaded from the HuggingFace Hub and saved in `corpora/quaero/medline/`, where the next runs read it, and the model is read from the Hub. Without it nothing is downloaded: the corpus and the model have to be saved first. This is the default mode of the repository, for a machine without network access (see [Running the benchmark](./README.md#running-the-benchmark)).
-- `--epochs 5`: 5 epochs instead of the 15 of the task, to make the tutorial short. The hyper-parameters of a task are in its YAML file, [recipes/quaero/yaml/ner.yaml](./recipes/quaero/yaml/ner.yaml): a run of the benchmark is given none on its command line.
+- `--offline false`: the network is used. The corpus is downloaded from the HuggingFace Hub and saved in `corpora/quaero/medline/`, where the next runs read it, and the model is read from the Hub. Without it nothing is downloaded: the corpus and the model have to be saved first. This is the default mode of the repository, for a machine without network access (see [Running the benchmark](../README.md#running-the-benchmark)).
+- `--epochs 5`: 5 epochs instead of the 15 of the task, to make the tutorial short. The hyper-parameters of a task are in its YAML file, [recipes/quaero/yaml/ner.yaml](../recipes/quaero/yaml/ner.yaml): a run of the benchmark is given none on its command line.
 
 ```plain
 2026-11-20 19:04:27 INFO::=============================
@@ -139,7 +139,7 @@ E3C,NER Clinical,F1,,
 ...
 ```
 
-The F1 of the two runs is 55.94 on average, and their standard deviation is 0.08. The other tasks have no run. The table expects 4 runs for a task: `--nb-run 2` is for the two runs of the tutorial. Without `--csv`, it is written in an Excel file, `reports/overall_results_2runs.xlsx`. The other tools that read the runs are described in [drbenchmark/tools/README.md](./drbenchmark/tools/README.md).
+The F1 of the two runs is 55.94 on average, and their standard deviation is 0.08. The other tasks have no run. The table expects 4 runs for a task: `--nb-run 2` is for the two runs of the tutorial. Without `--csv`, it is written in an Excel file, `reports/overall_results_2runs.xlsx`. The other tools that read the runs are described in [tools.md](./tools.md).
 
 ## 4. Test the model on a sentence
 
@@ -168,11 +168,11 @@ Model: Dr-BERT/DrBERT-7GB fine-tuned on quaero-ner_medline, seed 0 (validation a
 Une [femme de 44 ans]/LIVB était hospitalisée pour une [toux sèche]/DISO .
 ```
 
-The words between brackets are an entity, followed by its class: a living being (`LIVB`) and a disorder (`DISO`), two of the ten classes of QUAERO, which [its README](./recipes/quaero/README.md) lists. The other words are in no entity.
+The words between brackets are an entity, followed by its class: a living being (`LIVB`) and a disorder (`DISO`), two of the ten classes of QUAERO, which [its README](../recipes/quaero/README.md) lists. The other words are in no entity.
 
 - Without a sentence, the command asks for sentences, until an empty line.
-- `--input sentences.txt` labels the sentences of a file, and `--evaluate corpus.conll` scores the model on an annotated corpus of yours: see [Using a trained model](./README.md#using-a-trained-model).
-- The notebook [predict_demo.ipynb](./predict_demo.ipynb) highlights the entities of a sentence that is typed.
+- `--input sentences.txt` labels the sentences of a file, and `--evaluate corpus.conll` scores the model on an annotated corpus of yours: see [Using a trained model](../README.md#using-a-trained-model).
+- The notebook [predict_demo.ipynb](../notebooks/predict_demo.ipynb) highlights the entities of a sentence that is typed.
 
 ## 5. Look at the errors of the model
 
@@ -229,7 +229,7 @@ python -m drbenchmark.model.cli remove --fine-tuned --task quaero-ner_medline --
 rm runs/quaero-ner_medline/DrBenchmark-quaero-ner_medline-988fab3d3f682c77.json runs/quaero-ner_medline/DrBenchmark-quaero-ner_medline-21c0011d339ba72a.json
 ```
 
-- **The whole benchmark**: `python -m drbenchmark.train.cli --tasks all --nb-run 4` does 4 runs of every task for each model of `models.yaml`, which is where [other models](./README.md#evaluate-other-models) are added. With `--devices 4`, four runs are done at the same time, each on a GPU of its own, and on a cluster `--slurm <profile>` writes a job array with one job per run: see [What the runs are computed on](./README.md#what-the-runs-are-computed-on) and [Running with SLURM](./README.md#running-with-slurm).
+- **The whole benchmark**: `python -m drbenchmark.train.cli --tasks all --nb-run 4` does 4 runs of every task for each model of `models.yaml`, which is where [other models](../README.md#evaluate-other-models) are added. With `--devices 4`, four runs are done at the same time, each on a GPU of its own, and on a cluster `--slurm <profile>` writes a job array with one job per run: see [What the runs are computed on](../README.md#what-the-runs-are-computed-on) and [Running with SLURM](../README.md#running-with-slurm).
 - **Without network access**: `python -m drbenchmark.corpus.cli download` and `python -m drbenchmark.model.cli download` save the corpora and the models where the runs read them, on a machine that has the network. The command that trains is then typed without `--offline false`: the offline mode is the default one, and a run has the same name in both modes.
-- **Your own data**: the command that predicts labels the sentences of a file, and scores a model on an annotated corpus: see [Using a trained model](./README.md#using-a-trained-model).
-- **A task of your own**: [recipes/ADDING_A_TASK.md](./recipes/ADDING_A_TASK.md) adds a task to the benchmark, from a template recipe.
+- **Your own data**: the command that predicts labels the sentences of a file, and scores a model on an annotated corpus: see [Using a trained model](../README.md#using-a-trained-model).
+- **A task of your own**: [adding_a_task.md](./adding_a_task.md) adds a task to the benchmark, from a template recipe.

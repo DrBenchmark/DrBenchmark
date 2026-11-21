@@ -1,0 +1,37 @@
+# Metrics
+
+The scores of the tasks are computed by [drbenchmark/metrics/](../drbenchmark/metrics/), with one module for each kind of scores and one function for each score.
+
+| Module            | Scores                                                                                                     |
+|:------------------|:-----------------------------------------------------------------------------------------------------------|
+| `seqeval`         | The labels of words: precision, recall and F1 of the entities (`seqeval`), accuracy of the labels          |
+| `classification`  | One class: accuracy, and precision, recall and F1 of each class with their averages (`scikit-learn`)       |
+| `multi_label`     | Several labels: the same scores for each label                                                             |
+| `similarity`      | A similarity score: RMSE, EDRM and the correlation of Spearman                                             |
+| `multiple_choice` | The answers of a question: the Hamming score and the exact match                                           |
+
+## What each kind of task does with its scores
+
+[drbenchmark/metrics/registry.py](../drbenchmark/metrics/registry.py) is the one place that says, for each kind of task, the scores that are kept of a run, the ones that the table of the benchmark shows, and the score of the validation set that chooses the checkpoint which a run keeps. The kind of a task is read in its name: `ner` in `cas-ner_neg`.
+
+| Kind of task                          | Its name has    | Scores that are kept                 | In the table                         | Checkpoint                    |
+|:--------------------------------------|:----------------|:-------------------------------------|:-------------------------------------|:------------------------------|
+| A label for each word                 | `pos`, `ner`    | `overall_f1`, `overall_accuracy`     | `overall_f1`                         | `f1`, the highest             |
+| One class, or several labels          | `cls`           | `macro_f1`, `weighted_f1`            | `weighted_f1`                        | `accuracy`, or `f1_weighted` for several labels |
+| Multiple-choice question answering    | `mcqa`          | `hamming_score`, `exact_match`       | `hamming_score`, `exact_match`       | `accuracy`                    |
+| A similarity score                    | `regr`          | `edrm`, `spearman_correlation_coef`  | `edrm`, `spearman_correlation_coef`  | `rmse`                        |
+
+The script of a task may name another score for its checkpoint: `metric_for_best_model="accuracy"`.
+
+## Scoring predictions that are in a file
+
+```bash
+python -m drbenchmark.metrics.cli --task cas-pos --predictions predicted.conll --references annotated.conll
+python -m drbenchmark.metrics.cli --task cas-cls --predictions predicted.csv --references annotated.csv
+```
+
+No model is needed: the predictions may be the ones of another system. The scores are the ones that a run of the task computes on its test set, for the whole file then for each class.
+
+- For a task that labels words, CoNLL files: one word per line with its label at the end of the line, and an empty line after each sentence.
+- For the other tasks, CSV or TSV files whose first line names the columns. The references are in the column of the answers of the dataset of the task, and the predictions in the column `prediction`, or in the one of `--column`.
+- These are the files that `python -m drbenchmark.predict.cli` reads with `--evaluate` and writes with `--output`. One file can be given twice when it has both.

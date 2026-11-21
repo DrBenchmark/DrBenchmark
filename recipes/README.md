@@ -13,7 +13,7 @@ A recipe has nothing else. What the runs read and write is at the root of the re
 - `models/fine_tuned/<task>/`: best model of each run, in a directory that has the name of the run
 - `models/pretrained/<organisation>/<model>/`: copies of the models that are fine-tuned, for a machine without network access
 
-[template/](./template/) is not a recipe of the benchmark: it is the recipe that a new task is made from, with the guide [ADDING_A_TASK.md](./ADDING_A_TASK.md).
+[template/](./template/) is not a recipe of the benchmark: it is the recipe that a new task is made from, with the guide [docs/adding_a_task.md](../docs/adding_a_task.md).
 
 ## Datasets
 
@@ -98,7 +98,7 @@ A script reads the arguments of its run first, with `arguments.stop_if_already_c
 
 ## Adding a task
 
-[ADDING_A_TASK.md](./ADDING_A_TASK.md) is a guide in seven steps, from the choice of the kind of the task to the tables of the benchmark. It starts from the recipe [template/](./template/), which has the script, the YAML file, the launcher and the README of a classification task, to copy and to fill in.
+[docs/adding_a_task.md](../docs/adding_a_task.md) is a guide in seven steps, from the choice of the kind of the task to the tables of the benchmark. It starts from the recipe [template/](./template/), which has the script, the YAML file, the launcher and the README of a classification task, to copy and to fill in.
 
 ## Data
 
@@ -107,6 +107,6 @@ Except for DEFT 2019, whose access is restricted and which is prepared from its 
 - `offline: False`: a corpus that is not saved yet is downloaded from the HuggingFace Hub and saved in `corpora/`, and a model that has no copy is read from the Hub.
 - `offline: True`, which is the default value of the repository: nothing is downloaded. The corpora and the models have to be saved beforehand, in `corpora/` and `models/pretrained/`, with `python -m drbenchmark.corpus.cli download` and `python -m drbenchmark.model.cli download`.
 
-In both cases a run reads its corpus where it is saved, in the same format: `python -m drbenchmark.corpus.cli list` shows the corpora and whether they are saved, and `info <corpus>` what the manifest of one of them says. A corpus of your own is imported from files with `python -m drbenchmark.corpus.cli import`: see [ADDING_A_TASK.md](./ADDING_A_TASK.md).
+In both cases a run reads its corpus where it is saved, in the same format: `python -m drbenchmark.corpus.cli list` shows the corpora and whether they are saved, and `info <corpus>` what the manifest of one of them says. A corpus of your own is imported from files with `python -m drbenchmark.corpus.cli import`: see [docs/adding_a_task.md](../docs/adding_a_task.md).
 
 The value of `config.yaml` can be overridden for one run by giving `--offline true` or `--offline false` to a launcher or to the command that trains.
