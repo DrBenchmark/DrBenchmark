@@ -170,8 +170,8 @@ def test_results_and_kept_model_are_moved(repository, migrate, monkeypatch):
         f"  recipes/cas/runs/DrBenchmark-cas-pos-0123456789abcdef.json -> runs/cas-pos/{name}.json (with its model, models/fine_tuned/cas-pos/{name})",
         "Moved: 1 runs, 0 corpora, 0 copies of models, 0 YAML files.",
     ]
-    # Nothing is left of the earlier layout, but the recipe
-    assert sorted(path.name for path in (repository / "recipes" / "cas").iterdir()) == ["README.md", "scripts", "yaml"]
+    # Nothing is left of the earlier layout, but the recipe, and what a file browser left in the recipe that it is a copy of
+    assert sorted(path.name for path in (repository / "recipes" / "cas").iterdir() if not path.name.startswith(".")) == ["README.md", "scripts", "yaml"]
     assert tree(repository / "runs") == [f"cas-pos/{name}.json"]
     assert tree(repository / "models") == [f"fine_tuned/cas-pos/{name}/config.json", f"fine_tuned/cas-pos/{name}/model.safetensors"]
     assert (repository / "models" / "fine_tuned" / "cas-pos" / name / "model.safetensors").read_bytes() == b"weights of DrBenchmark-cas-pos-0123456789abcdef"

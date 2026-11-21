@@ -35,7 +35,9 @@ def test_template_is_not_a_recipe_of_the_benchmark():
 
 
 def test_template_has_the_files_of_a_recipe():
-    files = sorted(str(path.relative_to(TEMPLATE)) for path in TEMPLATE.rglob("*") if path.is_file() and "__pycache__" not in path.parts)
+    # Neither the bytecode of Python, nor what a file browser leaves in a directory that it showed
+    files = sorted(str(path.relative_to(TEMPLATE)) for path in TEMPLATE.rglob("*")
+                   if path.is_file() and "__pycache__" not in path.parts and not path.name.startswith("."))
     # Nothing else: the corpora, the runs and the models are in the directories of the repository
     written = ["README.md", "scripts/cls.py", "scripts/run_cls.sh", "yaml/cls.yaml"]
     assert files == written
@@ -163,8 +165,8 @@ def test_guide_adds_a_task_that_runs(tiny_bert, tmp_path):
     assert "INFO::1 run(s): 1 computed, 0 already computed, 0 failed" in completed.stderr
     (results,) = (repository / "runs" / "mycorpus-cls").glob("DrBenchmark-mycorpus-cls-*.json")
     assert (repository / "models" / "fine_tuned" / "mycorpus-cls" / results.stem / "config.json").is_file()
-    # The recipe has nothing but its files
-    assert sorted(path.name for path in recipe.iterdir()) == ["README.md", "scripts", "yaml"]
+    # The recipe has nothing but its files, and what a file browser left in the template that it is a copy of
+    assert sorted(path.name for path in recipe.iterdir() if not path.name.startswith(".")) == ["README.md", "scripts", "yaml"]
 
     completed = run_tool("collect-and-average-scores", repository, cwd=repository)
     assert completed.returncode == 0, completed.stderr[-3000:]
