@@ -14,6 +14,25 @@ from ..model.store import is_same, name_in_results
 # The runs, and the models that they kept
 # ---------------------------------------------------------------------------------------------
 
+# The options that give a run at most a number of examples of a split, and how each split is named when they are displayed
+LIMITS = {"max_train_samples": "train", "max_val_samples": "validation", "max_test_samples": "test"}
+
+
+def limits_of(hyperparameters):
+    """The numbers of examples that a run was given for its splits: {option: number}, empty for a run that was given none.
+
+    `--max_train_samples`, `--max_val_samples` and `--max_test_samples` are there to try a command
+    quickly. A run that was given one is a try: it was not trained, validated or tested on the
+    whole sets, so its model is not taken to predict and its scores are not the ones of its task.
+    """
+    return {name: hyperparameters[name] for name in LIMITS if hyperparameters.get(name) is not None}
+
+
+def described_limits(limits):
+    """The numbers of examples that a run was given, as they are displayed: `train 8, validation 3, test 3`."""
+    return ", ".join(f"{split} {limits[name]}" for name, split in LIMITS.items() if name in limits)
+
+
 @dataclasses.dataclass
 class Run:
     """A run, from its results."""
@@ -33,6 +52,8 @@ class Run:
     model_dir: str
     # Why the model is not there
     missing: str = None
+    # The numbers of examples that the run was given for its splits, when it is a try: see `limits_of`
+    limits: dict = dataclasses.field(default_factory=dict)
 
 
 def read_run(path):
@@ -69,6 +90,7 @@ def read_run(path):
         lower_is_better=lower_is_better,
         model_dir=model_dir,
         missing=missing,
+        limits=limits_of(hyperparameters),
     )
 
 
@@ -82,15 +104,23 @@ def read_runs(task=None, model=None):
     """The runs whose results are in `runs/<task>/`, sorted by task, model and seed."""
     runs = [read_run(path) for path in sorted(glob(os.path.join(paths.RUNS_DIR, task or "*", "*.json")))]
     runs = [run for run in runs if (task is None or run.task == task) and (model is None or is_model(run, model))]
-    return sorted(runs, key=lambda run: (run.task, run.model, run.fewshot != 1.0, run.fewshot, run.seed))
+    # The runs on the whole sets first, then the ones on a part of the training set, then the tries
+    return sorted(runs, key=lambda run: (run.task, run.model, bool(run.limits), run.fewshot != 1.0, run.fewshot, run.seed))
+
+
+def on_the_whole_corpus(run):
+    """Whether a run read the whole sets of its corpus: neither a part of the training set (`--fewshot`), nor at most a number of examples."""
+    return run.fewshot == 1.0 and not run.limits
 
 
 def best_run(runs):
     """The run whose kept model is taken among the ones of a task for a model: the best one on the validation set.
 
-    The runs on a part of the training set are not taken. None when no run kept its model.
+    The runs on a part of the training set are not taken, nor the tries, which were given a
+    number of examples: their score on the validation set is not the one of the other runs.
+    None when no run kept its model.
     """
-    candidates = [run for run in runs if run.model_dir is not None and run.fewshot == 1.0]
+    candidates = [run for run in runs if run.model_dir is not None and on_the_whole_corpus(run)]
     if not candidates:
         return None
 

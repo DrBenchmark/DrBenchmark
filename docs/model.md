@@ -91,7 +91,7 @@ python -m drbenchmark.model.cli remove --fine-tuned --yes         # removes them
 python -m drbenchmark.model.cli remove --fine-tuned --task cas-cls --all --yes
 ```
 
-For a task and a model, the command that predicts takes the model of the run with the best score on the validation set, among the runs on the whole training set. `remove --fine-tuned` removes the other ones, and `--all` every one. The results of the runs stay: their scores and their predictions. `--keep_model false` does not keep the model of a run at all.
+For a task and a model, the command that predicts takes the model of the run with the best score on the validation set, among the runs on the whole training set. A run that was given a number of examples (`--max_train_samples`, `--max_val_samples`, `--max_test_samples`) is a try: its model is not taken either, and `list --fine-tuned` shows these numbers. The card of its model says that it is one, and `publish --model-dir`, which is the only way to publish it, says so too. `remove --fine-tuned` removes the other ones, and `--all` every one. The results of the runs stay: their scores and their predictions. `--keep_model false` does not keep the model of a run at all.
 
 ```bash
 python -m drbenchmark.model.cli publish --task cas-pos --model DrBERT-FS --repository <organisation>/<name>

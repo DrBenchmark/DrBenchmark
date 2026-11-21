@@ -3,7 +3,8 @@
 Each run keeps its best model in `models/fine_tuned/<task>/`, in a directory that has its name:
 about 440 MB for a model of the size of BERT base. To predict for a task with a fine-tuned
 model, the command that predicts takes one of them: the model of the run with the best score on
-the validation set, among the runs on the whole training set.
+the validation set, among the runs on the whole sets of the corpus: neither a part of the
+training set (`--fewshot`), nor a number of examples (`--max_*_samples`).
 """
 
 import os

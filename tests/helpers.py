@@ -219,15 +219,16 @@ class Runs:
         self.directory = repository / "runs"
 
     def write(self, task="cas-pos", seed=0, validation=0.5, metric="f1", model="Some-Org/Some-Model", kept=True, fewshot=1.0,
-              metrics=None, recent=True, offline=False):
+              metrics=None, recent=True, offline=False, **hyperparameters):
         """Write the results of a run, and the model that it kept.
 
         `kept`: True when the model is there, False when it was removed since, None when
         the run did not keep it. A run which is not `recent` was computed by the first scripts,
         and moved since: its results do not say which score of the validation set chose its
         checkpoint, and name its model as it was read, by its copy in lower case when it is `offline`.
+        `hyperparameters` are other arguments of the run, as the numbers of examples of a try.
         """
-        name = f"DrBenchmark-{task}-{model.replace('/', '_')}-{seed}-{fewshot}"
+        name = f"DrBenchmark-{task}-{model.replace('/', '_')}-{seed}-{fewshot}" + "".join(f"-{value}" for value in hyperparameters.values())
         (self.directory / task).mkdir(parents=True, exist_ok=True)
         if kept:
             self.model_dir_of(task, name).mkdir(parents=True)
@@ -243,6 +244,7 @@ class Runs:
             "hyperparameters": {
                 "task": task, "seed": seed, "fewshot": fewshot, "max_position_embeddings": 512,
                 "model": model, "model_name": read, "hub_model_name": model if recent else None,
+                **hyperparameters,
             },
             "trainer_state": {"best_metric": validation, "log_history": [{f"eval_{metric}": validation, "epoch": 1.0}]},
         }

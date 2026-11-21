@@ -7,6 +7,9 @@ standard deviations in `reports/overall_std_metrics.json`.
 The runs of a task are averaged for each model: they have to be trained in the same
 way. When they are not, nothing is written and the runs that differ are listed.
 
+A run that was given a number of examples (`--max_train_samples`, `--max_val_samples`,
+`--max_test_samples`) is a try: it is left out, which is said.
+
 A model is named as on the HuggingFace Hub when this name is known: it is written in
 the recent runs, and looked for in `models.yaml` for the other ones.
 
@@ -24,6 +27,7 @@ from glob import glob
 from collections import Counter, defaultdict
 
 from ...model.store import earlier_copy_name, models_to_evaluate, name_in_results
+from ...train.runs import limits_of
 from ... import paths
 from ...metrics import registry
 
@@ -265,16 +269,25 @@ def main():
     read = []
     # What each run says about the versions that computed it, and about what it was trained on
     environments, hardware = [], []
+    # The runs that were given a number of examples: their scores are not the ones of their task
+    tries = 0
     for file_path in tqdm(file_paths):
 
         with open(file_path) as f_json:
             data = json.load(f_json)
 
         hyperparameters = data['hyperparameters']
+        if limits_of(hyperparameters):
+            tries += 1
+            continue
         scores = registry.scores_of(hyperparameters['task'], data["metrics"])
         read.append((file_path, hyperparameters, scores, configuration(data)))
         environments.append(data.get("environment") or {})
         hardware.append(hardware_of(data))
+
+    if tries:
+        print(f"{tries} run{'s' if tries > 1 else ''} left out: a run that was given a number of examples (--max_train_samples, --max_val_samples "
+              "or --max_test_samples) is a try, and its scores are not the ones of its task.")
 
     for differences_between_the_runs in (different_versions(environments), different_hardware(hardware)):
         if differences_between_the_runs:

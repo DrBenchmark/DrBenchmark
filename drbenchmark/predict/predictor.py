@@ -11,7 +11,7 @@ from .. import paths
 from ..metrics import registry as metrics_registry
 from ..task import registry
 from ..train.run import DESCRIPTION
-from ..train.runs import best_run, read_runs
+from ..train.runs import best_run, described_limits, limits_of, on_the_whole_corpus, read_runs
 
 
 # The words of a sentence, as most datasets of the benchmark split it: the punctuation is
@@ -91,26 +91,38 @@ def list_runs(task=None, model=None):
         if best is not None:
             taken.add(best.path)
 
-    few_shot = any(run.fewshot != 1.0 for run in runs)
-    header = ["task", "model", "seed"] + (["train"] if few_shot else []) + ["validation", "test", "kept model"]
+    few_shot, tries = any(run.fewshot != 1.0 for run in runs), any(run.limits for run in runs)
+    header = ["task", "model", "seed"] + (["train"] if few_shot else []) + (["max examples"] if tries else []) + ["validation", "test", "kept model"]
     rows = []
     for run in runs:
         validation = number(run.validation) + (f" ({run.validation_metric})" if run.validation_metric and run.validation is not None else "")
         test = ", ".join(f"{name} {number(score)}" for name, score in main_scores(run.metrics).items())
         kept = ("yes, taken" if run.path in taken else "yes") if run.model_dir is not None else run.missing
-        rows.append([run.task, run.model, str(run.seed)] + ([f"{run.fewshot:g}"] if few_shot else []) + [validation, test, kept])
+        part = ([f"{run.fewshot:g}"] if few_shot else []) + ([described_limits(run.limits) or "-"] if tries else [])
+        rows.append([run.task, run.model, str(run.seed)] + part + [validation, test, kept])
 
     widths = [max(len(row[column]) for row in [header] + rows) for column in range(len(header))]
     lines = ["  ".join(cell.ljust(width) for cell, width in zip(row, widths)).rstrip() for row in [header] + rows]
     lines.append("")
     lines.append("validation: score, on the validation set, of the checkpoint that the run kept. For a task and a model, "
                  "the model that is taken is the one of the run with the best one, among the runs on the whole training set.")
+    if tries:
+        lines.append("max examples: the number of examples that a run was given for a split (`--max_train_samples`, `--max_val_samples`, "
+                     "`--max_test_samples`). Such a run is a try: its model is not taken.")
     return "\n".join(lines)
 
 
 def chosen_run(task, model, seed=None):
     """The run of a task for a model whose kept model is used, and the runs it was chosen among."""
-    runs = [run for run in read_runs(task, model) if run.fewshot == 1.0]
+    of_the_model = read_runs(task, model)
+    runs = [run for run in of_the_model if on_the_whole_corpus(run)]
+    if not runs and of_the_model:
+        raise PredictError(
+            f"No run of {task} for {model} read the whole sets of its corpus: the ones of {os.path.join(paths.RUNS_DIR, task)} were given a part of the "
+            "training set (`--fewshot`) or a number of examples (`--max_train_samples`, `--max_val_samples`, `--max_test_samples`), "
+            "and the model of such a run is not taken.\n"
+            f"A run is computed with `python -m drbenchmark.train.cli --tasks {task} --models {model}`. `--model-dir` gives the directory of the model of another run."
+        )
     if not runs:
         others = sorted({run.model for run in read_runs(task)})
         raise PredictError(
@@ -279,4 +291,8 @@ def what_is_loaded(model):
         if description.get("chosen_among", 1) > 1:
             line += f", the best of the {description['chosen_among']} runs that kept their model"
         line += ")"
+    # A try is only taken when its directory is given
+    limits = limits_of(description.get("hyperparameters") or {})
+    if limits:
+        line += f". It is the model of a try, which was given a number of examples: {described_limits(limits)}"
     return line

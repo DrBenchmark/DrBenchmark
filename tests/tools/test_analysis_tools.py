@@ -416,8 +416,8 @@ def test_show_prediction_errors_of_a_task_for_a_model(repository, elsewhere, off
         (5, {"model": "Other-Org/Other-Model", "model_name": "models/pretrained/Other-Org/Other-Model", "hub_model_name": "Other-Org/Other-Model"}),
         # A run of the first scripts, which only wrote the copy of the model
         (6, {"model": None, "model_name": "../../../models/old-org_old-model"}),
-        # Runs that are not the ones of the task on the whole training set
-        (7, {"fewshot": 0.5}), (8, {"task": "cas-pos"}),
+        # Runs that are not the ones of the task on the whole sets: a part of the training set, a try, another task
+        (7, {"fewshot": 0.5}), (8, {"task": "cas-pos"}), (9, {"max_test_samples": 3}), (10, {"max_train_samples": 8}),
     )
     for seed, changes in other_runs:
         run = json.loads(json.dumps(results))
@@ -447,6 +447,9 @@ def test_show_prediction_errors_of_a_task_for_a_model(repository, elsewhere, off
         return completed.stderr
 
     assert "has the seed 9: the seeds of its runs are 0, 3." in refused("--task", "cas-cls", "--model", str(tiny_bert), "--seed", "9")
+    # The results of a try are shown when they are given
+    lines = show_prediction_errors(repository, elsewhere, "--run", directory / "DrBenchmark-run-10.json").stdout.splitlines()
+    assert lines[:2] == [f"Run: {directory / 'DrBenchmark-run-10.json'}", f"Task cas-cls, model {tiny_bert}, seed 10"]
     unknown = refused("--task", "cas-cls", "--model", "unknown/model")
     assert f"No run of cas-cls for unknown/model in {directory}." in unknown
     # The models that have runs of the task are listed

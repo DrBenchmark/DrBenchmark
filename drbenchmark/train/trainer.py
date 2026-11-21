@@ -25,6 +25,7 @@ from ..corpus import registry as corpus_registry, sources as corpus_sources, sto
 from ..model import store as model_store
 from ..task.base import model_of
 from .run import COMPUTED, DESCRIPTION, Run, create_run_name, environment, get_model_path, get_run_path, report_status
+from .runs import described_limits, limits_of
 
 
 transformers_version = parse_version(transformers_version)
@@ -288,6 +289,8 @@ def describe_model(run, trainer, metrics, directory):
     # A model that is not one of the HuggingFace Hub is a directory: its name is enough for a reader
     shown_model = args.hub_model_name or os.path.basename(os.path.normpath(args.model_name))
     validation = validation_score(trainer)
+    # The numbers of examples that a try was given: what reads the model has to know that it is the one of a try
+    limits = limits_of(vars(args))
     description = {
         "task": args.task,
         "kind": task.kind,
@@ -300,8 +303,8 @@ def describe_model(run, trainer, metrics, directory):
         "labels": run.labels,
         "max_length": args.max_position_embeddings,
         "hyperparameters": {
-            name: getattr(args, name)
-            for name in ("epochs", "batch_size", "gradient_accumulation_steps", "learning_rate", "weight_decay", "fewshot")
+            **{name: getattr(args, name) for name in ("epochs", "batch_size", "gradient_accumulation_steps", "learning_rate", "weight_decay", "fewshot")},
+            **limits,
         },
         "validation": validation,
         "metrics": metrics,
@@ -324,6 +327,10 @@ def describe_model(run, trainer, metrics, directory):
     scores = "\n".join(f"| {name} | {score:.4f} |" for name, score in main_scores(metrics).items())
     hyperparameters = "\n".join(f"- {name}: {value}" for name, value in description["hyperparameters"].items())
     inputs = ", ".join(f"`{name}` ({'the words of a sentence' if kind == 'words' else 'a text'})" for name, kind in task.inputs.items())
+    a_try = ""
+    if limits:
+        a_try = (f"\n**This run is a try**: it was given a number of examples of its corpus ({described_limits(limits)}), "
+                 "and its scores are not the ones of the task.\n")
     newline = "\n"
     card = f"""---
 {newline.join(header)}
@@ -336,7 +343,7 @@ a benchmark of French biomedical language understanding: {task.kind}, on the dat
 
 It is the checkpoint that one run kept, with the seed {args.seed}: the one that has the best `{validation['metric']}`
 on the validation set ({validation['score']:.4f}).
-
+{a_try}
 ## Scores on the test set
 
 | Metric | Score |

@@ -11,6 +11,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import shutil
 import sys
 import time
@@ -1923,6 +1924,23 @@ def test_models_that_are_not_taken_to_predict_are_listed(model_command, kept_mod
     assert models_there(runs, paths) == ["best", "few-shot", "first", "other model", "other task"]
 
 
+def test_model_of_a_try_is_not_the_one_that_is_taken(model_command, kept_models):
+    """A run that was given a number of examples, with the best score on the 3 examples of its validation set: the model of the real run stays."""
+    runs, paths = kept_models
+    tried = runs.write(seed=4, validation=0.99, max_train_samples=8, max_val_samples=3)
+    (runs.model_dir(tried) / "model.safetensors").write_bytes(b"0" * 1500)
+    assert model_command("remove", "--fine-tuned") == [
+        f"{runs.model_dir(paths['first'])}  1.5 kB  (cas-pos, {MODEL}, seed 0)",
+        f"{runs.model_dir(paths['few-shot'])}  1.5 kB  (cas-pos, {MODEL}, seed 2, 0.25 of the training set)",
+        f"{runs.model_dir(tried)}  1.5 kB  (cas-pos, {MODEL}, seed 4, max examples: train 8, validation 3)",
+        "3 models to remove, 4.5 kB: 3 models stay. Nothing was removed: give --yes to remove them.",
+    ]
+    lines = [re.split(r"  +", line) for line in model_command("list", "--fine-tuned", "--task", "cas-pos", "--model", MODEL)]
+    assert lines[0] == ["task", "model", "seed", "train", "max examples", "validation", "size", "taken to predict", "directory"]
+    assert [(line[2], line[3], line[4], line[7]) for line in lines[1:]] == [
+        ("0", "1", "-", "no"), ("1", "1", "-", "yes"), ("2", "0.25", "-", "no"), ("4", "1", "train 8, validation 3", "no")]
+
+
 def test_models_that_are_not_taken_to_predict_are_removed(model_command, kept_models):
     from drbenchmark.predict import predictor
 
@@ -2025,6 +2043,17 @@ def test_directory_of_a_kept_model_is_published(model_command, kept_models, api,
     assert lines[2] == "    drbenchmark.json names the model that was fine-tuned by its path on this machine, which is published with it: /Users/someone/models/tiny"
     model_command("publish", "--model-dir", moved, "--repository", "my-org/my-model", "--yes")
     assert api[1][1]["folder_path"] == str(moved) and api[1][1]["commit_message"] == f"The model of {moved}, with DrBenchmark"
+
+    # The model of a try, which only its directory gives: its card has the scores of a few examples
+    (moved / "drbenchmark.json").write_text(json.dumps({"task": "cas-pos", "model": MODEL, "hyperparameters": {"epochs": 1, "max_train_samples": 8, "max_test_samples": 3}}))
+    lines = model_command("publish", "--model-dir", moved, "--repository", "my-org/my-model")
+    assert lines[2:] == [
+        "    drbenchmark.json says that it is the model of a try, which was given a number of examples (train 8, test 3): "
+        "its scores, which are published with it, are not the ones of its task",
+        "To publish in https://huggingface.co/my-org/my-model (public). Nothing was published: give --yes to publish it."]
+    # Nothing is said of the model of another run
+    (moved / "drbenchmark.json").write_text(json.dumps({"task": "cas-pos", "model": MODEL, "hyperparameters": {"epochs": 1, "max_train_samples": None}}))
+    assert len(model_command("publish", "--model-dir", moved, "--repository", "my-org/my-model")) == 3
 
     assert refused(model_command, "publish", "--model-dir", tmp_path, "--repository", "my-org/my-model") == (
         f"{tmp_path} is not the directory of a model: it has no config.json")

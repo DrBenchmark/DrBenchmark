@@ -257,6 +257,26 @@ def test_more_examples_than_the_splits_have_can_be_asked_for(run_recipe, tiny_be
     assert capped.run_files[0].name != reference.run_files[0].name
 
 
+def test_model_that_a_try_kept_says_that_it_is_the_one_of_a_try(run_recipe, tiny_bert):
+    """What a run writes next to its model: a reader of the card, or the command that is given the directory, does not take the scores of a try for the ones of the task."""
+    options = ("--max_train_samples", "10000", "--max_val_samples", "10000", "--max_test_samples", "10000")
+    tried, whole = run_recipe("cas-pos", tiny_bert, "--devices", "cpu", *options), run_recipe("cas-pos", tiny_bert, "--devices", "cpu")
+    description, of_the_whole = (read_json(run.model_dir / run_module.DESCRIPTION) for run in (tried, whole))
+    limits = {"max_train_samples": 10000, "max_val_samples": 10000, "max_test_samples": 10000}
+    assert description["hyperparameters"] == {**of_the_whole["hyperparameters"], **limits}
+    # The description of a run that was given none does not name them
+    assert list(of_the_whole["hyperparameters"]) == ["epochs", "batch_size", "gradient_accumulation_steps", "learning_rate", "weight_decay", "fewshot"]
+
+    card, card_of_the_whole = ((run.model_dir / "README.md").read_text(encoding="utf-8") for run in (tried, whole))
+    said = ("\n**This run is a try**: it was given a number of examples of its corpus (train 10000, validation 10000, test 10000), "
+            "and its scores are not the ones of the task.\n")
+    assert f").\n{said}\n## Scores on the test set\n" in card
+    assert "- fewshot: 1.0\n- max_train_samples: 10000\n- max_val_samples: 10000\n- max_test_samples: 10000\n- at most 512 sub-word tokens per example\n" in card
+    # The card of the other run is the same one without these lines
+    without = card.replace(said, "").replace("- max_train_samples: 10000\n- max_val_samples: 10000\n- max_test_samples: 10000\n", "")
+    assert card_of_the_whole == without and "a try" not in card_of_the_whole
+
+
 def test_part_of_the_training_set_that_keeps_no_example_is_said(run_recipe, tiny_bert):
     """`--fewshot 0.01` of 12 examples: the run stops with what to give, and leaves nothing."""
     run = run_recipe("cas-pos", tiny_bert, "--fewshot", "0.01")

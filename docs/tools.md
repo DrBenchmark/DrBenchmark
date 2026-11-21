@@ -63,6 +63,8 @@ The scores that are kept depend on the kind of task:
 | Multiple-choice question answering       | `hamming_score`, `exact_match`      |
 | Semantic textual similarity (regression) | `edrm`, `spearman_correlation_coef` |
 
+A run that was given a number of examples (`--max_train_samples`, `--max_val_samples`, `--max_test_samples`) is a try: its scores are not the ones of its task. It is left out, and the tool says how many runs it left out.
+
 Two things are checked on the way, and a third one is reported.
 
 **The runs that are averaged were trained in the same way.** The runs of a task for a model have to share their hyper-parameters. When they do not, nothing is written: the tool lists the hyper-parameters that differ, their values and the runs that have them. Either move the runs that should not be averaged out of the `runs/` directories, or accept a difference with `--ignore`:
@@ -102,7 +104,7 @@ python -m drbenchmark.tools.cli show-prediction-errors --task cas-pos --model Dr
 python -m drbenchmark.tools.cli show-prediction-errors --run runs/cas-pos/DrBenchmark-cas-pos-9eeabbd198d738d8.json
 ```
 
-The run is the one of a task for a model on the whole training set, with the lowest seed or the one of `--seed`, or the one of a results file (`--run`). The tool prints:
+The run is the one of a task for a model on the whole sets of its corpus, with the lowest seed or the one of `--seed`, or the one of a results file (`--run`), which may be any run. The tool prints:
 
 - the confusions, the most frequent ones first (`--max-confusions`, 20 by default): `expected -> predicted: number of times`. For a multi-label task, a class is `(missing)` or added to `(none)`;
 - the examples with an error (`--max-examples`, 20 by default), with what was expected and what was predicted. A sentence of a tagging task is shown with its wrong words: `toux [B-NOM -> B-ADJ]`. The other tasks show the texts of the example, cut at 300 characters (`--max-length`).

@@ -352,6 +352,8 @@ def remove_copies(names, yes):
 
 def described(run):
     part = "" if run.fewshot == 1.0 else f", {run.fewshot:g} of the training set"
+    if run.limits:
+        part += f", max examples: {runs_reader.described_limits(run.limits)}"
     return f"({run.task}, {run.model}, seed {run.seed}{part})"
 
 
@@ -361,11 +363,14 @@ def list_fine_tuned(task, model):
         return (f"No run kept its model in {os.path.join(paths.FINE_TUNED_DIR, task or '*')}"
                 + (f" for the task {task}" if task else "") + (f" for the model {model}" if model else "") + ".")
     taken = fine_tuned.taken_to_predict(runs)
-    few_shot = any(run.fewshot != 1.0 for run in runs)
-    rows = [["task", "model", "seed"] + (["train"] if few_shot else []) + ["validation", "size", "taken to predict", "directory"]]
+    # The part of its corpus that a run read: a proportion of the training set, or the numbers of examples that a try was given
+    few_shot, tries = any(run.fewshot != 1.0 for run in runs), any(run.limits for run in runs)
+    rows = [["task", "model", "seed"] + (["train"] if few_shot else []) + (["max examples"] if tries else [])
+            + ["validation", "size", "taken to predict", "directory"]]
     for run in runs:
         validation = "-" if run.validation is None else f"{run.validation:.4f}" + (f" ({run.validation_metric})" if run.validation_metric else "")
-        rows.append([run.task, run.model, str(run.seed)] + ([f"{run.fewshot:g}"] if few_shot else [])
+        part = ([f"{run.fewshot:g}"] if few_shot else []) + ([runs_reader.described_limits(run.limits) or "-"] if tries else [])
+        rows.append([run.task, run.model, str(run.seed)] + part
                     + [validation, fine_tuned.as_size(fine_tuned.size_of(run.model_dir)), "yes" if run.path in taken else "no", shown(run.model_dir)])
     return table(rows)
 
@@ -413,10 +418,15 @@ def publish(args):
     description = os.path.join(directory, DESCRIPTION)
     if os.path.isfile(description):
         with open(description, encoding="utf-8") as f:
-            fine_tuned_from = str(json.load(f).get("model") or "")
+            written = json.load(f)
+        fine_tuned_from = str(written.get("model") or "")
         if os.path.isabs(fine_tuned_from):
             # What is published is read by everyone
             print(f"    {DESCRIPTION} names the model that was fine-tuned by its path on this machine, which is published with it: {fine_tuned_from}")
+        limits = runs_reader.limits_of(written.get("hyperparameters") or {})
+        if limits:
+            print(f"    {DESCRIPTION} says that it is the model of a try, which was given a number of examples ({runs_reader.described_limits(limits)}): "
+                  "its scores, which are published with it, are not the ones of its task")
     address = f"https://huggingface.co/{args.repository}"
     if not args.yes:
         print(f"To publish in {address} ({'private' if args.private else 'public'}). Nothing was published: give --yes to publish it.")

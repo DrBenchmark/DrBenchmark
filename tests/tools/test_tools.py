@@ -591,6 +591,30 @@ def test_only_the_runs_that_are_averaged_together_are_compared(runs):
     assert set(results["some/model"]) == {"morfitt|cls|1.0", "diamed|cls|1.0", "morfitt|cls|0.5"}
 
 
+def test_tries_are_left_out_of_the_scores(runs):
+    """A run that was given a number of examples: its scores are the ones of a few examples, not the ones of its task."""
+    runs.write_run("whole", scores=(0.5, 0.5))
+    runs.write_run("whole_too", scores=(0.25, 0.25), max_train_samples=None, max_val_samples=None, max_test_samples=None)
+    runs.write_run("try", scores=(1.0, 1.0), max_train_samples=8, max_val_samples=3, max_test_samples=3)
+    runs.write_run("try_of_the_test_set", scores=(1.0, 1.0), max_test_samples=3)
+    runs.write_run("try_of_another_model", scores=(1.0, 1.0), max_val_samples=3, model_name="../../../models/another_model")
+
+    completed = runs.collect_and_average_scores()
+    assert completed.returncode == 0, completed.stderr[-3000:]
+    # It is said, and the runs on the whole sets are averaged: the tries are not runs that differ from them
+    assert ("3 runs left out: a run that was given a number of examples (--max_train_samples, --max_val_samples or --max_test_samples) "
+            "is a try, and its scores are not the ones of its task.") in completed.stdout.splitlines()
+    assert runs.results() == {"some/model": {"morfitt|cls|1.0": {"macro_f1": [0.5, 0.25], "weighted_f1": [0.5, 0.25]}}}
+    assert read_json(runs.reports / "overall_averaged_metrics.json") == {"some/model": {"morfitt|cls|1.0": {"macro_f1": 0.375, "weighted_f1": 0.375}}}
+
+    # Nothing is said without one
+    (runs.repository / "runs" / "morfitt-cls" / "try.json").unlink()
+    (runs.repository / "runs" / "morfitt-cls" / "try_of_the_test_set.json").unlink()
+    assert "1 run left out: " in runs.collect_and_average_scores().stdout
+    (runs.repository / "runs" / "morfitt-cls" / "try_of_another_model.json").unlink()
+    assert "left out" not in runs.collect_and_average_scores().stdout
+
+
 def test_number_of_runs_is_checked(tmp_path):
     """`check-number-of-runs` lists the scores that do not come from the expected number of runs: 4, or `--nb-run`."""
     repository = tmp_path / "repository"

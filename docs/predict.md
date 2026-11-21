@@ -10,7 +10,7 @@ python -m drbenchmark.predict.cli --model-dir models/fine_tuned/cas-pos/<run> "L
 
 Each run keeps its best model in `models/fine_tuned/<task>/`. The command predicts with one of them, on your own data.
 
-- **Which model**: the one of a task (`--task`) for a model that was fine-tuned (`--model`: its short name, its name on the HuggingFace Hub, or its path). When several runs kept their model, the one with the best score on the validation set is taken, among the runs on the whole training set, or the one of `--seed`. `--list` shows the runs, their scores and the one that is taken. `--model-dir` gives the directory of a kept model instead, wherever it is.
+- **Which model**: the one of a task (`--task`) for a model that was fine-tuned (`--model`: its short name, its name on the HuggingFace Hub, or its path). When several runs kept their model, the one with the best score on the validation set is taken, among the runs on the whole training set, or the one of `--seed`. A run that was given a number of examples (`--max_train_samples`, `--max_val_samples`, `--max_test_samples`) is a try: its model is not taken. `--list` shows the runs, their scores and the one that is taken. `--model-dir` gives the directory of a kept model instead, wherever it is: the model of a try too, which the command then says.
 - **What the model reads** is built by the script of the task, as when the model was trained.
 - **A sentence, a file, or annotated data**: texts on the command line, or typed when none is given; `--input` for the examples of a file; `--evaluate` for annotated examples, which are scored with the metrics of the task.
 

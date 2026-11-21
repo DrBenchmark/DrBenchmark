@@ -198,7 +198,15 @@ def test_best_run_is_the_best_one_on_the_validation_set(runs, predict):
     runs.write(seed=3, validation=0.875, kept=False)
     runs.write(seed=4, validation=0.9375, kept=None)
     runs.write(seed=5, validation=0.96875, fewshot=0.5)
+    # Or a try, which was given a number of examples: its score is the one of 3 examples of the validation set
+    runs.write(seed=6, validation=0.984375, max_val_samples=3)
+    runs.write(seed=7, validation=0.984375, max_train_samples=8)
+    runs.write(seed=8, validation=0.984375, max_test_samples=3)
     assert predict.best_run(predict.read_runs()).path == str(best)
+    # A number that is not given is not a number of examples
+    assert [bool(run.limits) for run in predict.read_runs()] == [False] * 6 + [True] * 3
+    best_of_all = runs.write(seed=9, validation=0.99, max_train_samples=None, max_val_samples=None, max_test_samples=None)
+    assert predict.best_run(predict.read_runs()).path == str(best_of_all)
 
 
 def test_first_seed_is_taken_among_equal_runs(runs, predict):
@@ -267,6 +275,47 @@ def test_list_says_which_part_of_the_training_set_a_run_read(runs, predict):
     assert [re.split(r"  +", line)[3::3] for line in lines[1:3]] == [["1", "yes, taken"], ["0.25", "yes"]]
 
 
+def test_list_says_which_numbers_of_examples_a_try_was_given(runs, predict):
+    """`--max_train_samples`, `--max_val_samples`, `--max_test_samples`: a run that was given one is a try, whose model is not taken."""
+    runs.write(seed=0, validation=0.5)
+    runs.write(seed=1, validation=0.75, max_train_samples=8, max_val_samples=3, max_test_samples=3)
+    # A number that is larger than every test set, as it is given for one value to suit every task
+    runs.write(seed=2, validation=0.875, max_test_samples=1000000)
+    lines = predict.list_runs().splitlines()
+    table = [re.split(r"  +", line) for line in lines[:lines.index("")]]
+    assert table[0] == ["task", "model", "seed", "max examples", "validation", "test", "kept model"]
+    assert [row[2:5:1] + row[-1:] for row in table[1:]] == [
+        ["0", "-", "0.5000 (f1)", "yes, taken"],
+        ["1", "train 8, validation 3, test 3", "0.7500 (f1)", "yes"],
+        ["2", "test 1000000", "0.8750 (f1)", "yes"],
+    ]
+    assert lines[-1] == ("max examples: the number of examples that a run was given for a split (`--max_train_samples`, `--max_val_samples`, "
+                         "`--max_test_samples`). Such a run is a try: its model is not taken.")
+    # With the runs on a part of the training set: each has its column, and the tries are the last ones
+    runs.write(seed=3, fewshot=0.25)
+    lines = predict.list_runs().splitlines()
+    assert [re.split(r"  +", line)[2:5] for line in lines[:5]] == [
+        ["seed", "train", "max examples"], ["0", "1", "-"], ["3", "0.25", "-"], ["1", "1", "train 8, validation 3, test 3"], ["2", "1", "test 1000000"]]
+    # Nothing is said of them when there is none
+    runs.write(task="cas-cls", seed=0)
+    assert len(predict.list_runs("cas-cls").splitlines()) == 4 and "max examples" not in predict.list_runs("cas-cls")
+
+
+def test_model_of_a_try_is_said_to_be_one_when_its_directory_is_given(predict):
+    """`--model-dir` takes any model that a run kept: the description of the one of a try has the numbers of examples that the run was given."""
+    description = {"model": "Some-Org/Some-Model", "seed": 0, "directory": "/somewhere/kept", "validation": {"metric": "f1", "score": 0.5},
+                   "hyperparameters": {"epochs": 1, "fewshot": 1.0}}
+    model = types.SimpleNamespace(name="cas-pos", description=description)
+    line = "Model: Some-Org/Some-Model fine-tuned on cas-pos, seed 0 (validation f1: 0.5000)"
+    assert predict.what_is_loaded(model) == line
+    description["hyperparameters"].update(max_train_samples=8, max_val_samples=3, max_test_samples=None)
+    assert predict.what_is_loaded(model) == f"{line}. It is the model of a try, which was given a number of examples: train 8, validation 3"
+    # A model that an earlier version kept, whose description has no hyper-parameters, or no description at all
+    del description["hyperparameters"]
+    assert predict.what_is_loaded(model) == line
+    assert predict.what_is_loaded(types.SimpleNamespace(name="cas-pos", description={"directory": "/somewhere/kept"})) == "Model: kept fine-tuned on cas-pos"
+
+
 def test_run_whose_model_is_used(runs, predict):
     runs.write(seed=0, validation=0.5)
     best = runs.write(seed=1, validation=0.75)
@@ -316,6 +365,26 @@ def test_runs_on_a_part_of_the_training_set_are_not_used(runs, predict):
     runs.write(seed=0, fewshot=0.5)
     with pytest.raises(predict.PredictError, match="No run of cas-pos"):
         predict.chosen_run("cas-pos", MODEL)
+
+
+def test_tries_are_not_used(runs, predict):
+    """A run that was given a number of examples is not the run of its task: neither the best one, nor the one of its seed."""
+    runs.write(seed=0, fewshot=0.5)
+    runs.write(seed=1, max_train_samples=8)
+    runs.write(seed=2, max_test_samples=3)
+    with pytest.raises(predict.PredictError) as error:
+        predict.chosen_run("cas-pos", MODEL)
+    assert str(error.value) == (
+        f"No run of cas-pos for {MODEL} read the whole sets of its corpus: the ones of {runs.directory / 'cas-pos'} were given a part of the training set "
+        "(`--fewshot`) or a number of examples (`--max_train_samples`, `--max_val_samples`, `--max_test_samples`), and the model of such a run is not taken.\n"
+        f"A run is computed with `python -m drbenchmark.train.cli --tasks cas-pos --models {MODEL}`. `--model-dir` gives the directory of the model of another run."
+    )
+    whole = runs.write(seed=3, validation=0.25)
+    run, among = predict.chosen_run("cas-pos", MODEL)
+    assert run.path == str(whole) and [other.seed for other in among] == [3]
+    with pytest.raises(predict.PredictError) as error:
+        predict.chosen_run("cas-pos", MODEL, seed=1)
+    assert str(error.value) == f"No run of cas-pos for {MODEL} has the seed 1: the seeds of its runs are 3."
 
 
 # ---------------------------------------------------------------------------------------------

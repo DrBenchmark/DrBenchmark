@@ -7,8 +7,9 @@ set is read again to show, for one run:
 - the confusions: how many times a class was predicted in place of another one;
 - the examples with an error: their text, what was expected and what was predicted.
 
-The run is the one of a task for a model, on the whole training set (`--task`, `--model`, and
-`--seed` when there are several runs), or the one of a results file (`--run`).
+The run is the one of a task for a model, on the whole sets of its corpus (`--task`, `--model`, and
+`--seed` when there are several runs), or the one of a results file (`--run`): any run, a
+try with `--max_test_samples` too.
 """
 
 import os
@@ -19,7 +20,7 @@ from collections import Counter
 
 from ...corpus.store import class_names as label_names, load_for_tool
 from ...model.store import name_in_results
-from ...train.runs import is_model, read_runs
+from ...train.runs import is_model, on_the_whole_corpus, read_runs
 from ... import paths
 
 # The kinds of predictions that the recipes write, for each example of the test set:
@@ -70,8 +71,8 @@ def chosen_run(args):
     if args.run is not None:
         return args.run, read_results(args.run), []
 
-    # The runs of the task on the whole training set
-    runs = [run for run in read_runs(args.task) if run.fewshot == 1.0]
+    # The runs of the task on the whole sets: neither a part of the training set, nor a number of examples
+    runs = [run for run in read_runs(args.task) if on_the_whole_corpus(run)]
     of_the_model = sorted((run for run in runs if is_model(run, args.model)), key=lambda run: run.seed)
     if not of_the_model:
         models = sorted({run.model for run in runs})
