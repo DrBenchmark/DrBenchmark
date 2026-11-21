@@ -202,6 +202,16 @@ REMARKS = {
 }
 
 
+def named(model):
+    """What names the copy of a model in a table or in a line: its model, with its directory when it is not the place of the copy of this model.
+
+    A model may have several copies: the one of its place, one that is kept next to it under
+    another name, one that is somewhere else. Their rows would be the same.
+    """
+    # A model that is a directory, as one that was put by hand where the copies are and is given by its path, is named by this path
+    return f"{model.name} ({shown(model.location)})" if model.hub_name is not None and store.is_elsewhere(model) else model.name
+
+
 def copy_row(short, name, directory, manifest):
     revision = (manifest or {}).get("revision")
     state = store.state_of(directory)[0]
@@ -211,11 +221,12 @@ def copy_row(short, name, directory, manifest):
 def list_models():
     """The models of `models.yaml`, then the other copies that are saved: a table, and a word about the copies that are not whole."""
     rows = [["short name", "model", "copy", "revision", "saved", "size"]]
-    copies = {name: (directory, manifest) for name, directory, manifest in store.saved_copies()}
+    # The copies that are saved, by their directories: a model may have several of them
+    copies = {directory: store.Model(name, directory, name) for name, directory, _ in store.saved_copies()}
     states = set()
 
-    def add(short, name):
-        row, state = copy_row(short, name, *copies.pop(name))
+    def add(short, model):
+        row, state = copy_row(short, named(model), model.location, store.manifest_of(model.location))
         rows.append(row)
         states.add(state)
 
@@ -223,12 +234,15 @@ def list_models():
         model = store.resolve(reference)
         if model.hub_name is None:
             rows.append([short, shown(model.location), "a directory", "-", "-", fine_tuned.as_size(fine_tuned.size_of(model.location))])
-        elif model.name in copies:
-            add(short, model.name)
+        elif os.path.isdir(model.location) and store.is_copy(model.location):
+            # The copy that is read for it: the one of its place, or the directory that the file gives, wherever it is
+            for directory in [directory for directory in copies if os.path.samefile(directory, model.location)]:
+                del copies[directory]
+            add(short, model)
         else:
             rows.append([short, model.name, "no", "-", "-", "-"])
-    for name in list(copies):
-        add("-", name)
+    for model in copies.values():
+        add("-", model)
     return "\n".join([table(rows)] + [remark for state, remark in REMARKS.items() if state in states])
 
 
@@ -290,22 +304,15 @@ def copy_to_verify(name):
     return copy_of(name)
 
 
-def name_to_verify(model):
-    """What names a copy in the lines of `verify`: its model, with its directory when it is not the place of the copy of this model.
-
-    A model may have a copy there too: the two lines would be the same, and may not give the same answer.
-    """
-    # A model that was put by hand where the copies are, and is given by its path, is named by this path: it already says where it is
-    return f"{model.name} ({model.location})" if model.hub_name is not None and store.is_elsewhere(model) else model.name
-
-
 def verify(names):
     """Compare the copies with their manifests, file by file: the number of the ones that are not as they were saved.
 
     A model that was put there by hand, or a copy that an earlier version saved, has no list of
     its files: it cannot be compared, which is said, and it is not counted as a copy that changed.
     """
-    copies = [(name_to_verify(model), model.location) for model in map(copy_to_verify, names)] if names else [(name, directory) for name, directory, _ in store.saved_copies()]
+    # A model may have several copies, which may not give the same answer: each line has the directory of a copy that is not the one of its place
+    models = [copy_to_verify(name) for name in names] if names else [store.Model(name, directory, name) for name, directory, _ in store.saved_copies()]
+    copies = [(named(model), model.location) for model in models]
     changed, not_compared = 0, 0
     for name, directory in copies:
         state = store.state_of(directory)[0]

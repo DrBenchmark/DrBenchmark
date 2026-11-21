@@ -1650,6 +1650,36 @@ def test_list_shows_the_models_and_their_copies(model_command, repository):
     assert [line.split()[:2] for line in model_command("list")[1:3]] == [["-", "Dr-BERT/DrBERT-7GB"], ["-", "Other/model"]]
 
 
+def test_list_shows_every_copy_of_a_model(model_command, repository, tmp_path):
+    """The copy of its place, one that is kept next to it under another name, and one that the file gives by its path: each has its row, with its directory."""
+    whole = copy_of(repository, "Dr-BERT/DrBERT-7GB")
+    kept = whole.parent / "DrBERT-7GB-earlier"
+    shutil.copytree(whole, kept)
+    (kept / "model.json").write_text(json.dumps({"name": "Dr-BERT/DrBERT-7GB", "revision": None, "saved": None}))
+    elsewhere = tmp_path / "shared" / "camembert-base"
+    shutil.copytree(copy_of(repository, "almanach/camembert-base"), elsewhere)
+    shutil.rmtree(repository / "models" / "pretrained" / "almanach")
+    (elsewhere / "model.safetensors").unlink()
+    (repository / "models.yaml").write_text(f"DrBERT-FS: Dr-BERT/DrBERT-7GB\nCamemBERT: {elsewhere}\nAgain: Dr-BERT/DrBERT-7GB\n")
+
+    lines = model_command("list")
+    assert [re.split(r"  +", line)[:3] for line in lines[1:5]] == [
+        ["DrBERT-FS", "Dr-BERT/DrBERT-7GB", "yes"],
+        # The copy that the model is read from, which is not where the copies are: a run stops on it when it is damaged
+        ["CamemBERT", f"almanach/camembert-base ({elsewhere})", "damaged"],
+        # A second short name for a model
+        ["Again", "Dr-BERT/DrBERT-7GB", "yes"],
+        ["-", "Dr-BERT/DrBERT-7GB (models/pretrained/Dr-BERT/DrBERT-7GB-earlier)", "earlier version"],
+    ]
+    assert lines[5:] == [EARLIER, DAMAGED]
+    # `verify` tells them apart too
+    assert model_command("verify") == [
+        "Dr-BERT/DrBERT-7GB: as it was saved",
+        "Dr-BERT/DrBERT-7GB (models/pretrained/Dr-BERT/DrBERT-7GB-earlier): cannot be compared, nothing lists its files: an earlier version saved it",
+        "2 copies, 0 not as they were saved, 1 that cannot be compared",
+    ]
+
+
 def test_list_says_which_copies_are_not_whole(model_command, repository):
     """A copy of an earlier version, and a copy that lost a file: the table says it, and a line under it what to do."""
     copy_of(repository, "Dr-BERT/DrBERT-7GB", earlier=True)
