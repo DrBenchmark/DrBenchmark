@@ -170,8 +170,8 @@ def remove_copies(names, yes):
     for name in names:
         model = store.resolve(name)
         root = os.path.abspath(paths.PRETRAINED_DIR)
-        # Only what `download` saved: a directory that is given by its path is somebody's model
-        is_copy = model.hub_name is not None and os.path.isdir(model.location) and os.path.commonpath([os.path.abspath(model.location), root]) == root
+        # Only what is in the directory of the copies: another directory, given by its path, is somebody's model
+        is_copy = os.path.isdir(model.location) and os.path.commonpath([os.path.abspath(model.location), root]) == root
         if not is_copy:
             raise ModelError(f"{name} has no copy in {paths.PRETRAINED_DIR}: the copies are listed by `python -m drbenchmark.model.cli list`")
         removed.append(model)

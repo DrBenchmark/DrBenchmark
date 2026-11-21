@@ -35,14 +35,14 @@ python -m drbenchmark.train.cli --tasks quaero-ner_medline --models Dr-BERT/DrBE
 - `--epochs 5`: 5 epochs instead of the 15 of the task, to make the tutorial short. The hyper-parameters of a task are in its YAML file, [recipes/quaero/yaml/ner.yaml](../recipes/quaero/yaml/ner.yaml): a run of the benchmark is given none on its command line.
 
 ```plain
-2026-11-20 19:04:27 INFO::=============================
-2026-11-20 19:04:27 INFO::Evaluating Dr-BERT/DrBERT-7GB on quaero-ner_medline (run 0, seed 0)
-2026-11-20 19:04:27 INFO::=============================
+2026-11-20 23:24:15 INFO::=============================
+2026-11-20 23:24:15 INFO::Evaluating Dr-BERT/DrBERT-7GB on quaero-ner_medline (run 0, seed 0)
+2026-11-20 23:24:15 INFO::=============================
 ...
-{'eval_loss': 0.7525282502174377, 'eval_precision': 0.53500823723229, 'eval_recall': 0.5781041388518025, 'eval_f1': 0.5557219251336898, 'eval_accuracy': 0.8424259735313719, ..., 'epoch': 5.0}
-{'train_runtime': 63.5726, ..., 'epoch': 5.0}
+{'eval_loss': 0.7471751570701599, 'eval_precision': 0.5431323283082077, 'eval_recall': 0.5772140631953716, 'eval_f1': 0.5596548004314994, 'eval_accuracy': 0.8428068170998763, ..., 'epoch': 5.0}
+{'train_runtime': 60.602, ..., 'epoch': 5.0}
 ...
-2026-11-20 19:05:45 INFO::1 run(s): 1 computed, 0 already computed, 0 failed
+2026-11-20 23:25:29 INFO::1 run(s): 1 computed, 0 already computed, 0 failed
 ```
 
 The model is trained on the training set, and evaluated on the validation set after each epoch: the `eval_` scores above are the ones of the last epoch. The checkpoint with the best score on the validation set is the model of the run: it is evaluated on the test set, and kept. The run writes:
@@ -61,13 +61,13 @@ python -m drbenchmark.train.cli --tasks quaero-ner_medline --models Dr-BERT/DrBE
 ```
 
 ```plain
-2026-11-20 19:05:45 INFO::=============================
-2026-11-20 19:05:45 INFO::Evaluating Dr-BERT/DrBERT-7GB on quaero-ner_medline (run 0, seed 0)
-2026-11-20 19:05:45 INFO::=============================
+2026-11-20 23:25:40 INFO::=============================
+2026-11-20 23:25:40 INFO::Evaluating Dr-BERT/DrBERT-7GB on quaero-ner_medline (run 0, seed 0)
+2026-11-20 23:25:40 INFO::=============================
 ...
 This configuration was already computed (seed: 0, model: Dr-BERT/DrBERT-7GB).
 ...
-2026-11-20 19:05:45 INFO::1 run(s): 0 computed, 1 already computed, 0 failed
+2026-11-20 23:25:40 INFO::1 run(s): 0 computed, 1 already computed, 0 failed
 ```
 
 A score of the benchmark is the average of several runs that only differ by their seed: 4 runs in the paper. The command gives the seed 0 to the first run of a task for a model, the seed 1 to the second one, and so on. With `--nb-run 2`, the first run is skipped and the second one is computed:
@@ -77,13 +77,13 @@ python -m drbenchmark.train.cli --tasks quaero-ner_medline --models Dr-BERT/DrBE
 ```
 
 ```plain
-2026-11-20 19:05:45 INFO::Evaluating Dr-BERT/DrBERT-7GB on quaero-ner_medline (run 0, seed 0)
+2026-11-20 23:25:40 INFO::Evaluating Dr-BERT/DrBERT-7GB on quaero-ner_medline (run 0, seed 0)
 ...
 This configuration was already computed (seed: 0, model: Dr-BERT/DrBERT-7GB).
 ...
-2026-11-20 19:05:45 INFO::Evaluating Dr-BERT/DrBERT-7GB on quaero-ner_medline (run 1, seed 1)
+2026-11-20 23:25:40 INFO::Evaluating Dr-BERT/DrBERT-7GB on quaero-ner_medline (run 1, seed 1)
 ...
-2026-11-20 19:07:01 INFO::2 run(s): 1 computed, 1 already computed, 0 failed
+2026-11-20 23:26:51 INFO::2 run(s): 1 computed, 1 already computed, 0 failed
 ```
 
 A benchmark that was interrupted is resumed in the same way: the same command only computes the runs that are missing. A run with other options, `--epochs 15` for instance, is another run, with its own results and its own model.
@@ -109,12 +109,12 @@ The tool reads the results of every run of every task. `reports/results.json` ha
     "Dr-BERT/DrBERT-7GB": {
         "quaero|ner_medline|1.0": {
             "overall_f1": [
-                0.5588420390182506,
-                0.5599662162162163
+                0.5598156295830714,
+                0.5676929565584141
             ],
             "overall_accuracy": [
-                0.8404010670591482,
-                0.8379173949038727
+                0.8410449820623678,
+                0.8427007634992181
             ]
         }
     }
@@ -134,12 +134,12 @@ dataset,task,metric,Dr-BERT/DrBERT-7GB,Dr-BERT/DrBERT-7GB (std)
 CAS,POS,F1,,
 ESSAI,POS,F1,,
 QUAERO,NER EMEA,F1,,
-QUAERO,NER MEDLINE,F1,55.94,0.08
+QUAERO,NER MEDLINE,F1,56.38,0.56
 E3C,NER Clinical,F1,,
 ...
 ```
 
-The F1 of the two runs is 55.94 on average, and their standard deviation is 0.08. The other tasks have no run. The table expects 4 runs for a task: `--nb-run 2` is for the two runs of the tutorial. Without `--csv`, it is written in an Excel file, `reports/overall_results_2runs.xlsx`. The other tools that read the runs are described in [tools.md](./tools.md).
+The F1 of the two runs is 56.38 on average, and their standard deviation is 0.56. The other tasks have no run. The table expects 4 runs for a task: `--nb-run 2` is for the two runs of the tutorial. Without `--csv`, it is written in an Excel file, `reports/overall_results_2runs.xlsx`. The other tools that read the runs are described in [tools.md](./tools.md).
 
 ## 4. Test the model on a sentence
 
@@ -151,8 +151,8 @@ python -m drbenchmark.predict.cli --list
 
 ```plain
 task                model               seed  validation         test                        kept model
-quaero-ner_medline  Dr-BERT/DrBERT-7GB  0     0.8424 (accuracy)  f1 0.5588, accuracy 0.8404  yes, taken
-quaero-ner_medline  Dr-BERT/DrBERT-7GB  1     0.8400 (accuracy)  f1 0.5600, accuracy 0.8379  yes
+quaero-ner_medline  Dr-BERT/DrBERT-7GB  0     0.8428 (accuracy)  f1 0.5677, accuracy 0.8427  yes, taken
+quaero-ner_medline  Dr-BERT/DrBERT-7GB  1     0.8410 (accuracy)  f1 0.5598, accuracy 0.8410  yes
 
 validation: score, on the validation set, of the checkpoint that the run kept. For a task and a model, the model that is taken is the one of the run with the best one, among the runs on the whole training set.
 ```
@@ -164,7 +164,7 @@ python -m drbenchmark.predict.cli --task quaero-ner_medline --model Dr-BERT/DrBE
 ```
 
 ```plain
-Model: Dr-BERT/DrBERT-7GB fine-tuned on quaero-ner_medline, seed 0 (validation accuracy: 0.8424, the best of the 2 runs that kept their model)
+Model: Dr-BERT/DrBERT-7GB fine-tuned on quaero-ner_medline, seed 0 (validation accuracy: 0.8428, the best of the 2 runs that kept their model)
 Une [femme de 44 ans]/LIVB était hospitalisée pour une [toux sèche]/DISO .
 ```
 
@@ -183,18 +183,18 @@ python -m drbenchmark.tools.cli show-prediction-errors --task quaero-ner_medline
 ```plain
 Run: /path/to/DrBenchmark/runs/quaero-ner_medline/DrBenchmark-quaero-ner_medline-988fab3d3f682c77.json
 Task quaero-ner_medline, model Dr-BERT/DrBERT-7GB, seed 0 (other seeds: 1)
-833 examples of the test set, 632 with an error
+833 examples of the test set, 628 with an error
 
-Confusions: 1735 wrong labels among the ones of 10871 words
+Confusions: 1710 wrong labels among the ones of 10871 words
     expected -> predicted: number of times
-    I-DISO -> O: 138
-    B-PROC -> O: 86
-    O -> B-PROC: 86
-    I-PROC -> O: 75
-    O -> I-DISO: 66
-    ... and 171 other confusions, 1284 times in all
+    I-DISO -> O: 136
+    O -> B-PROC: 87
+    B-PROC -> O: 84
+    I-PROC -> O: 80
+    B-DISO -> O: 65
+    ... and 167 other confusions, 1258 times in all
 
-Examples with an error: 2 of 632
+Examples with an error: 2 of 628
 
 [0] 3 wrong labels
     Etude du contenu du trou [O -> B-ANAT] transversaire [O -> I-ANAT] chez l' Africain [B-LIVB -> B-GEOG] à Dakar

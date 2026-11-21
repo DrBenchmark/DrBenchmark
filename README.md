@@ -40,7 +40,7 @@ python -m drbenchmark.train.cli --tasks all --nb-run 4
 
 **Note**: The command gives each run its seed: 0 for the first run of a task for a model, 1 for the second one, and so on (`--seed` gives another seed to the first run). A run whose results already are in `runs/<task>/` is not computed again: the same command resumes a benchmark that was interrupted, and `--nb-run 4` after `--nb-run 2` only computes the two runs that are missing. Such a run is skipped at once: its script stops before it loads the libraries that train. Its last message says how many runs were computed, were already computed and failed. A launcher that is not given a seed draws one: the command does not take such a run for one of its own.
 
-**Note**: The command accepts the options of the recipes and gives them to every run, e.g. `python -m drbenchmark.train.cli --tasks cas-pos --offline false --epochs 1 --fewshot 0.25`. They are listed by `python -m drbenchmark.train.cli --help`. A run with other options is another run, with its own results.
+**Note**: The command accepts the options of the recipes and gives them to every run, e.g. `python -m drbenchmark.train.cli --tasks cas-pos --offline false --epochs 1 --fewshot 0.25`. They are listed by `python -m drbenchmark.train.cli --help`. A run with other hyper-parameters is another run, with its own results. `--offline` and `--keep_model` do not make another run: they say whether the network is used and what is kept, not what is computed.
 
 The tasks, their names and the way to run each of them separately are described in [recipes/README.md](./recipes/README.md).
 

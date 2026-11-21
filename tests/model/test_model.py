@@ -354,6 +354,10 @@ def test_remove_only_removes_copies(model_command, repository, tmp_path):
         assert refused(model_command, "remove", name, "--yes") == (
             f"{name} has no copy in {repository}/models/pretrained: the copies are listed by `python -m drbenchmark.model.cli list`")
     assert mine.is_dir()
+    # A copy that was made by hand is one, by its name or by its path: it is in the directory of the copies
+    by_hand = copy_of(repository, "Other/model", revision=...)
+    assert model_command("remove", by_hand)[-1] == "1 copy to remove, 1.5 kB. Nothing was removed: give --yes to remove them."
+    assert model_command("remove", "Other/model", "--yes")[-1] == "1 copy removed, 1.5 kB." and not by_hand.exists()
     # Nothing is removed when one of the models cannot be
     copy = copy_of(repository, "Dr-BERT/DrBERT-7GB")
     refused(model_command, "remove", "drbert-fs", "another/model", "--yes")

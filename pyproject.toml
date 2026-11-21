@@ -1,7 +1,8 @@
 # The package `drbenchmark`, installed from the root of the repository:
 #     pip install -e .
-# The repository is still what the package works in: it finds the recipes, the models and the
-# reports from its own location. Installed this way, its commands can be run from any directory.
+# The repository is still what the package works in: it finds the recipes, the corpora, the runs,
+# the models and the reports from its own location. Installed this way, its commands can be run
+# from any directory, and `from drbenchmark import train, predict, load_corpus` from any program.
 
 [build-system]
 requires = ["setuptools>=64"]
@@ -19,6 +20,7 @@ dynamic = ["version", "dependencies"]
 
 [project.urls]
 Repository = "https://github.com/DrBenchmark/DrBenchmark"
+Documentation = "https://github.com/DrBenchmark/DrBenchmark/tree/master/docs"
 Paper = "https://hal.science/hal-04470938"
 
 [tool.setuptools.dynamic]
@@ -27,6 +29,3 @@ dependencies = { file = ["requirements.txt"] }
 
 [tool.setuptools.packages.find]
 include = ["drbenchmark*"]
-
-[tool.setuptools.package-data]
-drbenchmark = ["**/*.md"]

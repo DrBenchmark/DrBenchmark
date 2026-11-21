@@ -15,7 +15,7 @@ import sys
 import pytest
 
 import synthetic
-from helpers import ALL_TASKS, RECIPES, REPO, Task, read_json, run_command
+from helpers import ALL_TASKS, RECIPES, REPO, Task, close, named, read_json, run_command
 
 from drbenchmark.train import run as run_module
 
@@ -185,12 +185,14 @@ def test_run_on_the_cpu(run_recipe, tiny_bert):
 
 # A label for each word, a class, a score and labels: the kinds of tasks
 @pytest.mark.parametrize("task_name", ["cas-pos", "cas-cls", "clister-regr", "morfitt-cls"])
-def test_training_is_shared_between_processes(task_name, run_recipe, tiny_bert, monkeypatch):
+def test_training_is_shared_between_processes(task_name, run_recipe, tiny_bert, synthetic_data, monkeypatch):
     """`--devices 2 --strategy ddp`: two processes train together, here on the CPU, and the run evaluates and writes alone."""
     monkeypatch.setenv("DRBENCHMARK_DISTRIBUTED_ON_CPU", "1")
-    shared = run_recipe(task_name, tiny_bert, "--epochs", "2", "--batch_size", "4", "--devices", "2", "--strategy", "ddp")
+    # A learning rate that changes the model at each update: what is evaluated is the model that was trained
+    options = ("--epochs", "2", "--batch_size", "4", "--learning_rate", "0.01")
+    shared = run_recipe(task_name, tiny_bert, *options, "--devices", "2", "--strategy", "ddp")
     result = shared.result
-    alone = run_recipe(task_name, tiny_bert, "--epochs", "2", "--batch_size", "4")
+    alone = run_recipe(task_name, tiny_bert, *options)
 
     assert result["hardware"] == {"device": "cpu", "gpus": [], "processes": 2, "strategy": "ddp"}
     assert (result["hyperparameters"]["devices"], result["hyperparameters"]["strategy"], result["hyperparameters"]["batch_size"]) == (2, "ddp", 4)
@@ -216,6 +218,14 @@ def test_training_is_shared_between_processes(task_name, run_recipe, tiny_bert, 
     assert names(shared.directory / "models") == [shared.run_files[0].stem]
     assert sorted(path.name for path in shared.model_dir.iterdir()) == sorted(path.name for path in alone.model_dir.iterdir())
     assert read_json(shared.model_dir / "drbenchmark.json")["hardware"] == result["hardware"]
+
+    # The run evaluated the model that its processes trained and kept, not the one that it had before they started
+    from drbenchmark import predict
+
+    task = Task(task_name)
+    kept = predict.load(model_dir=str(shared.model_dir))
+    examples = list(synthetic.test_set(synthetic_data, task.recipe, task.subset))
+    assert close(kept.predict(examples), named(task, result["predictions"]["system_predictions"], kept.labels))
 
 
 def test_gpus_that_a_shared_training_does_not_have_are_said(run_recipe, tiny_bert, monkeypatch):

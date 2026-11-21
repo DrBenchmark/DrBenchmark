@@ -48,6 +48,25 @@ def test_what_cannot_be_trained_is_said():
         train("cas-pos", "a/model", devices=2)
 
 
+def test_texts_are_given_to_the_model_that_is_loaded(monkeypatch):
+    """One text for an example, or the texts of an example for a task that reads several: the model of the run of a seed, when one is given."""
+    from drbenchmark.predict import predictor
+
+    asked = []
+
+    class Loaded:
+        def example(self, *texts, words=False):
+            return {"texts": texts, "words": words}
+
+        def predict(self, examples):
+            return [(len(example["texts"]), example["words"]) for example in examples]
+
+    monkeypatch.setattr(predictor, "load", lambda task, model, seed=None: asked.append((task, model, seed)) or Loaded())
+    assert predict("clister-regr", "a/model", [("first sentence", "second sentence"), "alone"], seed=3, words=True) == [(2, True), (1, True)]
+    assert predict("cas-pos", "a/model", ["a sentence"]) == [(1, False)]
+    assert asked == [("clister-regr", "a/model", 3), ("cas-pos", "a/model", None)]
+
+
 @pytest.fixture
 def repository(tmp_path, monkeypatch, synthetic_data):
     """A copy of the repository with the recipe of CAS and the synthetic corpora: the package that is imported reads and writes there."""

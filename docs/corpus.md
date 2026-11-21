@@ -22,16 +22,17 @@ A subset of a corpus is saved in `corpora/<corpus>/<subset>/`:
     "format": 1,
     "corpus": "QUAERO",
     "subset": "medline",
-    "source": {"type": "hub", "repository": "DrBenchmark/QUAERO", "revision": "<commit of the repository>"},
-    "licence": "<the licence that the source gives>",
+    "source": {"type": "hub", "repository": "DrBenchmark/QUAERO", "revision": "7e6fcf07b38b751309784a9152d17675cc6f9f44"},
+    "licence": "other",
     "saved": "2026-11-20",
     "splits": {"train": 833, "validation": 832, "test": 833},
-    "columns": {"id": "string", "tokens": "list of string", "ner_tags": "list of class"},
-    "classes": {"ner_tags": ["O", "B-ANAT", "I-ANAT", "..."]},
-    "fingerprint": "sha256:<digest of the examples>"
+    "columns": {"id": "string", "document_id": "string", "tokens": "list of string", "ner_tags": "list of class"},
+    "classes": {"ner_tags": ["O", "B-LIVB", "I-LIVB", "B-PROC", "..."]},
+    "fingerprint": "sha256:1b317daa11b3d4c39c63f4af7bbbabcc983c032815c38d5d8710d706f3587cba"
 }
 ```
 
+- The source of a corpus of the Hub has the commit of its repository that was saved, and the licence is the one that the Hub gives.
 - `<corpus>` is the name of the dataset in lower case, without `DrBenchmark/`: `quaero`. The dataset of another organisation keeps its organisation, `someone__quaero`: it is not the corpus of the benchmark that has the same name.
 - `<subset>` is `default` for a corpus that has no subset. The only subset of MORFITT and of CLISTER, `source`, is the one that is meant when none is given.
 - The fingerprint is the SHA-256 of the examples of the three splits, in their order, with the names of their classes: it does not depend on the version of `datasets`. `verify` computes it again, and says which corpora are not as their manifests say.

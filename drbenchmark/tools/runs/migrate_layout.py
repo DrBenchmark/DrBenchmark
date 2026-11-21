@@ -157,13 +157,21 @@ def arguments_now(hyperparameters, model):
 
 
 def kept_model_of(path, results):
-    """The directory of the model that an earlier run kept, which its results name from the scripts of its recipe: None when it is not there."""
+    """The directory of the model that an earlier run kept: None when it is not there.
+
+    The results name it from the scripts of their recipe. When it is not where they say, as for
+    results that were copied from another machine with their whole paths, it is looked for where
+    the earlier layout kept it: in the recipe, under the name of the run.
+    """
     written = results.get("model_name")
     if not written:
         return None
     recipe = os.path.dirname(os.path.dirname(path))
-    directory = os.path.normpath(os.path.join(recipe, "scripts", written))
-    return directory if os.path.isfile(os.path.join(directory, "config.json")) else None
+    name = os.path.splitext(os.path.basename(path))[0]
+    for directory in (os.path.normpath(os.path.join(recipe, "scripts", written)), os.path.join(recipe, "save_models", f"{name}_best_model")):
+        if os.path.isfile(os.path.join(directory, "config.json")):
+            return directory
+    return None
 
 
 def runs_to_move(results, hub_names):

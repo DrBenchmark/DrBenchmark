@@ -145,6 +145,9 @@ def saved_subsets(name, subset=None):
     key = registry.name_of(name)
     found = [(saved_subset, os.path.join(paths.CORPORA_DIR, corpus, saved_subset))
              for corpus, saved_subset, _ in store.saved_corpora() if corpus == key and subset in (None, saved_subset)]
+    if not found and subset is None and len(getattr(registry.find(name), "subsets", ())) > 1:
+        # No subset is asked for, and the corpus has several: none of them is saved
+        raise store.CorpusError(f"No subset of the corpus {name} is saved in {os.path.join(paths.CORPORA_DIR, key)}.\n" + store.how_to_save(name, None))
     if not found:
         raise store.CorpusError(store.not_saved(name, subset))
     return found

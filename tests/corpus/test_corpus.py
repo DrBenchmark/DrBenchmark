@@ -18,7 +18,7 @@ import pytest
 from datasets import ClassLabel, Dataset, DatasetDict, Features, Value
 
 import synthetic
-from helpers import ALL_TASKS, REPO, close, python_m, read_json, use_repository
+from helpers import ALL_TASKS, REPO, close, copy_package, python_m, read_json, use_repository
 
 from drbenchmark.corpus import cli, formats, registry, sources, store
 from drbenchmark.corpus.converters import deft2019
@@ -910,10 +910,33 @@ def test_export_refuses_what_it_cannot_write(corpus_command, repository, hub, tm
     assert list(tmp_path.iterdir()) == [repository]
 
 
-def test_command_says_why_it_stops(repository, tmp_path):
-    """As a command: the message, without the lines of Python that lead to it."""
-    completed = python_m("drbenchmark.corpus.cli", "info", "QUAERO")
+def test_command_says_why_it_stops(tmp_path):
+    """As a command: the message, without the lines of Python that lead to it. In a copy of the package: the repository may have corpora."""
+    copy = tmp_path / "copy"
+    copy.mkdir()
+    copy_package(copy)
+    completed = python_m("drbenchmark.corpus.cli", "info", "QUAERO", repository=copy)
     assert completed.returncode == 1 and "Traceback" not in completed.stderr
-    assert completed.stderr.startswith("The corpus QUAERO is not in ") or completed.stdout.startswith(str(REPO / "corpora" / "quaero"))
-    usage = python_m("drbenchmark.corpus.cli", "--help")
+    assert completed.stderr.splitlines() == [
+        f"No subset of the corpus QUAERO is saved in {copy}/corpora/quaero.",
+        "Save it with `python -m drbenchmark.corpus.cli download QUAERO`, on a machine that has access to the HuggingFace Hub.",
+    ]
+    usage = python_m("drbenchmark.corpus.cli", "--help", repository=copy)
     assert usage.returncode == 0 and all(command in usage.stdout for command in ("download", "list", "info", "verify", "prepare", "import", "export"))
+
+
+def test_corpus_that_another_run_saved_meanwhile_is_kept(repository, monkeypatch):
+    """Two runs that start together download the same corpus: the first one that is saved is the one that both of them read."""
+    path = store.directory("DrBenchmark/CAS", "pos")
+
+    def fetch(self, subset):
+        # While this run downloads the corpus, another one saves it
+        store.save(small_corpus(sizes=(5, 2, 2)), path, "CAS", "pos", {"type": "hub", "saved by": "another run"})
+        return small_corpus()
+
+    monkeypatch.setattr(sources.Hub, "fetch", fetch)
+    monkeypatch.setattr(sources.Hub, "describe", lambda self: ({"type": "hub", "saved by": "this run"}, None))
+    dataset = store.load("DrBenchmark/CAS", "pos")
+    assert len(dataset["train"]) == 5
+    assert store.manifest_of(path)["source"] == {"type": "hub", "saved by": "another run"} and store.verify(path) == []
+    assert [entry.name for entry in (repository / "corpora" / "cas").iterdir()] == ["pos"]

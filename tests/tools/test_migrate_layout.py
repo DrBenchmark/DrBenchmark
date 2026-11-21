@@ -292,6 +292,21 @@ def test_model_that_was_kept_out_of_the_recipe_stays_there(repository, migrate, 
     assert run.model_dir == str(elsewhere) and (elsewhere / "config.json").is_file()
 
 
+def test_model_of_results_that_were_copied_from_another_machine_is_found(repository, migrate, monkeypatch):
+    """Results that name their model by a whole path, which is not there: the model is the one that the recipe has under the name of the run."""
+    now = arguments_now(monkeypatch, "cas-pos", MODEL, "--seed", "0")
+    earlier = earlier_results(repository, now, "DrBenchmark-copied", MODEL, MODEL)
+    results = read_json(earlier)
+    results["model_name"] = "/scratch/someone/DrBenchmark/recipes/cas/save_models/DrBenchmark-copied_best_model"
+    earlier.write_text(json.dumps(results))
+
+    name = run_module.create_run_name(now)
+    assert migrate("--move")[1] == f"  recipes/cas/runs/DrBenchmark-copied.json -> runs/cas-pos/{name}.json (with its model, models/fine_tuned/cas-pos/{name})"
+    run = runs_reader.read_run(str(repository / "runs" / "cas-pos" / f"{name}.json"))
+    assert run.model_dir == str(repository / "models" / "fine_tuned" / "cas-pos" / name) and run.missing is None
+    assert not (repository / "recipes" / "cas" / "save_models").exists()
+
+
 def test_what_is_not_the_results_of_a_run_is_left(repository, migrate):
     runs = repository / "recipes" / "cas" / "runs"
     runs.mkdir()

@@ -152,6 +152,20 @@ def test_model_of_a_run_is_found_by_its_name_on_the_hub(recent, offline, runs, p
     assert predict.read_runs(model="a-third/model") == []
 
 
+def test_model_of_results_of_the_first_scripts_is_found_by_its_name(runs, predict):
+    """Results that were copied as the first scripts wrote them, without the name of their model: the copy that they read names it."""
+    for model in (MODEL, "another/model"):
+        path = runs.write(model=model, recent=False, offline=True)
+        results = read_json(path)
+        del results["hyperparameters"]["model"]
+        assert results["hyperparameters"]["model_name"] == f"../../../models/{model.lower().replace('/', '_')}"
+        path.write_text(json.dumps(results))
+    # The name is rebuilt from the one of the copy, which was in lower case
+    assert [run.model for run in predict.read_runs()] == ["another/model", "some-org/some-model"]
+    assert [run.model for run in predict.read_runs(model=MODEL)] == ["some-org/some-model"]
+    assert predict.read_runs(model="a-third/model") == []
+
+
 def test_model_of_a_run_is_found_by_the_path_of_its_copy(runs, predict):
     """The copy that `drbenchmark.model.cli download` saved is the model: by its path too."""
     runs.write()
