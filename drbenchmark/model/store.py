@@ -62,6 +62,9 @@ NOT_READ_WITH_SAFETENSORS = ("pytorch_model*.bin", "pytorch_model.bin.index.json
 
 # What a directory is as the copy of a model: see `state_of`
 WHOLE, DAMAGED, EARLIER, BY_HAND = "whole", "damaged", "earlier", "by hand"
+# What `verify` finds of a copy whose files have the sizes of its manifest: another content, or a file that was added.
+# `state_of`, which does not read the files, takes it for a copy that is whole
+CHANGED = "changed"
 # What is wrong with a copy whose manifest was cut, or does not describe its files as `download` writes them
 UNREADABLE = f"its manifest, {MANIFEST}, cannot be read"
 # Where the first scripts read the copy of a model of the Hub, as their results have it: from the scripts of a recipe
@@ -359,20 +362,20 @@ def is_elsewhere(model):
 
 
 def how_to_save_again(model, state):
-    """What saves the copy of a model again, for a copy that is `DAMAGED` or `EARLIER`.
+    """What saves the copy of a model again, for a copy that is `DAMAGED`, `CHANGED` or `EARLIER`.
 
     `download` only writes the copy of a model in its place, under its name: it does not change a
     copy that is in another directory, and was given by its path. Nor does it replace the copy
     that the model already has in its place, unless `--force` is given.
     """
     command = f"`python -m drbenchmark.model.cli download {model.name}"
+    # A copy that lost a file, or whose files changed, is saved as the commit that it was: the runs of the model read the same files before and after
+    revision = (manifest_of(model.location) or {}).get("revision") if state in (DAMAGED, CHANGED) else None
+    # A manifest that somebody wrote may have anything there: only a text names a commit
+    commit = f" --revision {revision}" if isinstance(revision, str) and revision else ""
     if is_elsewhere(model):
         place = local_copy(model.name)
         where = f"`download` saves the copy of {model.name} in {os.path.abspath(place)}, not in this directory: carry the copy again from where it was saved, or "
-        # A damaged copy is saved as the commit that it was there too: the runs of the model read the same files before and after
-        revision = (manifest_of(model.location) or {}).get("revision") if state == DAMAGED else None
-        # A manifest that somebody wrote may have anything there: only a text names a commit
-        commit = f" --revision {revision}" if isinstance(revision, str) and revision else ""
         kept, there = state_of(place)[0], (manifest_of(place) or {}).get("revision")
         if commit and kept in (WHOLE, BY_HAND, EARLIER) and (kept, there) != (WHOLE, revision):
             # The model already has a copy in its place, which is not this commit: a model that is saved is not downloaded again
@@ -380,6 +383,9 @@ def how_to_save_again(model, state):
             other = f"Its copy there is another commit, {there}" if kept == WHOLE and isinstance(there, str) and there else "Nothing says that its copy there has the same files"
             return f"{where}give the model by its name. {other}: {command}{commit} --force` replaces it by the commit of this copy, {HUB}"
         return f"{where}save one with {command}{commit}`, {HUB}, and give the model by its name"
+    if state == CHANGED:
+        # Its files have their sizes: `download` takes it for a copy that is whole, and only replaces it when it is asked, by the commit that is given
+        return f"{command} --force{commit}` saves it again, {HUB}"
     # A damaged copy is saved again as the commit that it was. Another one is only replaced when it is asked, by the last commit
     return f"{command}{'' if state == DAMAGED else ' --force'}` saves it again, {HUB}"
 

@@ -314,7 +314,7 @@ def verify(names):
     models = [copy_to_verify(name) for name in names] if names else [store.Model(name, directory, name) for name, directory, _ in store.saved_copies()]
     copies = [(named(model), model.location) for model in models]
     changed, not_compared = 0, 0
-    for name, directory in copies:
+    for model, (name, directory) in zip(models, copies):
         state = store.state_of(directory)[0]
         if state in (store.BY_HAND, store.EARLIER):
             not_compared += 1
@@ -325,6 +325,10 @@ def verify(names):
         print(f"{name}: {'as it was saved' if not problems else 'NOT AS IT WAS SAVED'}")
         for problem in problems:
             print(f"    {problem}")
+        if problems:
+            # What saves it again, as the commit that it was. A plain `download` does for a copy that lost a file, and takes a copy
+            # whose files only changed for one that is whole
+            print(f"    {store.how_to_save_again(model, store.DAMAGED if state == store.DAMAGED else store.CHANGED)}.")
     print(f"{len(copies)} cop{'ies' if len(copies) != 1 else 'y'}, {changed} not as {'they were' if len(copies) != 1 else 'it was'} saved"
           + (f", {not_compared} that cannot be compared" if not_compared else ""))
     return changed

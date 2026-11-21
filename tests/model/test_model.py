@@ -1815,7 +1815,10 @@ def test_verify_compares_the_copies_with_what_was_saved(model_command, repositor
     (second / "model.safetensors").write_bytes(b"1" * 1500)
     lines = model_command("verify")
     assert lines[:2] == ["Dr-BERT/DrBERT-7GB: as it was saved", "almanach/camembert-base: NOT AS IT WAS SAVED"]
-    assert lines[2].startswith("    model.safetensors has another content: its SHA-256 is ") and lines[3:] == ["2 copies, 1 not as they were saved"]
+    assert lines[2].startswith("    model.safetensors has another content: its SHA-256 is ")
+    # What saves it again, as the commit that it was: its files have their sizes, and a plain `download` would take it for a copy that is whole
+    assert lines[3:] == [f"    `python -m drbenchmark.model.cli download almanach/camembert-base --force --revision {COMMIT}` saves it again, {HUB}.",
+                         "2 copies, 1 not as they were saved"]
     assert model_command.status == 1
 
     # The copies that are given, by their short names, their names or their paths
@@ -1832,7 +1835,47 @@ def test_verify_prints_every_problem_of_a_copy(model_command, repository):
     (copy / "added.txt").write_text("added")
     lines = model_command("verify")
     assert lines[:2] == ["Dr-BERT/DrBERT-7GB: NOT AS IT WAS SAVED", "    added.txt was added"]
-    assert lines[2].startswith("    model.safetensors has another content: ") and lines[3:] == ["1 copy, 1 not as it was saved"]
+    assert lines[2].startswith("    model.safetensors has another content: ") and lines[3].startswith("    `python -m drbenchmark.model.cli download ")
+    assert lines[4:] == ["1 copy, 1 not as it was saved"]
+
+
+def test_verify_says_what_saves_a_copy_again(model_command, repository, saved, tmp_path):
+    """The command that it gives, as it is printed, makes the copy what it was: the same commit, for the runs of the model."""
+    command = "`python -m drbenchmark.model.cli download Dr-BERT/DrBERT-7GB"
+    copy = copy_of(repository, "Dr-BERT/DrBERT-7GB", revision="1" * 40)
+
+    def how():
+        lines = model_command("verify", "drbert-fs")
+        assert lines[0] == "Dr-BERT/DrBERT-7GB: NOT AS IT WAS SAVED" and lines[-1] == "1 copy, 1 not as it was saved" and model_command.status == 1
+        return lines[-2]
+
+    # Other bytes of the same number: `download` takes the copy for one that is whole, and only `--force` replaces it, by the commit that is given
+    (copy / "model.safetensors").write_bytes(b"1" * 1500)
+    assert how() == f"    {command} --force --revision {'1' * 40}` saves it again, {HUB}."
+    model_command("download", "drbert-fs")
+    assert saved == []
+    model_command(*how().split("`")[1].split()[3:])
+    assert saved == [("Dr-BERT/DrBERT-7GB", "1" * 40)] and model_command("verify", "drbert-fs")[0] == "Dr-BERT/DrBERT-7GB: as it was saved"
+    # A file that was added, in a copy whose manifest names no commit: the last one
+    write_manifest_of_a_copy(copy, "Dr-BERT/DrBERT-7GB", None)
+    (copy / "added.txt").write_text("added")
+    assert how() == f"    {command} --force` saves it again, {HUB}."
+    # A copy that lost a file is saved again by a plain `download`, as the commit that it was
+    write_manifest_of_a_copy(copy, "Dr-BERT/DrBERT-7GB", "1" * 40)
+    (copy / "added.txt").unlink()
+    (copy / "config.json").unlink()
+    assert how() == f"    {command}` saves it again, {HUB}."
+    model_command(*how().split("`")[1].split()[3:])
+    assert saved[-1] == ("Dr-BERT/DrBERT-7GB", "1" * 40)
+    # A copy that is somewhere else is not the one that the command saves
+    elsewhere = tmp_path / "shared" / "DrBERT-7GB"
+    shutil.copytree(copy_of(repository, "almanach/camembert-base", revision="2" * 40), elsewhere)
+    (elsewhere / "model.safetensors").write_bytes(b"1" * 1500)
+    shutil.rmtree(repository / "models" / "pretrained" / "almanach")
+    lines = model_command("verify", elsewhere)
+    assert lines[2] == (f"    `download` saves the copy of almanach/camembert-base in {repository}/models/pretrained/almanach/camembert-base, not in this directory: "
+                        f"carry the copy again from where it was saved, or save one with `python -m drbenchmark.model.cli download almanach/camembert-base "
+                        f"--revision {'2' * 40}`, {HUB}, and give the model by its name.")
 
 
 def test_verify_does_not_say_that_a_copy_changed_when_nothing_lists_its_files(model_command, repository):
@@ -1856,7 +1899,12 @@ def test_verify_says_that_a_manifest_cannot_be_read(model_command, repository):
     for content in ('{"format": 1, "name": "Dr-BERT/DrB', "[]", ""):
         (cut / "model.json").write_text(content)
         assert store.verify(cut) == ["its manifest, model.json, cannot be read"]
-    assert model_command("verify") == ["Dr-BERT/DrBERT-7GB: NOT AS IT WAS SAVED", "    its manifest, model.json, cannot be read", "1 copy, 1 not as it was saved"]
+    assert model_command("verify") == [
+        "Dr-BERT/DrBERT-7GB: NOT AS IT WAS SAVED", "    its manifest, model.json, cannot be read",
+        # Nothing says which commit it was: the last one is saved
+        f"    `python -m drbenchmark.model.cli download Dr-BERT/DrBERT-7GB` saves it again, {HUB}.",
+        "1 copy, 1 not as it was saved",
+    ]
     assert model_command.status == 1
 
 
@@ -1869,7 +1917,7 @@ def test_verify_reads_a_copy_that_is_given_by_its_path_wherever_it_is(model_comm
     (elsewhere / "model.safetensors").write_bytes(b"1" * 1500)
     lines = model_command("verify", "drbert-fs", elsewhere, here)
     assert lines[:2] == ["Dr-BERT/DrBERT-7GB: as it was saved", f"Dr-BERT/DrBERT-7GB ({elsewhere}): NOT AS IT WAS SAVED"]
-    assert lines[3:] == ["Dr-BERT/DrBERT-7GB: as it was saved", "3 copies, 1 not as they were saved"] and model_command.status == 1
+    assert lines[4:] == ["Dr-BERT/DrBERT-7GB: as it was saved", "3 copies, 1 not as they were saved"] and model_command.status == 1
     shutil.rmtree(repository / "models" / "pretrained")
     assert model_command("verify", elsewhere)[0] == f"Dr-BERT/DrBERT-7GB ({elsewhere}): NOT AS IT WAS SAVED" and model_command.status == 1
     (elsewhere / "model.safetensors").write_bytes(b"0" * 1500)
