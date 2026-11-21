@@ -10,7 +10,7 @@ import statistics
 import pandas
 import pytest
 
-from helpers import ALL_TASKS, PACKAGE, REPO, Runs, copy_package, read_json, run_tool, run_without_slurm
+from helpers import ALL_TASKS, PACKAGE, REPO, Runs, copy_package, python_m, read_json, run_tool, run_without_slurm
 
 from drbenchmark import protocol
 from drbenchmark.tools import cli as tools_cli
@@ -80,6 +80,34 @@ def test_tool_is_documented(tool):
     assert f"[{tool}](./{file_of(tool)})" in (PACKAGE / "tools" / "README.md").read_text()
 
 
+def test_tools_are_listed_by_family():
+    """Without a tool, or with `--help`, the command lists the tools."""
+    for arguments in ([], ["--help"]):
+        completed = python_m("drbenchmark.tools.cli", *arguments)
+        assert completed.returncode == 0, completed.stderr[-3000:]
+        lines = completed.stdout.splitlines()
+        assert lines[0] == "usage: python -m drbenchmark.tools.cli TOOL [options of the tool]"
+        assert [line.strip() for line in lines if line.startswith("  ")] == list(tools_cli.TOOLS)
+        assert [line for line in lines if line.endswith(":")] == ["scores:", "runs:", "analysis:"]
+
+
+def test_unknown_tool_is_refused():
+    completed = python_m("drbenchmark.tools.cli", "nothing")
+    assert completed.returncode == 1 and completed.stdout == ""
+    assert completed.stderr.startswith("nothing is not a tool.\n\nusage: ") and "  collect-and-average-scores\n" in completed.stderr
+
+
+def test_every_tool_has_a_name_for_the_command():
+    """The modules of the three families are the tools of the command: each has the name of its file."""
+    families = sorted(path.name for path in (PACKAGE / "tools").iterdir() if path.is_dir() and path.name != "__pycache__")
+    assert families == ["analysis", "runs", "scores"]
+    modules = sorted(f"{family}.{path.stem}" for family in families for path in (PACKAGE / "tools" / family).glob("*.py") if path.stem != "__init__")
+    assert sorted(tools_cli.TOOLS.values()) == modules
+    assert all(name == module.split(".")[1].replace("_", "-") for name, module in tools_cli.TOOLS.items())
+    # Nothing else in the directory of the tools: its command and what describes it
+    assert sorted(path.name for path in (PACKAGE / "tools").glob("*.*")) == ["README.md", "__init__.py", "cli.py"]
+
+
 @pytest.fixture(scope="module")
 def results_repository(run_recipe, tiny_bert, tmp_path_factory):
     """A copy of the layout of the repository, with the tools and one run of every task."""
@@ -133,6 +161,49 @@ def test_build_excel_table_of_scores(results_repository, tmp_path):
     )
     assert with_path.returncode == 0, with_path.stderr[-3000:]
     assert with_path.stdout == completed.stdout
+
+
+@pytest.mark.e2e
+def test_report_collects_counts_and_builds_the_table(results_repository, tiny_bert, tmp_path):
+    """One command for three tools: the scores are collected, the runs are counted and the table is built."""
+    completed = run_tool("report", results_repository, "--nb-run", "1", "--csv", cwd=tmp_path)
+    assert completed.returncode == 0, completed.stderr[-3000:]
+    # The standard output only has the table, as the tool that builds it prints it
+    table = run_tool("build-excel-table-of-scores", results_repository, "--nb-run", "1", "--csv", cwd=tmp_path)
+    assert completed.stdout == table.stdout and completed.stdout.startswith("dataset,task,metric,")
+    for said in ("== The scores of the runs\nReading run results...", "Dumping to reports/results.json\n",
+                 "\n== The scores that do not come from 1 runs\nEvery score comes from 1 runs.\n", "\n== The table of the benchmark\n"):
+        assert said in completed.stderr, said
+    assert not list(tmp_path.iterdir())
+
+    # Without `--csv`, the table is an Excel file, and everything is said on the standard output
+    completed = run_tool("report", results_repository, "--nb-run", "2", cwd=tmp_path)
+    assert completed.returncode == 0, completed.stderr[-3000:]
+    lines = completed.stdout.splitlines()
+    assert lines[0] == "== The scores of the runs" and "== The table of the benchmark" in lines
+    # One run of each task: no score comes from two
+    first = lines.index("== The scores that do not come from 2 runs")
+    listed = lines[first + 1:lines.index("== The table of the benchmark") - 1]
+    assert f"{tiny_bert}  ->  cas|pos|1.0  ->  overall_f1  ->  1" in listed
+    assert len(listed) == sum(len(COLLECTED_METRICS[task.kind]) for task in ALL_TASKS)
+    assert (results_repository / "reports" / "overall_results_2runs.xlsx").is_file()
+
+
+def test_report_stops_when_the_scores_cannot_be_collected(runs):
+    runs.write_run("first")
+    runs.write_run("second", epochs=10)
+    completed = run_tool("report", runs.repository, cwd=runs.elsewhere)
+    assert completed.returncode == 1 and "cannot be averaged: their runs were not trained in the same way." in completed.stderr
+    assert completed.stdout.splitlines()[0] == "== The scores of the runs" and "== The table of the benchmark" not in completed.stdout
+    assert not list(runs.reports.glob("*"))
+
+    # The difference is accepted as the first tool accepts it
+    completed = run_tool("report", runs.repository, "--ignore", "epochs", "--nb-run", "2", cwd=runs.elsewhere)
+    assert completed.returncode == 0, completed.stderr[-3000:]
+    assert "Every score comes from 2 runs." in completed.stdout.splitlines()
+    assert sorted(path.name for path in runs.reports.glob("*")) == [
+        "overall_averaged_metrics.json", "overall_results_2runs.xlsx", "overall_std_metrics.json", "results.json",
+    ]
 
 
 class RunsRepository:

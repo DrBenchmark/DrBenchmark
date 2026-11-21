@@ -1,7 +1,7 @@
 """Run a tool of the benchmark.
 
     python -m drbenchmark.tools.cli
-    python -m drbenchmark.tools.cli collect-and-average-scores
+    python -m drbenchmark.tools.cli report
     python -m drbenchmark.tools.cli show-prediction-errors --help
 
 Without a tool, the tools are listed. What follows the name of a tool is given to it.
@@ -12,6 +12,7 @@ import sys
 
 # The name of each tool for the command, and its module in `drbenchmark.tools`
 TOOLS = {
+    "report": "scores.report",
     "collect-and-average-scores": "scores.collect_and_average_scores",
     "check-number-of-runs": "scores.check_number_of_runs",
     "build-excel-table-of-scores": "scores.build_excel_table_of_scores",

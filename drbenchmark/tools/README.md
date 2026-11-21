@@ -15,6 +15,7 @@ python -m drbenchmark.tools.cli collect-and-average-scores --help
 
 | Tool                                                                     | What it does                                                              | Writes                                                                                        |
 |:-------------------------------------------------------------------------|:--------------------------------------------------------------------------|:----------------------------------------------------------------------------------------------|
+| [report](./scores/report.py)                                                       | Collects the scores, counts the runs and builds the table, in one command | what these three tools write                                                                        |
 | [collect-and-average-scores](./scores/collect_and_average_scores.py)               | Collects and averages the scores of the runs                              | `reports/results.json`, `reports/overall_averaged_metrics.json`, `reports/overall_std_metrics.json` |
 | [check-number-of-runs](./scores/check_number_of_runs.py)                           | Lists the tasks that do not have the expected number of runs              | printed                                                                                       |
 | [write-slurm-script-for-missing-runs](./runs/write_slurm_script_for_missing_runs.py) | Writes a script for SLURM that does the missing runs                      | printed                                                                                       |
@@ -37,6 +38,13 @@ Each run of a recipe writes its results in `recipes/<recipe>/runs/DrBenchmark-<t
 python -m drbenchmark.tools.cli collect-and-average-scores    # reports/results.json
 python -m drbenchmark.tools.cli check-number-of-runs          # which tasks do not have their 4 runs?
 python -m drbenchmark.tools.cli build-excel-table-of-scores    # reports/overall_results_4runs.xlsx
+```
+
+`report` does the three in turn, with the options of the three tools (`--nb-run`, `--ignore`, `--csv`, `--std`), and stops when the scores cannot be collected:
+
+```bash
+python -m drbenchmark.tools.cli report                           # reports/results.json, the scores without their 4 runs, reports/overall_results_4runs.xlsx
+python -m drbenchmark.tools.cli report --nb-run 2 --csv > table.csv    # the table alone on the standard output
 ```
 
 ### collect-and-average-scores
