@@ -5,9 +5,13 @@ Each sub-directory contains the recipe of one dataset of DrBenchmark:
 - `README.md`: description of the dataset and of its tasks
 - `scripts/`: fine-tuning and evaluation scripts, with one launcher (`run*.sh`) per task. A script only states what is specific to its task: the code shared by the recipes is in the package [drbenchmark](../drbenchmark/), which each script finds from its own location
 - `yaml/`: default hyper-parameters of each task
-- `data/`: local copy of the data (only used in offline mode and for DEFT 2019)
-- `runs/`: results of the runs (one JSON file per run)
-- `save_models/`: best model of each run
+
+A recipe has nothing else. What the runs read and write is at the root of the repository, in the same directories for every task:
+
+- `corpora/<corpus>/<subset>/`: the corpora, in one format whatever they come from, with a manifest
+- `runs/<task>/`: results of the runs (one JSON file per run)
+- `models/fine_tuned/<task>/`: best model of each run, in a directory that has the name of the run
+- `models/pretrained/<organisation>/<model>/`: copies of the models that are fine-tuned, for a machine without network access
 
 [template/](./template/) is not a recipe of the benchmark: it is the recipe that a new task is made from, with the guide [ADDING_A_TASK.md](./ADDING_A_TASK.md).
 
@@ -67,9 +71,9 @@ The launcher of the task, in the `scripts/` directory of its recipe, is a shortc
 bash recipes/cas/scripts/run_pos.sh "Dr-BERT/DrBERT-7GB"
 ```
 
-The other arguments override the values of the YAML file: they follow the model for a launcher (and the subset, for the launchers that take one), e.g. `bash recipes/cas/scripts/run_pos.sh "Dr-BERT/DrBERT-7GB" --seed 42 --epochs 5`. A relative path given on the command line (`--data_dir`, `--run_dir`, `--output_dir` or a local model) is relative to the current directory. In the results of the run, it is written from the `scripts/` directory, as the paths of the YAML file are: the name of a run does not depend on the directory it is started from.
+The other arguments override the values of the YAML file: they follow the model for a launcher (and the subset, for the launchers that take one), e.g. `bash recipes/cas/scripts/run_pos.sh "Dr-BERT/DrBERT-7GB" --seed 42 --epochs 5`. `--run_dir`, `--output_dir` and `--data_dir` give other directories than the ones of the repository for the results, the kept model and the corpora. A relative path given on the command line, such as the one of a local model, is relative to the current directory: a script stays in the directory it is started from.
 
-Each run writes its metrics, its hyper-parameters, its predictions on the test set and the versions that computed it (Python, the libraries and the commit of the repository) in `runs/DrBenchmark-<task name>-<hash>.json`, and saves its best model in `save_models/DrBenchmark-<task name>-<hash>_best_model/`. The hash is the one of the arguments of the run, among which its seed. With `--seed`, a run whose results exist is not computed again; without it, a seed that was not used yet is drawn.
+Each run writes its metrics, its hyper-parameters, its predictions on the test set and the versions that computed it (Python, the libraries and the commit of the repository) in `runs/<task>/DrBenchmark-<task>-<hash>.json`, and saves its best model in `models/fine_tuned/<task>/DrBenchmark-<task>-<hash>/`. The hash is the one of what the run computes: its task, its model, its seed and its hyper-parameters. Neither where its files are nor the offline mode are part of it: a run has the same name on every machine, with or without the network. With `--seed`, a run whose results exist is not computed again; without it, a seed that was not used yet is drawn.
 
 The best model is saved with the names of its classes, with a description (`drbenchmark.json`) and with a model card (`README.md`): `python -m drbenchmark.predict.cli` predicts with it on other data (see [Using a trained model](../README.md#using-a-trained-model)). `--keep_model false` does not keep it: the run is the same one, with the same name and the same results.
 
@@ -98,9 +102,11 @@ A script reads the arguments of its run first, with `arguments.stop_if_already_c
 
 ## Data
 
-Except for DEFT 2019, whose access is restricted (see [its README](./deft2019/)), the datasets are hosted on the [HuggingFace Hub](https://huggingface.co/DrBenchmark). The way they are loaded depends on the value of `offline` in `config.yaml` (see the [main README](../README.md)):
+Except for DEFT 2019, whose access is restricted and which is prepared from its files (see [its README](./deft2019/)), the datasets are hosted on the [HuggingFace Hub](https://huggingface.co/DrBenchmark). Whether they are downloaded depends on the value of `offline` in `config.yaml` (see the [main README](../README.md)):
 
-- `offline: False`: the datasets and the models are downloaded automatically from the HuggingFace Hub.
-- `offline: True`, which is the default value of the repository: the datasets are read from the `data/local_hf_<subset>/` directory of each recipe and the models from the `models/` directory of the repository. They have to be created beforehand with `python -m drbenchmark.corpus.cli download` and `python -m drbenchmark.model.cli download`, run from the root of the repository.
+- `offline: False`: a corpus that is not saved yet is downloaded from the HuggingFace Hub and saved in `corpora/`, and a model that has no copy is read from the Hub.
+- `offline: True`, which is the default value of the repository: nothing is downloaded. The corpora and the models have to be saved beforehand, in `corpora/` and `models/pretrained/`, with `python -m drbenchmark.corpus.cli download` and `python -m drbenchmark.model.cli download`.
+
+In both cases a run reads its corpus where it is saved, in the same format: `python -m drbenchmark.corpus.cli list` shows the corpora and whether they are saved, and `info <corpus>` what the manifest of one of them says. A corpus of your own is imported from files with `python -m drbenchmark.corpus.cli import`: see [ADDING_A_TASK.md](./ADDING_A_TASK.md).
 
 The value of `config.yaml` can be overridden for one run by giving `--offline true` or `--offline false` to a launcher or to the command that trains.

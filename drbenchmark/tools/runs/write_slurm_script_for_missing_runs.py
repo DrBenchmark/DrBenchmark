@@ -1,7 +1,7 @@
 """Write a script for SLURM that does the runs which are missing.
 
 The benchmark expects 4 runs (`--nb-run`) on the whole training set, for each task of the benchmark
-and each model of `models.txt` (`--models`). The runs are read in `recipes/<recipe>/runs/`,
+and each model of `models.txt` (`--models`). The runs are read in `runs/<task>/`,
 and the script that is printed has one job for each run that is missing.
 
 A job is a run of `drbenchmark.train.cli` with a seed: one of the first seeds, from 0, that no run of the

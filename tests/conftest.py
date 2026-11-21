@@ -191,7 +191,7 @@ def tiny_drbert(tmp_path_factory):
 
 @pytest.fixture(scope="session")
 def synthetic_data(tmp_path_factory):
-    """Directory with the synthetic datasets, laid out as `<recipe>/local_hf_<subset>/`."""
+    """Directory with the synthetic datasets, saved as the corpora are: `<recipe>/<subset>/`, with their manifests."""
     root = tmp_path_factory.mktemp("data")
     synthetic.save_all(root)
     return root
@@ -219,6 +219,11 @@ class RecipeRun:
         return sorted((self.directory / "runs").glob("*.json"))
 
     @property
+    def model_dir(self):
+        """Directory of the model that the run kept, which its results name from their own directory."""
+        return (self.run_files[0].parent / self.result["model_name"]).resolve()
+
+    @property
     def result(self):
         """Content of the JSON file written by the run."""
         self.check()
@@ -235,10 +240,10 @@ class RecipeRun:
 def run_recipe(tmp_path_factory, synthetic_data):
     """Run a task as `drbenchmark.train.cli` does, on the synthetic data, and return a `RecipeRun`.
 
-    The script of the task is started as this command starts it, in its `scripts/` directory,
-    with one epoch and a fixed seed. The models and the results are written in a temporary directory.
-    The offline mode is forced, whatever `config.yaml` says, so that the recipe reads
-    the synthetic data instead of downloading the real ones.
+    The script of the task is started as this command starts it, by its path, with one epoch and a
+    fixed seed, from a directory that is not one of the repository. The models and the results
+    are written in a temporary directory. The offline mode is forced, whatever `config.yaml` says:
+    nothing is looked for on the network.
     Identical runs are only executed once per test session.
     """
     cache = {}
@@ -248,18 +253,16 @@ def run_recipe(tmp_path_factory, synthetic_data):
         if key not in cache:
             task = Task(task_name)
             directory = tmp_path_factory.mktemp(task_name)
-            # The scripts create the directory of the models, not the one of the results
-            (directory / "runs").mkdir()
             arguments = [
-                "--data_dir", f"{synthetic_data / task.recipe}/",
-                "--output_dir", f"{directory / 'save_models'}/",
+                "--data_dir", f"{synthetic_data}/",
+                "--output_dir", f"{directory / 'models'}/",
                 "--run_dir", f"{directory / 'runs'}/",
                 "--offline", "True",
                 "--seed", "0",
                 "--epochs", "1",
                 *extra_args,
             ]
-            completed = run_command(task.command(model) + arguments, cwd=task.scripts_dir)
+            completed = run_command(task.command(model) + arguments, cwd=directory)
             cache[key] = RecipeRun(task, completed, directory)
         return cache[key]
 

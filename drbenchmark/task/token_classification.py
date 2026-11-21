@@ -95,11 +95,10 @@ class Task(base.Task):
     """A task that gives a label to each word of a sentence.
 
     Args:
-        dataset: name of the dataset on the HuggingFace Hub, or path of its loading script.
+        dataset: name of the corpus: the one of its dataset on the HuggingFace Hub.
         tag_column: column with the tags of the tokens.
         metric_for_best_model: metric computed on the validation set to choose the best
             checkpoint: "f1", "accuracy", "precision", "recall" or "macro_f1".
-        needs_data_dir: give `--data_dir` to the loading script of the dataset.
     """
 
     kind = "token classification"
@@ -107,12 +106,11 @@ class Task(base.Task):
     inputs = {"tokens": "words"}
     word_labels = True
 
-    def __init__(self, dataset, tag_column="ner_tags", metric_for_best_model=registry.TOKEN_CLASSIFICATION.checkpoint, needs_data_dir=False):
+    def __init__(self, dataset, tag_column="ner_tags", metric_for_best_model=registry.TOKEN_CLASSIFICATION.checkpoint):
         self.dataset = dataset
         self.tag_column = tag_column
         self.reference_column = tag_column
         self.metric_for_best_model = metric_for_best_model
-        self.needs_data_dir = needs_data_dir
 
     def encode(self, example, tokenizer, max_length, model_name):
         words = list(example["tokens"])
@@ -139,7 +137,7 @@ class Task(base.Task):
 
     def train(self):
         tag_column = self.tag_column
-        run = training.start(self.dataset, needs_data_dir=self.needs_data_dir, task=self)
+        run = training.start(self.dataset, task=self)
         args, dataset = run.args, run.dataset
         model_name = base.model_of(args)
 

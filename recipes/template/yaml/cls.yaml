@@ -4,10 +4,6 @@ model_name: Dr-BERT/DrBERT-7GB
 batch_size: 16
 weight_decay: 0.01
 learning_rate: 2.0e-5
-# The directories of the recipe, from its `scripts/` directory
-output_dir: "../save_models/"
-run_dir: "../runs/"
-data_dir: "../data/"
 # TODO: the subset of the dataset that is read, when it has several
 subset: null
 fewshot: 1.0

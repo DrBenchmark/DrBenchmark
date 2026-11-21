@@ -8,8 +8,9 @@ import sys
 import pytest
 import yaml
 
-from helpers import ALL_TASKS, RECIPES, REPO, Task, relative_path
+from helpers import ALL_TASKS, RECIPES, REPO, Task, relative_path, use_stores
 
+from drbenchmark import paths
 from drbenchmark.train import arguments as script_arguments, run as run_module
 
 MODEL = "Dr-BERT/DrBERT-7GB"
@@ -21,7 +22,13 @@ def task_ids(task):
 
 
 @pytest.fixture
-def parse(monkeypatch):
+def stores(tmp_path, monkeypatch):
+    """Empty directories for the corpora, the runs and the models: a test does not depend on what the repository has."""
+    return use_stores(monkeypatch, tmp_path / "stores")
+
+
+@pytest.fixture
+def parse(monkeypatch, stores):
     """Parse the arguments as the script of a task does.
 
     The script is run with the arguments given by its launcher, followed by `extra_args`.
@@ -53,6 +60,11 @@ def starting_directories(tmp_path):
     return directories
 
 
+def but(args, *names):
+    """The arguments of a run, without some of them."""
+    return {name: value for name, value in vars(args).items() if name not in names}
+
+
 @pytest.mark.parametrize("task", ALL_TASKS, ids=task_ids)
 def test_task_name_and_subset(task, parse):
     """The name of a task for the command is the one written in the results of the run."""
@@ -65,9 +77,27 @@ def test_task_name_and_subset(task, parse):
 def test_yaml_file_gives_the_default_values(parse):
     task = Task("cas-pos")
     args = parse(task)
-    for name in ("epochs", "batch_size", "weight_decay", "learning_rate", "fewshot", "data_dir", "run_dir"):
+    for name in ("epochs", "batch_size", "weight_decay", "learning_rate", "fewshot"):
         assert getattr(args, name) == task.config[name], name
-    assert args.output_dir == task.config["output_dir"].rstrip("/")
+
+
+@pytest.mark.parametrize("task", ALL_TASKS, ids=task_ids)
+def test_directories_of_a_run_are_the_ones_of_the_repository(task, parse, stores):
+    """The results of the runs of a task are in `runs/<task>/`, their models in `models/fine_tuned/<task>/`, the corpora in `corpora/`."""
+    args = parse(task)
+    assert args.run_dir == str(stores / "runs" / task.name)
+    assert args.output_dir == str(stores / "models" / "fine_tuned" / task.name)
+    assert args.data_dir == str(stores / "corpora")
+    # They are the ones of the real repository for a command
+    assert (paths.RUNS_DIR, paths.FINE_TUNED_DIR, paths.CORPORA_DIR) == tuple(str(stores / name) for name in ("runs", "models/fine_tuned", "corpora"))
+
+
+def test_real_directories_are_at_the_root_of_the_repository():
+    assert paths.REPO_DIR == str(REPO.resolve())
+    expected = {"RECIPES_DIR": "recipes", "CORPORA_DIR": "corpora", "RUNS_DIR": "runs", "MODELS_DIR": "models", "PRETRAINED_DIR": "models/pretrained",
+                "FINE_TUNED_DIR": "models/fine_tuned", "REPORTS_DIR": "reports", "CONFIG_FILE": "config.yaml"}
+    for name, relative in expected.items():
+        assert getattr(paths, name) == str(REPO.resolve().joinpath(*relative.split("/"))), name
 
 
 def test_global_config_is_applied(parse):
@@ -84,7 +114,7 @@ def test_command_line_overrides_the_yaml_file(parse):
     )
     assert (args.epochs, args.batch_size, args.learning_rate, args.weight_decay) == (3, 2, 0.5, 0.25)
     assert (args.seed, args.fewshot, args.max_position_embeddings) == (7, 0.5, 128)
-    assert args.run_dir == "/tmp/somewhere/"
+    assert args.run_dir == "/tmp/somewhere"
 
 
 def test_run_name_and_paths(parse):
@@ -101,6 +131,10 @@ def test_run_name_depends_on_the_arguments(parse):
     assert run_module.create_run_name(parse("cas-pos", "--seed", "2")) != reference
     assert run_module.create_run_name(parse("cas-pos", "--seed", "1", "--epochs", "3")) != reference
     assert run_module.create_run_name(parse("cas-pos", "--seed", "1", model="other/model")) != reference
+    for option, value in (("--batch_size", "2"), ("--learning_rate", "0.5"), ("--weight_decay", "0.5"), ("--max_position_embeddings", "64"),
+                          ("--gradient_accumulation_steps", "2"), ("--fewshot", "0.5"), ("--max_train_samples", "4"),
+                          ("--max_val_samples", "4"), ("--max_test_samples", "4")):
+        assert run_module.create_run_name(parse("cas-pos", "--seed", "1", option, value)) != reference, option
 
 
 def test_seed_is_drawn_when_none_is_given(parse):
@@ -121,6 +155,22 @@ def test_run_already_computed_is_skipped(parse, tmp_path):
     assert parse("cas-pos", "--run_dir", f"{tmp_path}/").seed is not None
 
 
+def test_run_of_the_repository_already_computed_is_skipped(parse, stores, capsys):
+    """Without `--run_dir`, the results are looked for in `runs/<task>/`."""
+    run_path = run_module.get_run_path(parse("cas-pos", "--seed", "1"))
+    assert run_path.startswith(str(stores / "runs" / "cas-pos") + os.sep)
+    os.makedirs(os.path.dirname(run_path))
+    open(run_path, "w").close()
+    capsys.readouterr()
+
+    with pytest.raises(SystemExit) as exit_info:
+        parse("cas-pos", "--seed", "1")
+    assert exit_info.value.code == 0
+    assert capsys.readouterr().out.startswith(f"This configuration was already computed (seed: 1, model: {MODEL}).\n")
+    # The run of another task, or with another seed, is not this one
+    assert parse("cas-cls", "--seed", "1").seed == 1 and parse("cas-pos", "--seed", "2").seed == 2
+
+
 @pytest.mark.parametrize("task", ALL_TASKS, ids=task_ids)
 def test_run_already_computed_is_skipped_before_the_libraries_are_loaded(task, parse, tmp_path):
     """Loading torch and transformers takes seconds: the script of a run whose results exist stops before."""
@@ -128,13 +178,13 @@ def test_run_already_computed_is_skipped_before_the_libraries_are_loaded(task, p
     # The results of the run, where its script looks for them
     open(run_module.get_run_path(parse(task, *options)), "w").close()
 
-    # The script, as the command that trains starts it
+    # The script, as the command that trains starts it: from any directory
     program, *arguments = task.command(MODEL)
     completed = subprocess.run(
-        [program, "-X", "importtime", *arguments, *options], cwd=task.scripts_dir, capture_output=True, text=True, timeout=120,
+        [program, "-X", "importtime", *arguments, *options], cwd=tmp_path, capture_output=True, text=True, timeout=120,
     )
     assert completed.returncode == 0, completed.stderr[-3000:]
-    assert completed.stdout.startswith("This configuration was already computed (seed: 0, model: ")
+    assert completed.stdout.startswith(f"This configuration was already computed (seed: 0, model: {MODEL}).\n")
     imported = {line.split("|")[-1].strip().split(".")[0] for line in completed.stderr.splitlines() if line.startswith("import time:")}
     assert "yaml" in imported and not imported & {"torch", "transformers", "datasets", "numpy"}
 
@@ -154,78 +204,134 @@ def test_arguments_of_a_run_are_read_once(parse, monkeypatch):
     assert script_arguments.arguments_of_the_run() is read[1] and len(read) == 2
 
 
-def test_existing_model_path_is_kept(parse, tmp_path):
-    assert parse("cas-pos", model=str(tmp_path)).model_name == str(tmp_path)
+# ---------------------------------------------------------------------------------------------
+# The model of a run: what names it, where it is read, and its name on the HuggingFace Hub
+# ---------------------------------------------------------------------------------------------
+
+def test_model_of_the_hub_is_read_from_the_hub_without_a_copy(parse):
+    args = parse("cas-pos", "--offline", "False")
+    assert (args.model, args.model_name, args.hub_model_name) == (MODEL, MODEL, MODEL)
 
 
-def test_model_path_relative_to_the_repository(parse):
-    """A model is given from the root of the repository, the scripts run in `scripts/`."""
-    assert parse("cas-pos", model="assets").model_name == os.path.join("..", "..", "..", "assets")
+def test_copy_of_a_model_of_the_hub_is_read_when_there_is_one(parse, stores):
+    """With or without the network: the copy is under the name of the model, `models/pretrained/<organisation>/<model>/`."""
+    copy = stores / "models" / "pretrained" / "Dr-BERT" / "DrBERT-7GB"
+    copy.mkdir(parents=True)
+    for offline in ("True", "False"):
+        args = parse("cas-pos", "--offline", offline)
+        assert (args.model, args.model_name, args.hub_model_name) == (MODEL, str(copy), MODEL), offline
 
 
-def test_hub_model_in_offline_mode(parse):
+def test_hub_model_in_offline_mode(parse, stores):
+    """Without the network, the model is read where its copy is saved: a run says so when it is not there."""
     args = parse("cas-pos", "--offline", "True")
     assert args.offline is True
-    assert args.model_name == os.path.join("..", "..", "..", "models", "dr-bert_drbert-7gb")
+    assert args.model_name == str(stores / "models" / "pretrained" / "Dr-BERT" / "DrBERT-7GB")
+    assert (args.model, args.hub_model_name) == (MODEL, MODEL)
     assert os.environ["HF_HUB_OFFLINE"] == "1"
 
 
-def test_name_of_the_model_on_the_hub_is_kept(parse):
-    """In offline mode, `model_name` is the local copy of the model, in lower case: its name is kept apart."""
-    offline = parse("cas-pos", "--offline", "True")
-    assert offline.model_name != MODEL
-    assert offline.hub_model_name == MODEL
-
-    online = parse("cas-pos", "--offline", "False")
-    assert (online.model_name, online.hub_model_name) == (MODEL, MODEL)
-
-
 def test_model_given_by_a_path_has_no_name_on_the_hub(parse, tmp_path):
-    assert parse("cas-pos", model=str(tmp_path)).hub_model_name is None
+    args = parse("cas-pos", model=str(tmp_path))
+    assert (args.model, args.model_name, args.hub_model_name) == (str(tmp_path), str(tmp_path), None)
     # A path relative to the root of the repository
     assert parse("cas-pos", model="assets").hub_model_name is None
-    # The local copy of a model, given by its path
+    # A directory that has the name that the earlier versions gave to the copy of a model
     (tmp_path / "dr-bert_drbert-7gb").mkdir()
     assert parse("cas-pos", model="dr-bert_drbert-7gb", cwd=tmp_path).hub_model_name is None
 
 
-def test_name_of_the_model_on_the_hub_is_not_part_of_the_name_of_the_run(parse):
-    """The names of the runs must not change: the model is already named by `model_name`."""
+def test_copy_of_a_model_given_by_its_path_is_this_model(parse, stores):
+    """The copy that `drbenchmark.model.cli download` saved says which model it is: its runs are the ones of this model."""
+    copy = stores / "models" / "pretrained" / "Dr-BERT" / "DrBERT-7GB"
+    copy.mkdir(parents=True)
+    (copy / "model.json").write_text('{"name": "Dr-BERT/DrBERT-7GB", "revision": null}')
+    by_its_name = parse("cas-pos", "--seed", "1")
+    by_its_path = parse("cas-pos", "--seed", "1", model=str(copy))
+    assert (by_its_path.model, by_its_path.model_name, by_its_path.hub_model_name) == (MODEL, str(copy), MODEL)
+    assert but(by_its_path, "config") == but(by_its_name, "config")
+    # A directory without this file is only a directory
+    (copy / "model.json").unlink()
+    assert parse("cas-pos", "--seed", "1", model=str(copy)).hub_model_name is None
+
+
+def test_run_has_the_same_name_with_and_without_the_network(parse, stores):
+    """What a run computes does not depend on where its model is read: it is not computed twice."""
+    online = parse("cas-pos", "--seed", "1", "--offline", "False")
+    offline = parse("cas-pos", "--seed", "1", "--offline", "True")
+    assert online.model_name != offline.model_name and online.offline != offline.offline
+    assert run_module.create_run_name(online) == run_module.create_run_name(offline)
+    assert run_module.get_run_path(online) == run_module.get_run_path(offline)
+
+    # Once it was computed with the network, it is not computed again without it
+    os.makedirs(os.path.dirname(run_module.get_run_path(online)))
+    open(run_module.get_run_path(online), "w").close()
+    with pytest.raises(SystemExit) as exit_info:
+        parse("cas-pos", "--seed", "1", "--offline", "True")
+    assert exit_info.value.code == 0
+
+
+def test_where_the_files_are_is_not_part_of_the_name_of_the_run(parse, tmp_path):
+    reference = parse("cas-pos", "--seed", "1")
+    name = run_module.create_run_name(reference)
+    elsewhere = parse("cas-pos", "--seed", "1", "--run_dir", f"{tmp_path}/runs", "--output_dir", f"{tmp_path}/models", "--data_dir", f"{tmp_path}/data")
+    assert (elsewhere.run_dir, elsewhere.output_dir, elsewhere.data_dir) != (reference.run_dir, reference.output_dir, reference.data_dir)
+    assert run_module.create_run_name(elsewhere) == name
+    assert run_module.get_run_path(elsewhere) == str(tmp_path / "runs" / f"{name}.json")
+
+
+def test_name_of_the_model_is_what_is_part_of_the_name_of_the_run(parse):
+    """The model is named by `model`: neither where it is read nor its name on the Hub are in the name of the run."""
     args = parse("cas-pos", "--seed", "1")
     name = run_module.create_run_name(args)
-    assert "hub_model_name" in vars(args)
+    assert {"model", "model_name", "hub_model_name"} <= set(vars(args))
 
     args.hub_model_name = "another/name"
+    args.model_name = "/somewhere/else"
     assert run_module.create_run_name(args) == name
     del args.hub_model_name
     assert run_module.create_run_name(args) == name
-    # The other arguments are part of it
-    args.model_name = "another/name"
+    args.model = "another/name"
     assert run_module.create_run_name(args) != name
+
+
+def test_only_what_a_run_computes_is_in_its_name(parse):
+    """The arguments that are not in the name of a run: the ones that say where files are, whether the network is used and what is kept."""
+    args = parse("cas-pos", "--seed", "1")
+    assert set(run_module.NOT_IN_RUN_NAME) <= set(vars(args))
+    name = run_module.create_run_name(args)
+    for argument in vars(args):
+        changed = dict(vars(args), **{argument: "something else"})
+        assert (run_module.create_run_name(changed) == name) == (argument in run_module.NOT_IN_RUN_NAME), argument
+    assert sorted(run_module.NOT_IN_RUN_NAME) == ["config", "data_dir", "hub_model_name", "keep_model", "model_name", "offline", "output_dir", "run_dir"]
 
 
 @pytest.mark.parametrize("task", ALL_TASKS, ids=task_ids)
 def test_arguments_do_not_depend_on_the_starting_directory(task, parse, starting_directories):
-    """The name of a run is built from its arguments: they are the same wherever the script is started from."""
-    reference = vars(parse(task, "--seed", "1"))
-    assert reference["config"] == task.config_arg
+    """The script of a task is started from any directory: its run is the same one, and the current directory stays what it is."""
+    reference = parse(task, "--seed", "1")
+    assert reference.config == task.config_arg
 
     for description, directory in starting_directories(task).items():
         args = parse(task, "--seed", "1", cwd=directory)
-        assert vars(args) == reference, description
-        # The paths of the arguments are relative to `scripts/`: the script moved there
-        assert os.path.samefile(os.getcwd(), task.scripts_dir), description
+        # The YAML file is the only argument that is kept as it is typed
+        assert but(args, "config") == but(reference, "config"), description
+        assert run_module.get_run_path(args) == run_module.get_run_path(reference), description
+        assert os.path.samefile(os.getcwd(), directory), description
 
 
 @pytest.mark.parametrize("spelling", ["./../yaml/pos.yaml", "../yaml/../yaml/pos.yaml", "absolute"])
-def test_path_of_the_yaml_file_is_always_written_the_same_way(spelling, parse, monkeypatch):
-    """The launchers give `<their directory>/../yaml/<file>.yaml`: the run must keep its name."""
+def test_run_is_the_same_however_the_yaml_file_is_given(spelling, parse, monkeypatch):
+    """The launchers give `<their directory>/../yaml/<file>.yaml`, the command gives the whole path: the run must keep its name."""
     task = Task("cas-pos")
-    reference = vars(parse(task, "--seed", "1"))
+    reference = parse(task, "--seed", "1")
 
     config = str(task.config_path) if spelling == "absolute" else spelling
     monkeypatch.setattr(sys, "argv", [f"./{task.script}", f"--config={config}", f"--model={MODEL}", "--seed", "1"])
-    assert vars(script_arguments.parse_args()) == reference
+    args = script_arguments.parse_args()
+    assert args.config == config
+    assert but(args, "config") == but(reference, "config")
+    assert run_module.create_run_name(args) == run_module.create_run_name(reference)
 
 
 def test_command_line_paths_are_relative_to_the_starting_directory(parse, tmp_path):
@@ -233,63 +339,76 @@ def test_command_line_paths_are_relative_to_the_starting_directory(parse, tmp_pa
     task = Task("cas-pos")
     typed = ("--data_dir", "data/", "--run_dir", "results", "--output_dir", "models/")
     args = parse(task, "--seed", "1", *typed, cwd=tmp_path)
-
-    # They are rewritten from `scripts/`, the current directory after the parsing
-    assert os.path.realpath(args.data_dir) == str(tmp_path / "data")
-    assert os.path.realpath(args.run_dir) == str(tmp_path / "results")
-    assert os.path.realpath(args.output_dir) == str(tmp_path / "models")
-    assert not any(os.path.isabs(path) for path in (args.data_dir, args.run_dir, args.output_dir))
-    # Neither the final slash nor its absence are lost: the name of the run depends on them
-    assert args.data_dir.endswith("/") and not args.run_dir.endswith("/")
+    assert (args.data_dir, args.run_dir, args.output_dir) == (str(tmp_path / "data"), str(tmp_path / "results"), str(tmp_path / "models"))
 
     # The same directories, typed from `scripts/`, give the same arguments
     from_scripts = [relative_path(tmp_path / path, task.scripts_dir) for path in ("data", "results", "models")]
     same = parse(task, "--seed", "1", "--data_dir", from_scripts[0] + "/", "--run_dir", from_scripts[1],
                  "--output_dir", from_scripts[2] + "/")
-    assert vars(same) == vars(args)
+    assert but(same, "config") == but(args, "config")
 
 
 def test_absolute_paths_are_kept(parse, tmp_path):
     typed = ("--data_dir", "/somewhere/data/", "--run_dir", "/somewhere/runs/", "--output_dir", "/somewhere/models/")
     args = parse("cas-pos", "--seed", "1", *typed, cwd=tmp_path)
-    assert (args.data_dir, args.run_dir, args.output_dir) == ("/somewhere/data/", "/somewhere/runs/", "/somewhere/models")
-    assert parse("cas-pos", "--seed", "1", *typed) == args
+    assert (args.data_dir, args.run_dir, args.output_dir) == ("/somewhere/data", "/somewhere/runs", "/somewhere/models")
+    assert but(parse("cas-pos", "--seed", "1", *typed), "config") == but(args, "config")
+
+
+def test_path_of_a_yaml_file_is_read_from_the_directory_of_this_file(parse, tmp_path, monkeypatch):
+    """A recipe of one's own may keep its results somewhere else: a path of a YAML file does not depend on the current directory."""
+    task = Task("cas-pos")
+    recipe = tmp_path / "mine"
+    (recipe / "yaml").mkdir(parents=True)
+    config = recipe / "yaml" / "pos.yaml"
+    config.write_text(task.config_path.read_text() + '\nrun_dir: "../results/"\noutput_dir: "/somewhere/models/"\n')
+    global_config = tmp_path / "global" / "config.yaml"
+    global_config.parent.mkdir()
+    global_config.write_text((REPO / "config.yaml").read_text() + "\ndata_dir: shared/corpora\n")
+    monkeypatch.setattr(paths, "CONFIG_FILE", str(global_config))
+
+    for cwd in (tmp_path, REPO, recipe / "yaml"):
+        monkeypatch.chdir(cwd)
+        monkeypatch.setattr(sys, "argv", ["pos.py", f"--config={os.path.relpath(config, cwd)}", f"--model={MODEL}", "--seed", "1"])
+        args = script_arguments.parse_args()
+        assert args.run_dir == str(recipe / "results")
+        assert args.output_dir == "/somewhere/models"
+        assert args.data_dir == str(tmp_path / "global" / "shared" / "corpora")
+
+    # The command line comes first
+    monkeypatch.setattr(sys, "argv", sys.argv + ["--run_dir", "typed", "--data_dir", "typed_too"])
+    args = script_arguments.parse_args()
+    assert (args.run_dir, args.data_dir) == (str(recipe / "yaml" / "typed"), str(recipe / "yaml" / "typed_too"))
 
 
 def test_local_model_relative_to_the_starting_directory(parse, tmp_path):
     (tmp_path / "my_model").mkdir()
     args = parse("cas-pos", "--seed", "1", model="my_model", cwd=tmp_path)
-    assert not os.path.isabs(args.model_name)
-    assert os.path.realpath(args.model_name) == str(tmp_path / "my_model")
+    assert (args.model, args.model_name) == (str(tmp_path / "my_model"), str(tmp_path / "my_model"))
 
 
 @pytest.mark.parametrize("model", ["assets", "assets/"])
 def test_local_model_gets_the_same_name_from_every_directory(model, parse, starting_directories):
-    """A model of the repository is written `../../../<model>` in the results, as when `drbenchmark.train.cli` gives it."""
+    """A model of the repository is named from the root of the repository: its runs do not depend on where the repository is."""
     task = Task("cas-pos")
     reference = parse(task, "--seed", "1", model=model)
-    assert reference.model_name == os.path.join("..", "..", "..", model)
+    assert (reference.model, reference.model_name, reference.hub_model_name) == ("assets", str(REPO.resolve() / "assets"), None)
 
     for description, directory in starting_directories(task).items():
         typed = relative_path(REPO / "assets", directory) + ("/" if model.endswith("/") else "")
-        assert parse(task, "--seed", "1", model=typed, cwd=directory) == reference, description
+        assert but(parse(task, "--seed", "1", model=typed, cwd=directory), "config") == but(reference, "config"), description
         # A path that does not exist from the starting directory is looked for from the root of the repository
         if directory != REPO:
-            assert parse(task, "--seed", "1", model=model, cwd=directory) == reference, description
+            assert but(parse(task, "--seed", "1", model=model, cwd=directory), "config") == but(reference, "config"), description
 
 
-def test_script_which_is_not_the_one_of_a_recipe_is_not_moved(monkeypatch, tmp_path):
-    """Out of `recipes/<recipe>/scripts/`, the paths stay relative to the current directory."""
-    task = Task("cas-pos")
-    script = tmp_path / "script.py"
-    script.write_text("")
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(sys, "argv", [str(script), f"--config={task.config_path}", f"--model={MODEL}", "--seed", "1"])
-
-    args = script_arguments.parse_args()
-    assert os.path.samefile(os.getcwd(), tmp_path)
-    assert args.config == str(task.config_path)
-    assert args.run_dir == task.config["run_dir"]
+def test_model_of_the_repository_reached_through_a_link_keeps_its_name(parse, tmp_path):
+    """The repository may be reached by another path than its real one: a model of it is still named from its root."""
+    link = tmp_path / "link_to_the_repository"
+    os.symlink(REPO, link)
+    args = parse("cas-pos", "--seed", "1", model=str(link / "assets"))
+    assert (args.model, args.hub_model_name) == ("assets", None)
+    assert run_module.create_run_name(args) == run_module.create_run_name(parse("cas-pos", "--seed", "1", model="assets"))
 
 
 def test_fewshot_and_max_train_samples_are_exclusive(parse):
@@ -353,29 +472,31 @@ def test_what_is_kept_of_a_run_is_not_part_of_its_name(parse, tmp_path):
 
 
 @pytest.mark.parametrize("task", ALL_TASKS, ids=task_ids)
-def test_run_of_run_py_is_the_one_of_the_launcher(task, parse, monkeypatch):
+def test_run_of_the_command_is_the_one_of_the_launcher(task, parse, monkeypatch, tmp_path):
     """The command starts the script of a task itself: its run has the arguments, hence the name, of the one of the launcher.
 
     The runs that the launchers computed are the ones that the command asks for: they are not computed again.
     """
     by_the_launcher = parse(task, "--seed", "3")
-    monkeypatch.chdir(task.scripts_dir)
+    monkeypatch.chdir(tmp_path)
     # What the command starts, without its program
     monkeypatch.setattr(sys, "argv", [*task.command(MODEL)[1:], "--seed", "3"])
-    by_run_py = script_arguments.parse_args()
-    assert by_run_py == by_the_launcher
-    assert run_module.get_run_path(by_run_py) == run_module.get_run_path(by_the_launcher)
+    by_the_command = script_arguments.parse_args()
+    assert by_the_command.config == str(task.config_path)
+    assert but(by_the_command, "config") == but(by_the_launcher, "config")
+    assert run_module.get_run_path(by_the_command) == run_module.get_run_path(by_the_launcher)
 
 
 def test_name_of_a_run_is_stable(parse):
     """An unchanged configuration keeps the name of its run from one version of the code to the next.
 
-    This is how a run already computed is recognised. The name is built from every argument:
-    if this test fails, the change gives a new name to all the runs, even to the ones it does
-    not affect. The values of `config.yaml` are given, for the test not to depend on that file.
+    This is how a run already computed is recognised. The name is built from what the run
+    computes: if this test fails, the change gives a new name to all the runs, even to the ones
+    it does not affect, and they are all computed again. The value of `config.yaml` is given,
+    for the test not to depend on that file.
     """
-    args = parse("cas-pos", "--seed", "0", "--offline", "True", "--max_position_embeddings", "512")
-    assert run_module.create_run_name(args) == "DrBenchmark-cas-pos-8c05112b3a9ba5af"
+    args = parse("cas-pos", "--seed", "0", "--max_position_embeddings", "512")
+    assert run_module.create_run_name(args) == "DrBenchmark-cas-pos-9eeabbd198d738d8"
 
 
 @pytest.mark.parametrize("value, expected", [

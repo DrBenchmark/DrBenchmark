@@ -15,7 +15,7 @@ import pandas as pd
 import seaborn as sns
 import matplotlib.pyplot as plt
 
-from ...corpus.store import label_names, load_benchmark_dataset
+from ...corpus.store import class_names as label_names, load_for_tool
 from ... import paths
 
 # The tasks: "corpus" is the name of their dataset on the HuggingFace Hub
@@ -55,7 +55,7 @@ tasks = [
 def arguments():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--offline", action="store_true",
-                        help="Read the datasets where `python -m drbenchmark.corpus.cli download` saves them, instead of the HuggingFace Hub.")
+                        help="Do not use the network: the corpora have to be saved already (`python -m drbenchmark.corpus.cli download`).")
     return parser.parse_args()
 
 
@@ -72,7 +72,7 @@ def main():
 
         for task in tasks:
 
-            dataset = load_benchmark_dataset(task['corpus'], task['subset'], args.offline)[subset]
+            dataset = load_for_tool(task['corpus'], task['subset'], args.offline)[subset]
 
             t_key = f"{task['corpus']}-{task['subset']}-{task['task']}"
             print(f">> {t_key}")

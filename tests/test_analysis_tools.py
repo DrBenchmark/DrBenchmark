@@ -13,7 +13,7 @@ import shutil
 from collections import Counter
 
 import pytest
-from datasets import ClassLabel, Dataset, Features, Sequence, Value, load_from_disk
+from datasets import ClassLabel, Dataset, Features, Sequence, Value
 
 import synthetic
 from helpers import Task, copy_package, read_json, run_tool
@@ -42,13 +42,8 @@ def elsewhere(tmp_path):
 
 @pytest.fixture
 def offline_datasets(repository, synthetic_data):
-    """The synthetic datasets, where the tools read the datasets in offline mode.
-
-    They are saved in `recipes/<recipe>/data/local_hf_<subset>/` for this mode.
-    """
-    for recipe in synthetic_data.iterdir():
-        (repository / "recipes" / recipe.name).mkdir(parents=True)
-        os.symlink(recipe, repository / "recipes" / recipe.name / "data")
+    """The synthetic datasets, where the tools read the corpora: they are saved in `corpora/<corpus>/<subset>/`."""
+    os.symlink(synthetic_data, repository / "corpora")
 
 
 @pytest.fixture(scope="module")
@@ -126,8 +121,8 @@ def test_measure_vocabulary_overlap(repository, elsewhere, tiny_bert, tiny_flaub
 @pytest.mark.e2e
 def test_models_of_the_models_file_are_read_offline(repository, elsewhere, tiny_bert):
     """Without `--models`, the models are the ones of `models.txt`; with `--offline`, their local copies are read."""
-    # Where the models are saved for the offline mode
-    shutil.copytree(tiny_bert, repository / "models" / "some-org_some-model")
+    # Where the models are saved, under their names
+    shutil.copytree(tiny_bert, repository / "models" / "pretrained" / "Some-Org" / "Some-Model")
     # Neither the empty lines nor the comments are models
     (repository / "models.txt").write_text("# The models to evaluate\n\n   # not/this-one\n  Some-Org/Some-Model  \n#nor/this-one")
 
@@ -143,7 +138,7 @@ def test_missing_model_in_offline_mode(repository, elsewhere):
     completed = run_tool("measure-vocabulary-overlap", repository, "--offline", "--models", "Some-Org/Some-Model", cwd=elsewhere)
     assert completed.returncode == 1
     assert "Traceback" not in completed.stderr
-    assert f"its copy is not in {repository / 'models' / 'some-org_some-model'}, where it is read with --offline." in completed.stderr
+    assert f"its copy is not in {repository / 'models' / 'pretrained' / 'Some-Org' / 'Some-Model'}, where it is read with --offline." in completed.stderr
     assert "Save it with `python -m drbenchmark.model.cli download Some-Org/Some-Model`" in completed.stderr
 
 
@@ -153,9 +148,11 @@ def test_missing_dataset_in_offline_mode(repository, elsewhere):
     completed = run_tool("count-classes-of-datasets", repository, "--offline", cwd=elsewhere)
     assert completed.returncode == 1
     assert "Traceback" not in completed.stderr
-    data = repository / "recipes" / "quaero" / "data" / "local_hf_emea"
-    assert f"The dataset DrBenchmark/QUAERO (subset emea) is not in {data}, where it is read with --offline." in completed.stderr
-    assert "`python -m drbenchmark.corpus.cli download`" in completed.stderr
+    assert completed.stderr.splitlines()[-2:] == [
+        f"The corpus DrBenchmark/QUAERO (subset emea) is not in {repository / 'corpora' / 'quaero' / 'emea'}, where it is read.",
+        "Save it with `python -m drbenchmark.corpus.cli download QUAERO`, on a machine that has access to the HuggingFace Hub. "
+        "Or do not give --offline: the corpus is then downloaded.",
+    ]
     assert not (repository / "reports" / "classes_distribution.json").exists()
 
 
@@ -331,7 +328,7 @@ def test_show_prediction_errors(task_name, repository, elsewhere, offline_datase
     run = run_recipe(task_name, tiny_bert)
     predictions = run.result["predictions"]
     references, predicted = predictions["real_labels"], predictions["system_predictions"]
-    test = load_from_disk(str(synthetic_data / task.recipe / f"local_hf_{task.subset}"))["test"]
+    test = synthetic.test_set(synthetic_data, task.recipe, task.subset)
     assert len(references) == len(test) > 0
 
     completed = show_prediction_errors(
@@ -415,16 +412,16 @@ def test_show_prediction_errors(task_name, repository, elsewhere, offline_datase
 
 @pytest.mark.e2e
 def test_show_prediction_errors_of_a_task_for_a_model(repository, elsewhere, offline_datasets, run_recipe, tiny_bert):
-    """The run is looked for in the results of the recipe: the one of the task, of the model and of the seed."""
+    """The run is looked for in the results of the task: the one of the model and of the seed."""
     results = run_recipe("cas-cls", tiny_bert).result
-    directory = repository / "recipes" / "cas" / "runs"
-    directory.mkdir()
+    directory = repository / "runs" / "cas-cls"
+    directory.mkdir(parents=True)
     other_runs = (
         (0, {}), (3, {}),
-        # A run in offline mode: the copy of the model, and its name on the HuggingFace Hub
-        (5, {"model_name": "../../../models/other-org_other-model", "hub_model_name": "Other-Org/Other-Model"}),
-        # A run of the first scripts, which did not write the name of the model
-        (6, {"model_name": "../../../models/old-org_old-model"}),
+        # A run without the network: the copy of the model, which the run names as with the network
+        (5, {"model": "Other-Org/Other-Model", "model_name": "models/pretrained/Other-Org/Other-Model", "hub_model_name": "Other-Org/Other-Model"}),
+        # A run of the first scripts, which only wrote the copy of the model
+        (6, {"model": None, "model_name": "../../../models/old-org_old-model"}),
         # Runs that are not the ones of the task on the whole training set
         (7, {"fewshot": 0.5}), (8, {"task": "cas-pos"}),
     )
@@ -442,7 +439,8 @@ def test_show_prediction_errors_of_a_task_for_a_model(repository, elsewhere, off
     assert lines[:2] == [f"Run: {directory / 'DrBenchmark-run-0.json'}", f"Task cas-cls, model {tiny_bert}, seed 0 (other seeds: 3)"]
     assert shown("--model", str(tiny_bert), "--seed", "3")[1] == f"Task cas-cls, model {tiny_bert}, seed 3 (other seeds: 0)"
     assert shown("--model", "Other-Org/Other-Model")[1] == "Task cas-cls, model Other-Org/Other-Model, seed 5"
-    assert shown("--model", "Old-Org/Old-Model")[1] == "Task cas-cls, model ../../../models/old-org_old-model, seed 6"
+    # The name of its model is rebuilt from the name of the copy, in lower case
+    assert shown("--model", "Old-Org/Old-Model")[1] == "Task cas-cls, model old-org/old-model, seed 6"
 
     # At most two confusions and one example
     lines = shown("--model", str(tiny_bert), "--max-confusions", "1", "--max-examples", "1")
@@ -459,6 +457,6 @@ def test_show_prediction_errors_of_a_task_for_a_model(repository, elsewhere, off
     assert f"No run of cas-cls for unknown/model in {directory}." in unknown
     # The models that have runs of the task are listed
     models = unknown.strip().splitlines()[-1].split(": ")[1].split(", ")
-    assert sorted(models) == sorted(["../../../models/old-org_old-model", "Other-Org/Other-Model", str(tiny_bert)])
+    assert sorted(models) == sorted(["old-org/old-model", "Other-Org/Other-Model", str(tiny_bert)])
     assert "give the run either by --task and --model, or by --run" in refused("--task", "cas-cls")
     assert "give the run either by --task and --model, or by --run" in refused()

@@ -62,27 +62,39 @@ TASKS = {
 }
 
 
+def recipe_dir(task):
+    """Directory of the recipe of a task."""
+    return os.path.join(paths.RECIPES_DIR, task.split('-')[0].lower())
+
+
 def scripts_dir(task):
-    """Directory of the scripts of the recipe of a task: a run is started there."""
-    return os.path.join(paths.RECIPES_DIR, task.split('-')[0].lower(), 'scripts')
-
-
-def command(task, model, options=()):
-    """The command of a run of a task for a model, to start in `scripts_dir(task)`: its program and its arguments.
-
-    The script is started by the Python that runs the command, without a shell: nothing else
-    is needed, neither bash nor the launcher of the task. `options` are given to the script as they are.
-    """
-    script = TASKS[task]
-    arguments = [sys.executable, script.name, '--config', os.path.join('..', 'yaml', script.config), '--model_name', model]
-    if script.subset is not None:
-        arguments += ['--subset', script.subset]
-    return arguments + list(options)
+    """Directory of the scripts of the recipe of a task."""
+    return os.path.join(recipe_dir(task), 'scripts')
 
 
 def script_of(task):
     """Path of the script of a task."""
     return os.path.join(scripts_dir(task), TASKS[task].name)
+
+
+def config_of(task):
+    """Path of the YAML file of a task."""
+    return os.path.join(recipe_dir(task), 'yaml', TASKS[task].config)
+
+
+def command(task, model, options=()):
+    """The command of a run of a task for a model: its program and its arguments.
+
+    The script is started by the Python that runs the command, without a shell: nothing else
+    is needed, neither bash nor the launcher of the task. The script and its YAML file are given
+    by their paths: the command is started from any directory, which is the one a model that
+    is given by a relative path is looked for in. `options` are given to the script as they are.
+    """
+    script = TASKS[task]
+    arguments = [sys.executable, script_of(task), '--config', config_of(task), '--model_name', model]
+    if script.subset is not None:
+        arguments += ['--subset', script.subset]
+    return arguments + list(options)
 
 
 def load_script(script):

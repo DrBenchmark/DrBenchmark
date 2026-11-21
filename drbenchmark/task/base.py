@@ -63,8 +63,8 @@ class Task:
 
 
 def model_of(args):
-    """Name of the model that a run fine-tunes: the one of the HuggingFace Hub when it is known, or else its path."""
-    return args.hub_model_name or args.model_name
+    """Name of the model that a run fine-tunes: the one of the HuggingFace Hub, or else the path of its directory."""
+    return args.model
 
 
 def name_outputs(model, labels):

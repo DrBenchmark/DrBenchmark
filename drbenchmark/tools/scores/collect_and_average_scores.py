@@ -1,6 +1,6 @@
 """Collect the scores of the runs of every task, and average them.
 
-The runs are read in `recipes/<recipe>/runs/`. The scores are written in
+The runs are read in `runs/<task>/`. The scores are written in
 `reports/results.json`, their averages in `reports/overall_averaged_metrics.json` and their
 standard deviations in `reports/overall_std_metrics.json`.
 
@@ -22,7 +22,7 @@ import statistics
 from glob import glob
 from collections import Counter, defaultdict
 
-from ...model.store import models_to_evaluate
+from ...model.store import earlier_copy_name, models_to_evaluate, name_in_results
 from ... import paths
 from ...metrics import registry
 
@@ -36,11 +36,9 @@ except ModuleNotFoundError:
 # distinguishes them, and the others say where the files are, whether the model is kept, or name
 # the model and the task (the runs are averaged by model, task and proportion of the training set).
 NOT_COMPARED = {
-    "seed", "config", "model_name", "hub_model_name", "output_dir", "run_dir", "data_dir", "offline",
+    "seed", "config", "model", "model_name", "hub_model_name", "output_dir", "run_dir", "data_dir", "offline",
     "task", "subset", "dataset", "fewshot", "keep_model",
 }
-# Where the models are saved for the offline mode, as the scripts of the recipes write it
-LOCAL_MODELS = '../../../models/'
 EFFECTIVE_BATCH_SIZE = "effective_batch_size"
 UPDATES_PER_EPOCH = "updates_per_epoch"
 DESCRIPTIONS = {
@@ -51,13 +49,8 @@ DESCRIPTIONS = {
 UNKNOWN = "unknown"
 
 
-def local_copy(hub_name):
-    """Name of the directory where `python -m drbenchmark.model.cli download` saves a model of the HuggingFace Hub."""
-    return hub_name.lower().replace('/', '_')
-
-
 def names_on_the_hub(all_hyperparameters):
-    """{directory of the local copy of a model: name of the model on the HuggingFace Hub}
+    """{name of a model whatever its case, as the first scripts named its copy: name of the model on the HuggingFace Hub}
 
     The names are the ones of `models.txt`, then the ones that are written in the runs. When
     a model is written in several ways, with other upper case letters, the most frequent wins.
@@ -73,23 +66,20 @@ def names_on_the_hub(all_hyperparameters):
 
     hub_names = {}
     for name in names:
-        hub_names.setdefault(local_copy(name), name)
+        hub_names.setdefault(earlier_copy_name(name), name)
     return hub_names
 
 
 def name_of_model(hyperparameters, hub_names):
     """Name under which the runs of a model are gathered: its name on the HuggingFace Hub, when it is known.
 
-    In offline mode, `model_name` is the local copy of the model, whose name is in lower
-    case: `../../../models/dr-bert_drbert-7gb`. The recent runs also have the name of the
-    model. For the other ones, it is looked for in `hub_names`; when it is not there, it is
-    rebuilt from the name of the directory.
+    A run names its model, `model`. The first scripts did not: in offline mode, they only
+    wrote the local copy of the model, whose name is in lower case,
+    `../../../models/dr-bert_drbert-7gb`. The name is then looked for in `hub_names`; when it
+    is not there, it is rebuilt from the name of the directory.
     """
-    name = hyperparameters.get("hub_model_name") or hyperparameters["model_name"]
-    if name.startswith(LOCAL_MODELS):
-        # dr-bert_drbert-7gb -> dr-bert/drbert-7gb
-        name = '/'.join(name[len(LOCAL_MODELS):].split('_', 1))
-    return hub_names.get(local_copy(name), name)
+    name = name_in_results(hyperparameters)
+    return hub_names.get(earlier_copy_name(name), name)
 
 
 def normalise(value):
@@ -226,14 +216,14 @@ def arguments():
 
 def main():
     args = arguments()
-    path = paths.RECIPES_DIR
+    path = paths.RUNS_DIR
 
     # results: model -> corpus-task -> metric -> list
     results = defaultdict(lambda: defaultdict(lambda: defaultdict(list)))
     # runs that are averaged together: (model, corpus, task, fewshot) -> [(path, configuration)]
     runs = defaultdict(list)
 
-    file_paths = glob(os.path.join(path, '*', 'runs', '*.json'))
+    file_paths = sorted(glob(os.path.join(path, '*', '*.json')))
     print("Reading run results...")
     # What is kept of each run: (path, hyper-parameters, scores, configuration)
     read = []

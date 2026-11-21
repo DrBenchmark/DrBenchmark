@@ -10,10 +10,16 @@ PACKAGE_DIR = os.path.dirname(os.path.realpath(__file__))
 # The root of the repository, which has the package
 REPO_DIR = os.path.dirname(PACKAGE_DIR)
 
-# The recipes: the scripts and the YAML files of the tasks, the results of the runs and the models that they keep
+# The recipes: the scripts and the YAML files of the tasks, and what describes their corpora
 RECIPES_DIR = os.path.join(REPO_DIR, "recipes")
-# The copies of the models, for the offline mode
+# The corpora, in the format that the runs read: `corpora/<corpus>/<subset>/`
+CORPORA_DIR = os.path.join(REPO_DIR, "corpora")
+# The results of the runs: `runs/<task>/<run>.json`
+RUNS_DIR = os.path.join(REPO_DIR, "runs")
+# The models: the copies of the ones that are fine-tuned, and the ones that the runs keep
 MODELS_DIR = os.path.join(REPO_DIR, "models")
+PRETRAINED_DIR = os.path.join(MODELS_DIR, "pretrained")
+FINE_TUNED_DIR = os.path.join(MODELS_DIR, "fine_tuned")
 # Where the tools write the scores, the tables and the figures
 REPORTS_DIR = os.path.join(REPO_DIR, "reports")
 # The models to evaluate, one per line

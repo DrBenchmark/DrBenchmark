@@ -16,9 +16,14 @@ import importlib.metadata
 from .. import paths
 
 
-# Arguments that do not take part in the name of a run: they describe it, or say what is kept of it,
-# without changing what it computes
-NOT_IN_RUN_NAME = ("hub_model_name", "keep_model")
+# Arguments that do not take part in the name of a run. The name is built from what the run computes:
+# its task, its model, its seed and its hyper-parameters. Where its files are, whether the network is
+# used and what is kept of it do not change what it computes: a run has the same name wherever the
+# repository is, with or without the network. The model is named by `model`: see `model.store.resolve`.
+NOT_IN_RUN_NAME = ("config", "model_name", "hub_model_name", "output_dir", "run_dir", "data_dir", "offline", "keep_model")
+
+# What follows the name of a run in the name of the directory of its checkpoints, which is removed at its end
+CHECKPOINTS = ".checkpoints"
 
 
 # `drbenchmark.train.cli` gives, in this variable of the environment, the path of a file where the run it starts
@@ -65,6 +70,7 @@ def get_run_path(args):
 
 
 def get_model_path(args):
+    """The directory of the model that a run keeps: the one of its checkpoints is this one with `CHECKPOINTS`."""
     if isinstance(args, argparse.Namespace):
         args = args.__dict__
     output_name = create_run_name(args)
@@ -81,11 +87,16 @@ class Run:
     name: str
     # File where the results of the run are written
     path: str
-    # Directory of the checkpoints; the best model is saved in `<model_path>_best_model`
+    # Directory of the model that the run keeps
     model_path: str
     # The task that is trained, and the names of the outputs of its model
     task: object = None
     labels: object = None
+
+    @property
+    def checkpoints(self):
+        """Directory of the checkpoints of the training: the best one is kept as the model of the run."""
+        return self.model_path + CHECKPOINTS
 
 
 def code_version():

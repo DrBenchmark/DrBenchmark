@@ -5,10 +5,10 @@
     python -m drbenchmark.predict.cli --task cas-pos --model Dr-BERT/DrBERT-7GB
     python -m drbenchmark.predict.cli --task cas-pos --model Dr-BERT/DrBERT-7GB --input sentences.txt --output labels.conll
     python -m drbenchmark.predict.cli --task cas-pos --model Dr-BERT/DrBERT-7GB --evaluate corpus.conll
-    python -m drbenchmark.predict.cli --model-dir recipes/cas/save_models/<run>_best_model "Le patient présente une toux sèche."
+    python -m drbenchmark.predict.cli --model-dir models/fine_tuned/cas-pos/<run> "Le patient présente une toux sèche."
 
-A run keeps its best model in `recipes/<recipe>/save_models/` and writes its results in
-`recipes/<recipe>/runs/`. The model is the one of a task (`--task`, a name of `python -m
+A run keeps its best model in `models/fine_tuned/<task>/` and writes its results in
+`runs/<task>/`. The model is the one of a task (`--task`, a name of `python -m
 drbenchmark.train.cli --help`) for a model that was fine-tuned (`--model`, as it was given to
 train it). When several runs kept their model, the one with the best score on the validation
 set is taken, or the one of `--seed`. `--list` shows the runs, their scores and the one that is
@@ -24,8 +24,8 @@ Without a text, `--input` or `--evaluate`, the texts are asked for, until an emp
   line, an empty line after each sentence. `--evaluate` reads the label of a word at the end of its line;
 - a CSV or TSV file (`.csv`, `.tsv`, or `--format`), for the other tasks: its first line names its
   columns, which are the ones of the dataset of the task. `--evaluate` reads the column of the answer;
-- a directory: a dataset saved by `datasets`, with the columns of the dataset of the task. The
-  copies of `python -m drbenchmark.corpus.cli download` are such directories.
+- a directory: a corpus that is saved, `corpora/<corpus>/<subset>/`, or a dataset saved by
+  `datasets`, with the columns of the dataset of the task.
 
 The predictions of `--input` are written on the standard output, or in the file of `--output`:
 in the CoNLL format for the tasks that label words, in CSV for the other ones. `--evaluate`
@@ -62,16 +62,16 @@ def arguments():
     parser.add_argument("--model-dir", type=str, default=None, metavar="DIR",
                         help="Directory of a model that a run kept, instead of --task and --model.")
     parser.add_argument("--input", type=str, default=None, metavar="PATH",
-                        help="File, or saved dataset, of the examples to predict.")
+                        help="File, or saved corpus, of the examples to predict.")
     parser.add_argument("--evaluate", type=str, default=None, metavar="PATH",
-                        help="File, or saved dataset, of annotated examples: the predictions are scored with the metrics of the task.")
+                        help="File, or saved corpus, of annotated examples: the predictions are scored with the metrics of the task.")
     parser.add_argument("--output", type=str, default=None, metavar="FILE",
                         help="File where the predictions are written (default: the standard output for --input, and no "
                              "file for --evaluate, which prints the scores).")
     parser.add_argument("--format", type=str, default=None, choices=FORMATS,
                         help="Format of the file of --input or --evaluate (default: from the end of its name).")
     parser.add_argument("--split", type=str, default="test",
-                        help="Split of a saved dataset that is read (default: test).")
+                        help="Split of a saved corpus that is read (default: test).")
     parser.add_argument("--words", action="store_true",
                         help="The sentences are already split into words, at their spaces: they are not split again.")
     args = parser.parse_args()

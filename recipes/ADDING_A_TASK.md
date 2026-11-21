@@ -12,9 +12,8 @@ cp -r recipes/template recipes/mycorpus
 | `yaml/cls.yaml`                   | Its hyper-parameters, its name and its dataset                                     |
 | `scripts/run_cls.sh`              | Its launcher, a shortcut for a shell: the script with its YAML file                |
 | `README.md`                       | The description of the corpus and of its tasks                                     |
-| `data/`, `runs/`, `save_models/`  | Where the data are read in offline mode, and where the runs write their results and their models. Their `.gitignore` keeps these directories in the repository, without what is written in them: a run does not create `runs/` |
 
-What is to change in the first four files is marked `TODO`.
+What is to change in these files is marked `TODO`. A recipe has nothing else: the corpora, the results of the runs and the models that they keep are in the directories of the repository, `corpora/`, `runs/` and `models/`.
 
 ## 1. Choose the kind of the task
 
@@ -47,7 +46,7 @@ TASK = sequence_classification.Task(dataset="DrBenchmark/MyCorpus", build_text=b
 - `build_text` returns the text that the model reads for an example. `inputs` names the columns that it reads, and says whether each is a `"text"` or the `"words"` of a sentence: the command that predicts asks for them, and builds the text with the same function.
 - The first lines of the script are the ones of every script: they find the shared code, and read the arguments of the run before the libraries that train are loaded.
 
-In `yaml/cls.yaml`, `task` is the name of the task, `dataset` the same dataset, and `subset` the subset that is read when the dataset has several. The hyper-parameters are the values of a run: an option of the command line takes the place of one of them (`--epochs 5`). The three directories are the ones of every recipe.
+In `yaml/cls.yaml`, `task` is the name of the task, `dataset` the same dataset, and `subset` the subset that is read when the dataset has several. The hyper-parameters are the values of a run: an option of the command line takes the place of one of them (`--epochs 5`).
 
 A script and its YAML file are named after the task: `cls.py` and `cls.yaml` for `mycorpus-cls`. The launcher and the README name these files: change them when the files are renamed.
 
@@ -63,8 +62,19 @@ One script can do several tasks, each with a YAML file of its own, as the two sc
 
 ## 4. Give the data
 
-- With `offline: False` in `config.yaml`, or `--offline false`, the dataset is downloaded from the HuggingFace Hub.
-- With `offline: True`, the default value, it is read from `recipes/mycorpus/data/local_hf_<subset>/`: `local_hf_None` for a dataset without subset. `python -m drbenchmark.corpus.cli download` saves there the corpora of the list `CORPORA`, in [drbenchmark/corpus/registry.py](../drbenchmark/corpus/registry.py), which are the `DrBenchmark/<Corpus>` of the Hub: add `["MyCorpus", None]` to it. A dataset from somewhere else is saved by hand, with `save_to_disk` of `datasets`.
+A run reads the corpus of its task where it is saved, whatever the corpus comes from: `corpora/mycorpus/default/`. The directory of a corpus is the name of its dataset, without `DrBenchmark/` and in lower case; `default` is the directory of a dataset without subset.
+
+- **A corpus that is in files** is imported from one file for each split:
+
+```bash
+python -m drbenchmark.corpus.cli import --name mycorpus --train train.csv --validation dev.csv --test test.csv --class-column label
+```
+
+  The files are CSV, TSV or JSON lines files, whose columns are the ones of the dataset, or CoNLL files for the labels of words. `--class-column`, `--labels-column`, `--score-column` and `--words-column` say what the columns have: the classes of a column are the values that it has in the files. `--url` reads the files in an archive of the web. `python -m drbenchmark.corpus.cli import --help` describes these options.
+- **A dataset of the HuggingFace Hub** is downloaded and saved the first time a run reads it, with `offline: False` in `config.yaml` or `--offline false`. With `offline: True`, the default value, nothing is downloaded: `python -m drbenchmark.corpus.cli download DrBenchmark/MyCorpus` saves it first.
+- **A corpus of the benchmark** has a line in the list `CORPORA`, in [drbenchmark/corpus/registry.py](../drbenchmark/corpus/registry.py), with its subsets: `on_the_hub("MyCorpus")`. `python -m drbenchmark.corpus.cli download` then saves it with the other ones.
+
+`python -m drbenchmark.corpus.cli list` shows the corpora that are saved, and `info mycorpus` what the manifest of one of them says: where it comes from, the size of its splits, its columns and the names of its classes.
 
 ## 5. Try the task
 
@@ -74,7 +84,7 @@ python -m drbenchmark.tools.cli collect-and-average-scores
 python -m drbenchmark.predict.cli --task mycorpus-cls --model Dr-BERT/DrBERT-7GB "Le patient présente une toux sèche."
 ```
 
-The first command trains and evaluates a model, and writes its results in `recipes/mycorpus/runs/`. The second one collects the scores in `reports/results.json`. The third one predicts the class of a sentence with the model that the run kept. [TUTORIAL.md](../TUTORIAL.md) shows what these commands print, for a task of the benchmark.
+The first command trains and evaluates a model: it writes its results in `runs/mycorpus-cls/` and keeps its model in `models/fine_tuned/mycorpus-cls/`. The second one collects the scores in `reports/results.json`. The third one predicts the class of a sentence with the model that the run kept. [TUTORIAL.md](../TUTORIAL.md) shows what these commands print, for a task of the benchmark.
 
 ## 6. Add it to the tests
 
@@ -95,7 +105,7 @@ The tests run every task of the benchmark with a tiny model, on synthetic datase
 - the README of the recipe names the task, its launcher (`` `run_cls.sh` ``), its YAML file (`` `yaml/cls.yaml` ``) and its subset;
 - the table of [README.md](./README.md) has a row for the task, with the command of its launcher;
 - every script, launcher and YAML file of the recipe belongs to a task;
-- `python -m drbenchmark.corpus.cli download` saves its dataset;
+- its corpus is in the list `CORPORA`, with the subset of the task;
 - the job arrays of `run_all_slurm.sh` and `run_all_jean_zay.sh` have one job per run: `--array` is the number of tasks x the number of models x the number of runs.
 
 ## 7. Add it to the tables

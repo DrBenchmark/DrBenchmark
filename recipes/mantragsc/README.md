@@ -14,7 +14,7 @@ The corpus is hosted on the HuggingFace Hub: [DrBenchmark/MANTRAGSC](https://hug
 | `fr_medline` | Medline abstract titles   |    70 |         10 |   20 |
 | `fr_patents` | Biomedical patent claims  |    35 |          5 |   10 |
 
-The subsets are downloaded automatically when `offline` is set to `False` in `config.yaml`. When it is set to `True`, which is the default value of the repository, they are read from `./data/local_hf_<subset>/`: these directories are created by `python -m drbenchmark.corpus.cli download`, run from the root of the repository.
+The subsets are saved in `corpora/mantragsc/<subset>/`, at the root of the repository, where the runs read them: by `python -m drbenchmark.corpus.cli download MANTRAGSC`, or by the first run that reads them when `offline` is set to `False` in `config.yaml`. When it is set to `True`, which is the default value of the repository, nothing is downloaded: they have to be saved first.
 
 ## Run Training
 

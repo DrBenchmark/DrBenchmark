@@ -13,7 +13,7 @@ The corpus is hosted on the HuggingFace Hub: [DrBenchmark/ESSAI](https://hugging
 | `ner_neg`  | Task 3 - Negation scope detection              | 5,072 |        725 | 1,450 |
 | `ner_spec` | Task 4 - Speculation scope detection           | 4,620 |        660 | 1,321 |
 
-The subsets are downloaded automatically when `offline` is set to `False` in `config.yaml`. When it is set to `True`, which is the default value of the repository, they are read from `./data/local_hf_<subset>/`: these directories are created by `python -m drbenchmark.corpus.cli download`, run from the root of the repository.
+The subsets are saved in `corpora/essai/<subset>/`, at the root of the repository, where the runs read them: by `python -m drbenchmark.corpus.cli download ESSAI`, or by the first run that reads them when `offline` is set to `False` in `config.yaml`. When it is set to `True`, which is the default value of the repository, nothing is downloaded: they have to be saved first.
 
 ## Run Training
 

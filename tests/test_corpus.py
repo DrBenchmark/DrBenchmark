@@ -1,0 +1,905 @@
+"""Tests of the corpora: the format they are saved in, where they come from, and the command that manages them.
+
+Nothing is downloaded: the HuggingFace Hub is replaced by the synthetic datasets, and an
+address of the web by a file of the disk (`file://`).
+"""
+
+import hashlib
+import json
+import os
+import shutil
+import stat
+import sys
+import tarfile
+import threading
+import zipfile
+
+import pytest
+from datasets import ClassLabel, Dataset, DatasetDict, Features, Value
+
+import synthetic
+from helpers import ALL_TASKS, REPO, close, python_m, read_json, use_repository
+
+from drbenchmark.corpus import cli, formats, registry, sources, store
+from drbenchmark.corpus.converters import deft2019
+
+SPLITS = ("train", "validation", "test")
+REVISION = "0123456789abcdef0123456789abcdef01234567"
+# The subsets of the corpora of the benchmark that are on the HuggingFace Hub
+ON_THE_HUB = [(corpus.name, subset) for corpus in registry.CORPORA.values() if corpus.source is not None for subset in corpus.subsets]
+
+
+def small_corpus(labels=("first", "second"), sizes=(4, 2, 2)):
+    """A corpus of texts with one class, whose examples are numbered through its splits."""
+    features = Features({"id": Value("string"), "text": Value("string"), "label": ClassLabel(names=list(labels))})
+    splits, first = {}, 0
+    for split, size in zip(SPLITS, sizes):
+        numbers = range(first, first + size)
+        splits[split] = Dataset.from_dict(
+            {"id": [str(number) for number in numbers], "text": [f"texte {number}" for number in numbers], "label": [number % len(labels) for number in numbers]},
+            features=features)
+        first += size
+    return DatasetDict(splits)
+
+
+@pytest.fixture
+def repository(tmp_path, monkeypatch):
+    """A repository whose corpora are the ones of the tests: the package that is imported reads and writes there."""
+    root = tmp_path / "repository"
+    root.mkdir()
+    use_repository(monkeypatch, root)
+    return root
+
+
+@pytest.fixture
+def hub(monkeypatch):
+    """The HuggingFace Hub: it gives the synthetic datasets, and records what it is asked for."""
+    asked = []
+
+    def fetch(self, subset):
+        asked.append((self.repository, subset))
+        if not self.repository.startswith("DrBenchmark/"):
+            return small_corpus()
+        return synthetic.dataset_of(self.repository.split("/")[1].lower(), subset)
+
+    monkeypatch.setattr(sources.Hub, "fetch", fetch)
+    monkeypatch.setattr(sources.Hub, "describe", lambda self: ({"type": "hub", "repository": self.repository, "revision": REVISION}, "cc-by-4.0"))
+    return asked
+
+
+@pytest.fixture
+def corpus_command(repository, monkeypatch, capsys):
+    """Run `python -m drbenchmark.corpus.cli` with arguments, in the repository of the test: what it prints."""
+    def run(*arguments):
+        monkeypatch.setattr(sys, "argv", ["cli", *(str(argument) for argument in arguments)])
+        capsys.readouterr()
+        cli.main()
+        return capsys.readouterr().out
+
+    return run
+
+
+def refused(command, *arguments):
+    """The message of a command that stops on what it is asked for."""
+    with pytest.raises(store.CorpusError) as error:
+        command(*arguments)
+    return str(error.value)
+
+
+def write(path, text):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def readable(dataset):
+    """The examples of the splits of a corpus, with the names of their classes."""
+    return {split: cli.readable(dataset[split]) for split in SPLITS}
+
+
+# ---------------------------------------------------------------------------------------------
+# The files that a corpus is read from and written to
+# ---------------------------------------------------------------------------------------------
+
+def test_conll_file_is_read(tmp_path):
+    path = write(tmp_path / "corpus.conll", "-DOCSTART- -X- O\n\nLe\tO\npatient\tB-PER\n\n\ntousse O\n. extra O\r\n")
+    assert formats.read(str(path), "conll") == [
+        {"tokens": ["Le", "patient"], "ner_tags": ["O", "B-PER"]},
+        # Separated by spaces, and the label is the last field of a line; the last sentence has no empty line after it
+        {"tokens": ["tousse", "."], "ner_tags": ["O", "O"]},
+    ]
+    assert formats.read(str(path), "conll", tags_column="pos_tags")[0] == {"tokens": ["Le", "patient"], "pos_tags": ["O", "B-PER"]}
+
+
+def test_conll_line_without_label_is_refused(tmp_path):
+    path = write(tmp_path / "corpus.conll", "Le\tO\npatient\n")
+    with pytest.raises(formats.FormatError) as error:
+        formats.read(str(path), "conll")
+    assert str(error.value) == f"{path}, line 2: a word and its label are expected, separated by a tabulation or a space"
+
+
+@pytest.mark.parametrize("file_format, delimiter", [("csv", ","), ("tsv", "\t")])
+def test_table_is_read(file_format, delimiter, tmp_path):
+    path = write(tmp_path / f"corpus.{file_format}", delimiter.join(["id", "text", "label"]) + "\n"
+                 + delimiter.join(["a", '"une toux, sèche"' if delimiter == "," else "une toux, sèche", "first"]) + "\n")
+    assert formats.read(str(path), file_format) == [{"id": "a", "text": "une toux, sèche", "label": "first"}]
+
+
+def test_empty_table_is_refused(tmp_path):
+    path = write(tmp_path / "corpus.csv", "")
+    with pytest.raises(formats.FormatError, match="is empty: its first line names its columns"):
+        formats.read(str(path), "csv")
+
+
+def test_json_lines_are_read(tmp_path):
+    path = write(tmp_path / "corpus.jsonl", '{"text": "une toux", "label": "first"}\n\n{"text": "é", "labels": ["a", "b"]}\n')
+    assert formats.read(str(path), "jsonl") == [{"text": "une toux", "label": "first"}, {"text": "é", "labels": ["a", "b"]}]
+
+    for text, expected in (('{"text": "a"}\n{not json\n', ", line 2: "), ('["a list"]\n', ", line 1: an object with the columns of an example is expected")):
+        with pytest.raises(formats.FormatError) as error:
+            formats.read(str(write(path, text)), "jsonl")
+        assert str(error.value).startswith(str(path) + expected)
+
+
+def test_unknown_format_is_refused(tmp_path):
+    with pytest.raises(formats.FormatError, match="xml is not a format: the formats are conll, csv, tsv, jsonl"):
+        formats.read(str(tmp_path / "corpus.xml"), "xml")
+
+
+def test_files_are_written_as_they_are_read(tmp_path):
+    sentences = [{"tokens": ["Le", "patient"], "ner_tags": ["O", "B-PER"]}, {"tokens": ["tousse"], "ner_tags": ["O"]}]
+    formats.write_conll(str(tmp_path / "written.conll"), sentences, "tokens", "ner_tags")
+    assert (tmp_path / "written.conll").read_text(encoding="utf-8") == "Le\tO\npatient\tB-PER\n\ntousse\tO\n\n"
+    assert formats.read(str(tmp_path / "written.conll"), "conll") == sentences
+
+    examples = [{"id": "a", "text": 'une "toux", sèche', "labels": ["x", "y"], "words": ["une", "toux"], "score": 2.5, "nothing": None}]
+    formats.write_table(str(tmp_path / "written.csv"), examples, list(examples[0]), ",", {"words": " "})
+    assert formats.read(str(tmp_path / "written.csv"), "csv") == [
+        {"id": "a", "text": 'une "toux", sèche', "labels": "x|y", "words": "une toux", "score": "2.5", "nothing": ""}]
+    formats.write_jsonl(str(tmp_path / "written.jsonl"), examples)
+    assert formats.read(str(tmp_path / "written.jsonl"), "jsonl") == examples
+    assert "sèche" in (tmp_path / "written.jsonl").read_text(encoding="utf-8")
+
+
+# ---------------------------------------------------------------------------------------------
+# A corpus that is built from the examples of files
+# ---------------------------------------------------------------------------------------------
+
+def test_columns_of_a_built_corpus_get_their_types():
+    rows = [
+        {"tokens": ["Le", "patient"], "ner_tags": ["O", "B-PER"], "label": "second", "specialities": "virology|etiology", "score": "2.5", "sentence": "il tousse", "other": "x"},
+        {"tokens": ["Paris"], "ner_tags": ["B-LOC"], "label": "first", "specialities": "", "score": 1, "sentence": "non", "other": "y"},
+    ]
+    dataset = store.build(
+        {"train": rows, "validation": rows[:1], "test": rows[1:]},
+        tags_column="ner_tags", class_columns=["label"], labels_columns=["specialities"], score_columns=["score"], words_columns=["sentence"])
+    assert {split: len(dataset[split]) for split in dataset} == {"train": 2, "validation": 1, "test": 1}
+    assert store.describe(dataset)["columns"] == {
+        "tokens": "list of string", "ner_tags": "list of class", "label": "class", "specialities": "list of class", "score": "float32",
+        "sentence": "list of string", "other": "string", "id": "string", "specialities_one_hot": "list of float32",
+    }
+    # The classes are the values of the column in every split, in alphabetical order: `O` first for the labels of words
+    assert store.describe(dataset)["classes"] == {"ner_tags": ["O", "B-LOC", "B-PER"], "label": ["first", "second"], "specialities": ["etiology", "virology"]}
+    assert dataset["train"][0] == {
+        "tokens": ["Le", "patient"], "ner_tags": [0, 2], "label": 1, "specialities": [1, 0], "score": 2.5, "sentence": ["il", "tousse"], "other": "x",
+        # An identifier is given to the examples that have none: their number in their split
+        "id": "0", "specialities_one_hot": [1.0, 1.0],
+    }
+    assert dataset["test"][0]["specialities"] == [] and dataset["test"][0]["specialities_one_hot"] == [0.0, 0.0]
+    # A class that the training set does not have is a class of the corpus
+    assert dataset["validation"].features["ner_tags"].feature.names == ["O", "B-LOC", "B-PER"]
+
+
+def test_identifiers_of_the_files_are_kept():
+    rows = [{"id": 12, "text": "a", "label": "x"}, {"id": "b", "text": "b", "label": "y"}]
+    dataset = store.build({split: rows for split in SPLITS}, class_columns=["label"])
+    assert dataset["train"]["id"] == ["12", "b"]
+
+
+@pytest.mark.parametrize("columns, rows, expected", [
+    ({"class_columns": ["label"]}, [{"text": "a"}], "The example 1 of the split train has no column label: its columns are text"),
+    ({"score_columns": ["score"]}, [{"score": "1"}, {"score": "high"}], "The example 2 of the split train has no number in the column score: 'high'"),
+    ({}, [], "The files have no example"),
+])
+def test_corpus_that_cannot_be_built_is_refused(columns, rows, expected):
+    with pytest.raises(store.CorpusError) as error:
+        store.build({split: rows for split in SPLITS}, **columns)
+    assert str(error.value) == expected
+
+
+# ---------------------------------------------------------------------------------------------
+# The format of a saved corpus
+# ---------------------------------------------------------------------------------------------
+
+def test_directory_of_a_corpus(repository, tmp_path):
+    assert store.directory("DrBenchmark/CAS", "pos") == str(repository / "corpora" / "cas" / "pos")
+    assert store.directory("CAS", "pos") == store.directory("cas", "pos") == store.directory("DrBenchmark/CAS", "pos")
+    # A corpus without subset, and another directory of corpora
+    assert store.directory("DrBenchmark/DiaMED") == str(repository / "corpora" / "diamed" / "default")
+    assert store.directory("mycorpus", None, str(tmp_path)) == str(tmp_path / "mycorpus" / "default")
+    # The dataset of another organisation is not the corpus of the benchmark
+    assert store.directory("Someone/CAS", "pos") == str(repository / "corpora" / "someone__cas" / "pos")
+    # The only subset of a corpus of the benchmark is the one that is meant without a name
+    assert store.directory("DrBenchmark/MORFITT") == store.directory("DrBenchmark/MORFITT", "source") == str(repository / "corpora" / "morfitt" / "source")
+    assert store.directory("Someone/MORFITT") == str(repository / "corpora" / "someone__morfitt" / "default")
+
+
+def test_names_of_the_corpora():
+    assert registry.name_of("DrBenchmark/QUAERO") == registry.name_of("QUAERO") == registry.name_of("quaero/") == "quaero"
+    assert registry.name_of("Someone/QUAERO") == "someone__quaero"
+    assert sorted(registry.CORPORA) == sorted(corpus.name.lower() for corpus in registry.CORPORA.values())
+
+    quaero = registry.find("DrBenchmark/QUAERO")
+    assert (quaero.name, quaero.subsets, quaero.source.repository, quaero.converter) == ("QUAERO", ("emea", "medline"), "DrBenchmark/QUAERO", None)
+    assert registry.find("quaero") is quaero and registry.is_of_the_benchmark("QUAERO")
+    # A corpus that is not on the Hub
+    deft = registry.find("DrBenchmark/DEFT2019")
+    assert (deft.subsets, deft.source, deft.converter) == ((None,), None, "deft2019")
+    # A dataset of the Hub that is not of the benchmark, and a corpus of one's own
+    other = registry.find("Someone/QUAERO")
+    assert (other.name, other.source.repository) == ("Someone/QUAERO", "Someone/QUAERO") and not registry.is_of_the_benchmark("Someone/QUAERO")
+    assert registry.find("mycorpus") is None
+
+
+@pytest.mark.parametrize("task", ALL_TASKS, ids=lambda task: task.name)
+def test_corpus_of_every_task_is_in_the_registry(task):
+    """The command that saves the corpora saves the one of each task, where its runs read it."""
+    corpus = registry.find(task.config["dataset"])
+    assert corpus is registry.CORPORA[task.recipe] and task.subset in corpus.subsets
+    assert store.directory(task.config["dataset"], task.subset) == str(REPO / "corpora" / task.recipe / (task.subset or "default"))
+
+
+def test_every_subset_of_the_registry_is_the_one_of_a_task():
+    used = {(task.recipe, task.subset) for task in ALL_TASKS}
+    assert {(name, subset) for name, corpus in registry.CORPORA.items() for subset in corpus.subsets} == used
+
+
+def test_saved_corpus_has_its_dataset_and_its_manifest(tmp_path):
+    path = tmp_path / "corpora" / "mycorpus" / "default"
+    source = {"type": "files", "format": "csv"}
+    manifest = store.save(small_corpus(), str(path), "mycorpus", None, source, "cc-by-4.0")
+
+    assert sorted(entry.name for entry in path.iterdir()) == ["corpus.json", "dataset"]
+    assert manifest == read_json(path / "corpus.json") == store.manifest_of(str(path))
+    assert manifest.pop("saved") == __import__("datetime").date.today().isoformat()
+    assert manifest == {
+        "format": 1, "corpus": "mycorpus", "subset": None, "source": source, "licence": "cc-by-4.0",
+        "splits": {"train": 4, "validation": 2, "test": 2},
+        "columns": {"id": "string", "text": "string", "label": "class"},
+        "classes": {"label": ["first", "second"]},
+        # The same one with every version of `datasets`: it is the one of the examples, not of their files
+        "fingerprint": "sha256:400055783e44a3335cacfff0231bd207b14d7b834da1cef5ffdf1866a02e0acf",
+    }
+    assert store.is_saved(str(path)) and store.verify(str(path)) == []
+    read = store.load_saved(str(path))
+    assert readable(read) == readable(small_corpus()) and read["train"].features["label"].names == ["first", "second"]
+    # Nothing is left of what the corpus was written in
+    assert [entry.name for entry in path.parent.iterdir()] == ["default"]
+
+
+def test_fingerprint_is_the_one_of_the_examples_and_of_their_classes():
+    reference = store.fingerprint(small_corpus())
+    assert store.fingerprint(small_corpus()) == reference
+    assert store.fingerprint(small_corpus(sizes=(4, 2, 3))) != reference
+    assert store.fingerprint(small_corpus(labels=("first", "other"))) != reference
+    changed = small_corpus()
+    changed["test"] = changed["test"].map(lambda example: {"text": example["text"].upper()})
+    assert store.fingerprint(changed) != reference
+    # The order of the examples is part of it: the runs read them in this order
+    assert store.fingerprint(DatasetDict({split: dataset.select(reversed(range(len(dataset)))) for split, dataset in small_corpus().items()})) != reference
+
+
+def test_corpus_needs_its_three_splits(tmp_path):
+    dataset = small_corpus()
+    del dataset["validation"]
+    with pytest.raises(store.CorpusError) as error:
+        store.save(dataset, str(tmp_path / "mycorpus" / "default"), "mycorpus")
+    assert str(error.value) == "The corpus mycorpus has no split validation: a corpus has the splits train, validation, test"
+    assert not (tmp_path / "mycorpus").exists()
+
+
+def test_corpus_is_saved_when_it_has_its_manifest(tmp_path):
+    path = tmp_path / "mycorpus" / "default"
+    assert not store.is_saved(str(path)) and store.manifest_of(str(path)) is None and store.verify(str(path)) == ["it is not saved"]
+    (path / "dataset").mkdir(parents=True)
+    assert not store.is_saved(str(path))
+    store.save(small_corpus(), str(path), "mycorpus")
+    assert store.is_saved(str(path))
+    (path / "corpus.json").unlink()
+    assert not store.is_saved(str(path))
+
+
+def test_saved_corpus_is_replaced_unless_it_is_asked_not_to(tmp_path):
+    path = tmp_path / "mycorpus" / "default"
+    store.save(small_corpus(), str(path), "mycorpus")
+    assert store.save(small_corpus(sizes=(5, 2, 2)), str(path), "mycorpus")["splits"]["train"] == 5
+    # Another run saved it in the meantime: its corpus is the one that is read
+    assert store.save(small_corpus(sizes=(6, 2, 2)), str(path), "mycorpus", replace=False)["splits"]["train"] == 5
+    assert len(store.load_saved(str(path))["train"]) == 5 and store.verify(str(path)) == []
+    assert [entry.name for entry in path.parent.iterdir()] == ["default"]
+
+
+def test_nothing_is_left_of_a_corpus_that_could_not_be_saved(tmp_path, monkeypatch):
+    path = tmp_path / "mycorpus" / "default"
+    dataset = small_corpus()
+
+    def fails(directory):
+        os.makedirs(directory)
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr(dataset, "save_to_disk", fails)
+    with pytest.raises(OSError):
+        store.save(dataset, str(path), "mycorpus")
+    assert list(path.parent.iterdir()) == []
+    # The corpus that was saved before stays
+    store.save(small_corpus(), str(path), "mycorpus")
+    with pytest.raises(OSError):
+        store.save(dataset, str(path), "mycorpus")
+    assert [entry.name for entry in path.parent.iterdir()] == ["default"] and store.verify(str(path)) == []
+
+
+def test_corpus_saved_by_several_runs_at_once_is_whole(tmp_path):
+    """The jobs of a job array start together: each of them saves the corpus that is not saved yet."""
+    path = tmp_path / "mycorpus" / "default"
+    start = threading.Barrier(4)
+    errors = []
+
+    def save():
+        start.wait()
+        try:
+            store.save(small_corpus(), str(path), "mycorpus", replace=False)
+        except Exception as error:
+            errors.append(error)
+
+    threads = [threading.Thread(target=save) for _ in range(4)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert errors == []
+    assert [entry.name for entry in path.parent.iterdir()] == ["default"]
+    assert store.verify(str(path)) == [] and readable(store.load_saved(str(path))) == readable(small_corpus())
+
+
+def test_saved_corpus_is_read_by_whoever_reads_its_directory(tmp_path):
+    """A corpus is written in a directory of its own first: it must not keep rights that are only the ones of its owner."""
+    reference = tmp_path / "reference"
+    reference.mkdir()
+    path = tmp_path / "mycorpus" / "default"
+    store.save(small_corpus(), str(path), "mycorpus")
+    assert stat.S_IMODE(path.stat().st_mode) == stat.S_IMODE(reference.stat().st_mode)
+
+
+def test_changed_corpus_is_not_as_its_manifest_says(tmp_path):
+    path = tmp_path / "mycorpus" / "default"
+    store.save(small_corpus(), str(path), "mycorpus")
+    shutil.rmtree(path / "dataset")
+    small_corpus(labels=("first", "other"), sizes=(4, 2, 3)).save_to_disk(str(path / "dataset"))
+    problems = store.verify(str(path))
+    assert [problem.split(":")[0] for problem in problems] == ["splits", "classes", "fingerprint"]
+    assert problems[0] == "splits: {'train': 4, 'validation': 2, 'test': 3} instead of {'train': 4, 'validation': 2, 'test': 2}"
+    assert problems[1] == "classes: {'label': ['first', 'other']} instead of {'label': ['first', 'second']}"
+
+
+def test_saved_corpora_are_listed(repository):
+    assert store.saved_corpora() == []
+    store.save(small_corpus(), store.directory("mycorpus"), "mycorpus")
+    store.save(small_corpus(), store.directory("DrBenchmark/CAS", "pos"), "CAS", "pos")
+    # What is not a saved corpus: a directory that is being written, and one without a manifest
+    shutil.copytree(store.directory("mycorpus"), repository / "corpora" / "mycorpus" / ".saving-default.0123")
+    (repository / "corpora" / "cas" / "cls" / "dataset").mkdir(parents=True)
+    (repository / "corpora" / ".gitignore").write_text("*")
+
+    assert [(corpus, subset, manifest["corpus"]) for corpus, subset, manifest in store.saved_corpora()] == [("cas", "pos", "CAS"), ("mycorpus", "default", "mycorpus")]
+
+
+def test_corpus_adopts_a_dataset_that_is_already_saved(tmp_path):
+    """The datasets that the earlier versions saved are moved, not written again."""
+    saved = tmp_path / "local_hf_pos"
+    small_corpus().save_to_disk(str(saved))
+    before = sorted(str(path.relative_to(saved)) for path in saved.rglob("*"))
+    path = tmp_path / "corpora" / "mycorpus" / "pos"
+    manifest = store.adopt(str(saved), str(path), "mycorpus", "pos", {"type": "unknown"}, "2025-01-31")
+
+    assert not saved.exists() and sorted(str(found.relative_to(path / "dataset")) for found in (path / "dataset").rglob("*")) == before
+    assert (manifest["saved"], manifest["source"], manifest["subset"]) == ("2025-01-31", {"type": "unknown"}, "pos")
+    assert store.verify(str(path)) == [] and manifest["fingerprint"] == store.fingerprint(small_corpus())
+
+    # A dataset that has not the three splits is left where it is
+    incomplete = small_corpus()
+    del incomplete["test"]
+    incomplete.save_to_disk(str(saved))
+    with pytest.raises(store.CorpusError, match="has no split test"):
+        store.adopt(str(saved), str(tmp_path / "corpora" / "other" / "default"), "other")
+    assert saved.is_dir() and not (tmp_path / "corpora" / "other").exists()
+
+
+# ---------------------------------------------------------------------------------------------
+# A corpus is read where it is saved, and saved first when it is not
+# ---------------------------------------------------------------------------------------------
+
+def test_saved_corpus_is_read_without_its_source(repository, hub):
+    store.save(small_corpus(), store.directory("DrBenchmark/CAS", "pos"), "CAS", "pos")
+    for offline in (True, False):
+        assert readable(store.load("DrBenchmark/CAS", "pos", offline=offline)) == readable(small_corpus())
+    assert hub == []
+
+
+def test_corpus_of_the_hub_is_saved_the_first_time_it_is_read(repository, hub):
+    """With the network, a run does not need the command that saves the corpora: it reads the corpus as it will be read without the network."""
+    dataset = store.load("DrBenchmark/CAS", "pos")
+    assert readable(dataset) == readable(synthetic.dataset_of("cas", "pos"))
+    manifest = read_json(repository / "corpora" / "cas" / "pos" / "corpus.json")
+    assert (manifest["corpus"], manifest["subset"], manifest["licence"]) == ("CAS", "pos", "cc-by-4.0")
+    assert manifest["source"] == {"type": "hub", "repository": "DrBenchmark/CAS", "revision": REVISION}
+
+    # Then it is read where it is saved
+    assert readable(store.load("DrBenchmark/CAS", "pos")) == readable(dataset)
+    assert hub == [("DrBenchmark/CAS", "pos")]
+    # In another directory of corpora, it is another copy
+    store.load("DrBenchmark/CAS", "pos", str(repository / "other"))
+    assert (repository / "other" / "cas" / "pos" / "corpus.json").is_file() and len(hub) == 2
+
+
+def test_corpus_is_not_downloaded_without_the_network(repository, hub):
+    with pytest.raises(store.CorpusError) as error:
+        store.load("DrBenchmark/CAS", "pos", offline=True)
+    assert str(error.value) == (
+        f"The corpus DrBenchmark/CAS (subset pos) is not in {repository}/corpora/cas/pos, where it is read.\n"
+        "Save it with `python -m drbenchmark.corpus.cli download CAS`, on a machine that has access to the HuggingFace Hub.")
+    assert hub == [] and not (repository / "corpora").exists()
+
+
+@pytest.mark.parametrize("dataset, expected", [
+    ("DrBenchmark/DEFT2019", "`python -m drbenchmark.corpus.cli prepare DEFT2019 --from <directory>`"),
+    ("mycorpus", "`python -m drbenchmark.corpus.cli import --name mycorpus ...`"),
+])
+def test_corpus_without_a_source_has_to_be_saved(dataset, expected, repository, hub):
+    """With or without the network: nothing gives it but the files that someone has."""
+    for offline in (True, False):
+        with pytest.raises(store.CorpusError) as error:
+            store.load(dataset, offline=offline)
+        assert expected in str(error.value)
+    assert hub == []
+
+
+def test_source_that_fails_is_said(repository, monkeypatch):
+    def fails(self, subset):
+        raise ConnectionError("Couldn't reach the Hub")
+
+    monkeypatch.setattr(sources.Hub, "fetch", fails)
+    with pytest.raises(store.CorpusError) as error:
+        store.load("DrBenchmark/CAS", "pos")
+    assert str(error.value) == "The corpus CAS (subset pos) cannot be read from its source: Couldn't reach the Hub"
+    assert not (repository / "corpora" / "cas").exists()
+
+
+def test_only_subset_of_a_corpus_is_read_without_its_name(repository, hub):
+    """The tools name MORFITT and CLISTER without their subset, as the HuggingFace Hub lets them."""
+    assert registry.subset_of("DrBenchmark/CLISTER") == registry.subset_of("clister", "source") == "source"
+    # A corpus that has several subsets, one that has none, and a dataset that is not of the benchmark
+    assert [registry.subset_of(dataset) for dataset in ("DrBenchmark/CAS", "DrBenchmark/DiaMED", "Someone/CLISTER", "mycorpus")] == [None] * 4
+
+    dataset = store.load("DrBenchmark/CLISTER")
+    assert hub == [("DrBenchmark/CLISTER", "source")] and (repository / "corpora" / "clister" / "source" / "corpus.json").is_file()
+    assert readable(store.load("DrBenchmark/CLISTER", "source", offline=True)) == readable(dataset)
+    with pytest.raises(store.CorpusError, match=r"The corpus DrBenchmark/MORFITT \(subset source\) is not in .*/corpora/morfitt/source, where it is read"):
+        store.load("DrBenchmark/MORFITT", offline=True)
+
+
+def test_tool_stops_with_what_to_do(repository, hub):
+    with pytest.raises(SystemExit) as stopped:
+        store.load_for_tool("DrBenchmark/CAS", "pos", offline=True)
+    assert stopped.value.code.startswith("The corpus DrBenchmark/CAS (subset pos) is not in ")
+    assert stopped.value.code.endswith("Or do not give --offline: the corpus is then downloaded.")
+    assert readable(store.load_for_tool("DrBenchmark/CAS", "pos")) == readable(synthetic.dataset_of("cas", "pos"))
+
+
+# ---------------------------------------------------------------------------------------------
+# Where a corpus comes from
+# ---------------------------------------------------------------------------------------------
+
+def test_dataset_of_the_hub_is_asked_for_with_its_revision(monkeypatch):
+    import datasets
+    from packaging.version import parse
+
+    asked = []
+    monkeypatch.setattr(datasets, "load_dataset", lambda *args, **kwargs: asked.append((args, kwargs)) or "the dataset")
+    assert sources.Hub("DrBenchmark/CAS").fetch("pos") == "the dataset"
+    assert sources.Hub("DrBenchmark/CAS", revision="abc").fetch(None) == "the dataset"
+
+    (first, options), (second, with_revision) = asked
+    assert (first, second) == (("DrBenchmark/CAS", "pos"), ("DrBenchmark/CAS", None))
+    assert "revision" not in options and with_revision["revision"] == "abc"
+    # The versions of `datasets` that read loading scripts ask for it; the next ones refuse the option
+    assert options.get("trust_remote_code", False) is (parse(datasets.__version__) < parse("4"))
+
+
+def test_revision_and_licence_of_a_dataset_of_the_hub(monkeypatch):
+    import huggingface_hub
+
+    class Api:
+        def dataset_info(self, repository, revision=None):
+            assert repository == "DrBenchmark/CAS"
+            if revision == "unknown":
+                raise OSError("offline")
+            return type("Info", (), {"sha": REVISION, "card_data": {"license": "cc-by-4.0"}})()
+
+    monkeypatch.setattr(huggingface_hub, "HfApi", Api)
+    assert sources.Hub("DrBenchmark/CAS").describe() == ({"type": "hub", "repository": "DrBenchmark/CAS", "revision": REVISION}, "cc-by-4.0")
+    # What the Hub does not say is not known: the corpus is saved all the same
+    assert sources.Hub("DrBenchmark/CAS", "unknown").describe() == ({"type": "hub", "repository": "DrBenchmark/CAS", "revision": "unknown"}, None)
+
+
+def corpus_files(directory, file_format="csv"):
+    """One file per split, in a directory: {split: path}."""
+    files = {}
+    for split, dataset in small_corpus().items():
+        files[split] = str(directory / f"{split}.{file_format}")
+        directory.mkdir(parents=True, exist_ok=True)
+        formats.write_table(files[split], cli.readable(dataset), ["id", "text", "label"], ",")
+    return files
+
+
+def test_files_of_the_disk_are_a_source(tmp_path):
+    files = corpus_files(tmp_path / "files")
+    source = sources.Files(files, "csv")
+    examples = source.examples()
+    assert {split: len(examples[split]) for split in SPLITS} == {"train": 4, "validation": 2, "test": 2}
+    assert examples["train"][0] == {"id": "0", "text": "texte 0", "label": "first"}
+    described, licence = source.describe()
+    assert licence is None and described == {"type": "files", "format": "csv", "files": {
+        split: {"name": f"{split}.csv", "sha256": hashlib.sha256(open(files[split], "rb").read()).hexdigest()} for split in SPLITS}}
+
+    os.remove(files["test"])
+    with pytest.raises(sources.SourceError, match="test.csv does not exist"):
+        source.examples()
+    with pytest.raises(sources.SourceError, match="no file for validation, test"):
+        sources.Files({"train": files["train"]}, "csv").examples()
+
+
+@pytest.mark.parametrize("kind", ["zip", "gztar"])
+def test_archive_of_the_web_is_a_source(kind, tmp_path):
+    corpus_files(tmp_path / "packed" / "data")
+    archive = shutil.make_archive(str(tmp_path / "corpus"), kind, tmp_path / "packed")
+    digest = hashlib.sha256(open(archive, "rb").read()).hexdigest()
+    files = {split: f"data/{split}.csv" for split in SPLITS}
+    url = "file://" + archive
+
+    source = sources.Url(files, "csv", url, digest)
+    assert source.examples()["test"] == [{"id": "6", "text": "texte 6", "label": "first"}, {"id": "7", "text": "texte 7", "label": "second"}]
+    described, _ = source.describe()
+    assert (described["type"], described["url"], described["sha256"], described["format"]) == ("url", url, digest, "csv")
+    assert described["files"]["train"] == {"name": "train.csv", "sha256": hashlib.sha256(open(tmp_path / "packed" / "data" / "train.csv", "rb").read()).hexdigest()}
+    # Without a digest, the one of what was downloaded is written
+    unchecked = sources.Url(files, "csv", url)
+    unchecked.examples()
+    assert unchecked.describe()[0]["sha256"] == digest
+
+    with pytest.raises(sources.SourceError) as error:
+        sources.Url(files, "csv", url, "0" * 64).examples()
+    assert str(error.value) == f"{url} does not have the SHA-256 that is expected: {digest} instead of {'0' * 64}"
+    with pytest.raises(sources.SourceError, match="does not exist"):
+        sources.Url({**files, "test": "data/missing.csv"}, "csv", url).examples()
+
+
+def test_one_address_for_each_split_is_a_source(tmp_path):
+    files = corpus_files(tmp_path / "files")
+    source = sources.Url({split: "file://" + path for split, path in files.items()}, "csv")
+    assert len(source.examples()["train"]) == 4
+    assert source.describe()[0]["files"]["validation"]["name"] == "validation.csv"
+
+
+def test_what_cannot_be_downloaded_or_unpacked_is_said(tmp_path):
+    files = {split: f"{split}.csv" for split in SPLITS}
+    missing = "file://" + str(tmp_path / "missing.zip")
+    with pytest.raises(sources.SourceError, match="missing.zip cannot be downloaded: "):
+        sources.Url(files, "csv", missing).examples()
+    not_an_archive = write(tmp_path / "corpus.txt", "some text")
+    with pytest.raises(sources.SourceError, match="corpus.txt is not an archive that can be unpacked: "):
+        sources.Url(files, "csv", "file://" + str(not_an_archive)).examples()
+
+
+def test_archive_does_not_write_out_of_its_directory(tmp_path):
+    """An archive of the web is not trusted: a file that would be written above the directory it is unpacked in is refused."""
+    inside = write(tmp_path / "train.csv", "id,text,label\n0,a,x\n")
+    archive = tmp_path / "corpus.tar"
+    with tarfile.open(archive, "w") as tar:
+        tar.add(inside, arcname="../../escaped.csv")
+    with pytest.raises(sources.SourceError, match="is not an archive that can be unpacked: "):
+        sources.Url({split: "train.csv" for split in SPLITS}, "csv", "file://" + str(archive)).examples()
+    assert not list(tmp_path.parent.glob("escaped.csv")) and not list(tmp_path.glob("escaped.csv"))
+
+    # A zip archive: the file is written in the directory, whatever its name says
+    with zipfile.ZipFile(tmp_path / "corpus.zip", "w") as packed:
+        packed.write(inside, "../../escaped.csv")
+    with pytest.raises(sources.SourceError, match="train.csv does not exist"):
+        sources.Url({split: "train.csv" for split in SPLITS}, "csv", "file://" + str(tmp_path / "corpus.zip")).examples()
+    assert not list(tmp_path.parent.glob("escaped.csv")) and not list(tmp_path.glob("escaped.csv"))
+
+
+# ---------------------------------------------------------------------------------------------
+# The command: download, list, info, verify
+# ---------------------------------------------------------------------------------------------
+
+def test_download_saves_every_corpus_of_the_hub(corpus_command, repository, hub):
+    corpus_command("download")
+    assert hub == [(f"DrBenchmark/{corpus}", subset) for corpus, subset in ON_THE_HUB] and len(hub) == 24
+    saved = {(corpus, subset): manifest for corpus, subset, manifest in store.saved_corpora()}
+    assert set(saved) == {(corpus.lower(), subset or "default") for corpus, subset in ON_THE_HUB}
+    assert saved["quaero", "medline"]["source"] == {"type": "hub", "repository": "DrBenchmark/QUAERO", "revision": REVISION}
+    # DEFT-2019 is not on the Hub
+    assert not (repository / "corpora" / "deft2019").exists()
+
+    # What is saved is not downloaded again, unless it is asked for
+    hub.clear()
+    corpus_command("download")
+    assert hub == []
+    corpus_command("download", "quaero", "--force")
+    assert hub == [("DrBenchmark/QUAERO", "emea"), ("DrBenchmark/QUAERO", "medline")]
+
+
+def test_download_saves_the_corpora_that_are_named(corpus_command, repository, hub):
+    corpus_command("download", "CAS", "DrBenchmark/DiaMED", "e3c")
+    assert hub == [("DrBenchmark/CAS", subset) for subset in ("pos", "cls", "ner_neg", "ner_spec")] + [
+        ("DrBenchmark/DiaMED", None), ("DrBenchmark/E3C", "French_clinical"), ("DrBenchmark/E3C", "French_temporal")]
+    assert sorted(path.name for path in (repository / "corpora").iterdir()) == ["cas", "diamed", "e3c"]
+    assert (repository / "corpora" / "diamed" / "default" / "corpus.json").is_file()
+
+
+def test_download_saves_another_dataset_of_the_hub(corpus_command, repository, hub):
+    corpus_command("download", "Someone/Data", "--subset", "fr")
+    corpus_command("download", "Someone/Other")
+    assert hub == [("Someone/Data", "fr"), ("Someone/Other", None)]
+    assert read_json(repository / "corpora" / "someone__data" / "fr" / "corpus.json")["corpus"] == "Someone/Data"
+    assert (repository / "corpora" / "someone__other" / "default" / "corpus.json").is_file()
+
+
+def test_download_refuses_what_it_cannot_save(corpus_command, hub):
+    assert refused(corpus_command, "download", "unknown") == (
+        "unknown is not a corpus of the benchmark. Its corpora are: " + ", ".join(corpus.name for corpus in registry.CORPORA.values())
+        + ". Another dataset of the HuggingFace Hub is given by the name of its repository: `organisation/dataset`")
+    assert refused(corpus_command, "download", "DEFT2019") == (
+        "DEFT2019: It is not on the HuggingFace Hub: prepare it from the files of its distribution with "
+        "`python -m drbenchmark.corpus.cli prepare DEFT2019 --from <directory>` (see the README of its recipe).")
+    assert refused(corpus_command, "download", "CAS", "--subset", "pos").startswith("--subset is the subset of one dataset that is not a corpus of the benchmark")
+    assert hub == []
+
+
+def test_list_shows_the_corpora_and_whether_they_are_saved(corpus_command, repository, hub):
+    lines = corpus_command("list").splitlines()
+    assert lines[0].split() == ["corpus", "subset", "source", "saved", "train", "validation", "test"]
+    assert len(lines) == 1 + len(ON_THE_HUB) + 1
+    assert [line.split()[-4] for line in lines[1:]] == ["no"] * 25
+
+    corpus_command("download", "CAS")
+    store.save(small_corpus(), store.directory("mycorpus"), "mycorpus", None, {"type": "files"})
+    lines = corpus_command("list").splitlines()
+    today = __import__("datetime").date.today().isoformat()
+    assert lines[1].split() == ["CAS", "pos", "HuggingFace", "Hub", today, "12", "6", "6"]
+    assert next(line for line in lines if line.startswith("DEFT2019")).split() == ["DEFT2019", "-", "its", "files", "(prepare)", "no", "-", "-", "-"]
+    # A corpus that is not of the benchmark is listed after them
+    assert lines[-1].split() == ["mycorpus", "-", "files", today, "4", "2", "2"] and len(lines) == 27
+
+
+def test_info_prints_the_manifest(corpus_command, repository, hub):
+    corpus_command("download", "CAS")
+    printed = corpus_command("info", "cas", "pos")
+    path, manifest = printed.split("\n", 1)
+    assert path == str(repository / "corpora" / "cas" / "pos") and json.loads(manifest) == read_json(repository / "corpora" / "cas" / "pos" / "corpus.json")
+    # Without a subset, the ones that are saved
+    assert [line for line in corpus_command("info", "CAS").splitlines() if line.startswith("/")] == [
+        str(repository / "corpora" / "cas" / subset) for subset in ("cls", "ner_neg", "ner_spec", "pos")]
+    assert refused(corpus_command, "info", "QUAERO", "emea").startswith(f"The corpus QUAERO (subset emea) is not in {repository}/corpora/quaero/emea, where it is read.\n")
+
+
+def test_verify_says_which_corpora_changed(corpus_command, repository, hub, monkeypatch, capsys):
+    corpus_command("download", "CAS", "DiaMED")
+
+    def verify(*arguments):
+        monkeypatch.setattr(sys, "argv", ["cli", "verify", *arguments])
+        with pytest.raises(SystemExit) as stopped:
+            cli.main()
+        return stopped.value.code, capsys.readouterr().out.splitlines()
+
+    assert verify() == (0, ["cas (cls): as it was saved", "cas (ner_neg): as it was saved", "cas (ner_spec): as it was saved", "cas (pos): as it was saved",
+                            "diamed: as it was saved", "5 saved, 0 changed"])
+    shutil.rmtree(repository / "corpora" / "cas" / "pos" / "dataset")
+    synthetic.dataset_of("cas", "cls").save_to_disk(str(repository / "corpora" / "cas" / "pos" / "dataset"))
+    code, lines = verify("CAS")
+    assert code == 1 and lines[3] == "cas (pos): CHANGED" and lines[-1] == "4 saved, 1 changed"
+    assert [line.strip().split(":")[0] for line in lines[4:-1]] == ["columns", "classes", "fingerprint"]
+    assert verify("diamed") == (0, ["diamed: as it was saved", "1 saved, 0 changed"])
+    assert refused(corpus_command, "verify", "QUAERO") == f"QUAERO: not saved in {repository}/corpora"
+
+
+# ---------------------------------------------------------------------------------------------
+# The command: a corpus that is not on the Hub, and a corpus of one's own
+# ---------------------------------------------------------------------------------------------
+
+def brat_corpus(root):
+    """A small corpus laid out as the distribution of DEFT-2019: documents with BRAT annotations, and the split of each one."""
+    documents = root / "DEFT-cas-cliniques"
+    documents.mkdir(parents=True)
+    sentences = [
+        ("Une femme de {age} ans, d'origine {origine}, était hospitalisée pour une toux sèche. Elle est {issue} le lendemain.", "femme"),
+        ("Un homme âgé de {age} ans (origine : {origine}) consultait pour une dyspnée ; l'évolution fut favorable. Le patient est {issue}.", "homme"),
+        ("Il s'agit d'un patient de {age} ans. L'examen était normal. Issue : {issue}.", "patient"),
+    ]
+    origins, issues, distribution = ["africaine", "asiatique", "européenne"], ["décédée", "guéri", "sortie"], []
+    for number in range(14):
+        template, gender = sentences[number % len(sentences)]
+        values = {"age": str(20 + 3 * number), "origine": origins[number % 3], "issue": issues[number % 3]}
+        text = template.format(**values)
+        annotations = []
+        for kind, value in (("genre", gender), ("age", values["age"] + " ans"), ("origine", values["origine"]), ("issue", values["issue"])):
+            start = text.find(value)
+            if start >= 0 and (kind != "origine" or "origine" in template):
+                annotations.append(f"T{len(annotations) + 1}\t{kind} {start} {start + len(value)}\t{value}")
+        name = f"filepdf-{number:03d}-cas"
+        (documents / f"{name}.txt").write_text(text + "\n", encoding="utf-8")
+        (documents / f"{name}.ann").write_text("\n".join(annotations) + "\n", encoding="utf-8")
+        distribution.append(f"{name}.txt\t{'test 2019' if number % 4 == 3 else 'train 2019'}\tx\ty")
+    (root / "distribution-corpus.txt").write_text("\n".join(distribution) + "\n", encoding="utf-8")
+    return root
+
+
+def test_deft2019_is_converted_as_its_loading_script_did(tmp_path):
+    """The corpus is read from the files of its distribution: the examples are the ones that the script of `datasets` gave.
+
+    The digest is the one of what this script, which `datasets` no longer runs, read of the same files.
+    """
+    dataset = deft2019.convert(str(brat_corpus(tmp_path / "deft")))
+    assert {split: len(dataset[split]) for split in dataset} == {"train": 17, "validation": 8, "test": 7}
+    assert dataset["train"].features["ner_tags"].feature.names == ["O", "B-age", "I-age", "B-genre", "I-genre", "B-issue", "I-issue", "B-origine", "I-origine"]
+    assert dataset["train"][0] == {
+        "id": "0", "document_id": "filepdf-000-cas",
+        "tokens": ["Une", "femme", "de", "20", "ans", ",", "d'", "origine", "africaine", ",", "était", "hospitalisée", "pour", "une", "toux", "sèche", "."],
+        "ner_tags": [0, 3, 0, 1, 2, 0, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0, 0],
+    }
+    read = {split: {"names": dataset[split].features["ner_tags"].feature.names, "columns": dataset[split].column_names, "rows": list(dataset[split])}
+            for split in sorted(dataset)}
+    digest = hashlib.sha256(json.dumps(read, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+    assert digest == "6e994227cdfd55e235a9e677338900b1d0e0021dc6b44b42ce2e70761bb6ca33"
+
+
+def test_prepare_saves_a_corpus_from_the_files_of_its_distribution(corpus_command, repository, tmp_path):
+    distribution = brat_corpus(tmp_path / "deft")
+    printed = corpus_command("prepare", "deft2019", "--from", distribution)
+    path = repository / "corpora" / "deft2019" / "default"
+    assert printed == f"DEFT2019 is saved in {path}: 17 train, 8 validation, 7 test\n"
+    manifest = read_json(path / "corpus.json")
+    assert manifest["source"] == {"type": "files", "converter": "deft2019", "directory": str(distribution)}
+    assert (manifest["corpus"], manifest["subset"], manifest["columns"]["ner_tags"]) == ("DEFT2019", None, "list of class")
+    # A run reads it there
+    assert len(store.load("DrBenchmark/DEFT2019", offline=True)["test"]) == 7
+
+    assert refused(corpus_command, "prepare", "CAS", "--from", distribution) == (
+        "CAS is on the HuggingFace Hub: it is saved with `python -m drbenchmark.corpus.cli download CAS`")
+    assert refused(corpus_command, "prepare", "DEFT2019", "--from", tmp_path) == (
+        f"{tmp_path}/distribution-corpus.txt does not exist: the directory of the corpus has distribution-corpus.txt and DEFT-cas-cliniques/")
+    assert refused(corpus_command, "prepare", "Someone/Data", "--from", tmp_path).startswith("Someone/Data is not a corpus of the benchmark.")
+
+
+def conll_files(directory):
+    sentences = {"train": "Le\tO\npatient\tB-PER\n\nParis\tB-LOC\n\n", "validation": "Il\tO\ntousse\tO\n\n", "test": "Marie\tB-PER\nDupont\tI-PER\n\n"}
+    return {split: write(directory / f"{split}.conll", text) for split, text in sentences.items()}
+
+
+def test_import_saves_a_corpus_of_labelled_words(corpus_command, repository, tmp_path):
+    files = conll_files(tmp_path / "files")
+    printed = corpus_command("import", "--name", "mycorpus", *(argument for split in SPLITS for argument in (f"--{split}", files[split])))
+    path = repository / "corpora" / "mycorpus" / "default"
+    assert printed.splitlines() == [f"mycorpus is saved in {path}: 2 train, 1 validation, 1 test", "    ner_tags: 4 classes (O, B-LOC, B-PER, I-PER)"]
+
+    manifest = read_json(path / "corpus.json")
+    assert manifest["source"] == {"type": "files", "format": "conll", "files": {
+        split: {"name": f"{split}.conll", "sha256": hashlib.sha256(files[split].read_bytes()).hexdigest()} for split in SPLITS}}
+    assert manifest["columns"] == {"tokens": "list of string", "ner_tags": "list of class", "id": "string"}
+    dataset = store.load("mycorpus", offline=True)
+    assert dataset["test"][0] == {"tokens": ["Marie", "Dupont"], "ner_tags": [2, 3], "id": "0"}
+
+
+def test_import_gives_the_columns_their_types(corpus_command, repository, tmp_path):
+    for split in SPLITS:
+        write(tmp_path / f"{split}.tsv", "identifier\tfirst\tsecond\tmoy\tkind\ttopics\twords\n"
+              "a\tune toux\tune fièvre\t2.5\tx\tvirology|etiology\tle patient tousse\nb\tun\tdeux\t0\ty\tetiology\til\n")
+    arguments = [argument for split in SPLITS for argument in (f"--{split}", tmp_path / f"{split}.tsv")]
+    corpus_command("import", "--name", "Mine", "--subset", "v1", *arguments, "--score-column", "moy", "--class-column", "kind",
+                   "--labels-column", "topics", "--words-column", "words")
+    manifest = read_json(repository / "corpora" / "mine" / "v1" / "corpus.json")
+    assert (manifest["corpus"], manifest["subset"], manifest["source"]["format"]) == ("Mine", "v1", "tsv")
+    assert manifest["columns"] == {
+        "identifier": "string", "first": "string", "second": "string", "moy": "float32", "kind": "class", "topics": "list of class",
+        "words": "list of string", "id": "string", "topics_one_hot": "list of float32"}
+    assert manifest["classes"] == {"kind": ["x", "y"], "topics": ["etiology", "virology"]}
+    assert store.load("Mine", "v1", offline=True)["train"][0]["topics_one_hot"] == [1.0, 1.0]
+
+
+def test_import_reads_the_files_of_an_archive_of_the_web(corpus_command, repository, tmp_path):
+    conll_files(tmp_path / "packed" / "corpus")
+    archive = shutil.make_archive(str(tmp_path / "corpus"), "zip", tmp_path / "packed")
+    digest = hashlib.sha256(open(archive, "rb").read()).hexdigest()
+    arguments = ["import", "--name", "fromtheweb", "--url", "file://" + archive, *(argument for split in SPLITS for argument in (f"--{split}", f"corpus/{split}.conll"))]
+
+    assert refused(corpus_command, *arguments, "--sha256", "0" * 64).startswith(f"file://{archive} does not have the SHA-256 that is expected")
+    assert not (repository / "corpora").exists()
+    corpus_command(*arguments, "--sha256", digest)
+    source = read_json(repository / "corpora" / "fromtheweb" / "default" / "corpus.json")["source"]
+    assert (source["type"], source["url"], source["sha256"]) == ("url", "file://" + archive, digest)
+
+
+def test_import_refuses_what_it_cannot_save(corpus_command, repository, tmp_path):
+    files = conll_files(tmp_path / "files")
+    arguments = [argument for split in SPLITS for argument in (f"--{split}", files[split])]
+    corpus_command("import", "--name", "mycorpus", *arguments)
+    assert refused(corpus_command, "import", "--name", "mycorpus", *arguments) == (
+        f"mycorpus is already saved in {repository}/corpora/mycorpus/default: give --force to replace it")
+    corpus_command("import", "--name", "mycorpus", *arguments, "--force")
+    assert refused(corpus_command, "import", "--name", "DrBenchmark/CAS", *arguments) == "DrBenchmark/CAS is the name of a corpus of the benchmark: give another name to yours"
+
+    # The format: the one that the names of the files say, or the one that is given
+    unnamed = {split: write(tmp_path / "unnamed" / f"{split}.txt", files[split].read_text()) for split in SPLITS}
+    unnamed_arguments = [argument for split in SPLITS for argument in (f"--{split}", unnamed[split])]
+    assert refused(corpus_command, "import", "--name", "other", *unnamed_arguments) == (
+        "Give the format of the files with --format: the ends of their names do not say one format")
+    corpus_command("import", "--name", "other", "--format", "conll", *unnamed_arguments)
+    assert store.is_saved(str(repository / "corpora" / "other" / "default"))
+
+    assert refused(corpus_command, "import", "--name", "third", "--train", tmp_path / "missing.conll", *arguments[2:]) == f"{tmp_path}/missing.conll does not exist"
+    assert refused(corpus_command, "import", "--name", "third", *arguments, "--class-column", "label") == (
+        "The example 1 of the split train has no column label: its columns are tokens, ner_tags")
+    assert not (repository / "corpora" / "third").exists()
+
+
+@pytest.mark.parametrize("recipe, subset, file_format, columns", [
+    ("quaero", "emea", "conll", []),
+    ("cas", "pos", "conll", ["--tags-column", "pos_tags"]),
+    ("diamed", None, "csv", ["--class-column", "icd-10"]),
+    ("clister", "source", "tsv", ["--score-column", "label"]),
+    ("morfitt", "source", "jsonl", ["--labels-column", "specialities"]),
+])
+def test_exported_corpus_is_imported_back(recipe, subset, file_format, columns, corpus_command, repository, hub, tmp_path):
+    """The splits of a corpus are written in files, which give the same examples when they are imported."""
+    corpus_command("download", recipe)
+    printed = corpus_command("export", recipe, *([subset] if subset else []), "--format", file_format, "--output", tmp_path / "exported", *columns[:2 * (file_format == "conll")])
+    name = recipe + (f"-{subset}" if subset else "")
+    files = {split: tmp_path / "exported" / f"{name}-{split}.{file_format}" for split in SPLITS}
+    assert printed.splitlines() == [f"{files[split]}: {synthetic.SPLIT_SIZES[split]} examples" for split in SPLITS]
+
+    corpus_command("import", "--name", "back", *(argument for split in SPLITS for argument in (f"--{split}", files[split])), *columns)
+    original, back = store.load(f"DrBenchmark/{recipe}", subset, offline=True), store.load("back", offline=True)
+    # The classes of an imported corpus are in alphabetical order: what numbers them is not compared
+    kept = [column for column in back["train"].column_names
+            if column in original["train"].column_names and (file_format != "conll" or column != "id") and not column.endswith("_one_hot")]
+    assert len(kept) >= 2
+    for split in SPLITS:
+        first, second = cli.readable(original[split]), cli.readable(back[split])
+        assert len(first) == len(second) == synthetic.SPLIT_SIZES[split]
+        for expected, found in zip(first, second):
+            # A number is written with the digits of a 32-bit one
+            assert close({column: found[column] for column in kept}, {column: expected[column] for column in kept}), (found, expected)
+    if "--labels-column" in columns:
+        # 0 or 1 for each label, in the order of the labels of the corpus that is imported
+        labels = back["train"].features["specialities"].feature.names
+        assert labels == sorted(original["train"].features["specialities"].feature.names)
+        for example in cli.readable(back["train"]):
+            assert [label for label, value in zip(labels, example["specialities_one_hot"]) if value] == sorted(example["specialities"])
+
+
+def test_export_refuses_what_it_cannot_write(corpus_command, repository, hub, tmp_path):
+    corpus_command("download", "CAS", "DiaMED")
+    assert refused(corpus_command, "export", "CAS", "--format", "csv") == "CAS has several subsets: give one of cls, ner_neg, ner_spec, pos"
+    assert refused(corpus_command, "export", "DiaMED", "--format", "conll", "--output", tmp_path).startswith(
+        "DiaMED does not label words: its examples are not written in a CoNLL file. Its columns are ")
+    assert refused(corpus_command, "export", "QUAERO", "emea", "--format", "csv").startswith("The corpus QUAERO (subset emea) is not in ")
+    assert list(tmp_path.iterdir()) == [repository]
+
+
+def test_command_says_why_it_stops(repository, tmp_path):
+    """As a command: the message, without the lines of Python that lead to it."""
+    completed = python_m("drbenchmark.corpus.cli", "info", "QUAERO")
+    assert completed.returncode == 1 and "Traceback" not in completed.stderr
+    assert completed.stderr.startswith("The corpus QUAERO is not in ") or completed.stdout.startswith(str(REPO / "corpora" / "quaero"))
+    usage = python_m("drbenchmark.corpus.cli", "--help")
+    assert usage.returncode == 0 and all(command in usage.stdout for command in ("download", "list", "info", "verify", "prepare", "import", "export"))

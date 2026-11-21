@@ -1,6 +1,6 @@
 """Remove models that the runs kept, to free disk space.
 
-Each run keeps its best model in `recipes/<recipe>/save_models/`: about 440 MB for a model of
+Each run keeps its best model in `models/fine_tuned/<task>/`: about 440 MB for a model of
 the size of BERT base. To predict for a task with a fine-tuned model, `drbenchmark.predict` takes one
 of them: the model of the run with the best score on the validation set, among the runs on
 the whole training set (`python -m drbenchmark.predict.cli --list` shows it).
@@ -52,8 +52,8 @@ def as_size(size):
 
 def models_to_remove(runs, everything):
     """The runs whose kept model is removed, and the ones whose model stays."""
-    # A run saves its model in a directory with this name: nothing else is removed, whatever its results say
-    with_model = [run for run in runs if run.model_dir is not None and run.model_dir.endswith("_best_model")]
+    # A run saves its model in a directory that has its name: nothing else is removed, whatever its results say
+    with_model = [run for run in runs if run.model_dir is not None and os.path.basename(run.model_dir) == os.path.splitext(os.path.basename(run.path))[0]]
     if everything:
         return with_model, []
     taken = set()

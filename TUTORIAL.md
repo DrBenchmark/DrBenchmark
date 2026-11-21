@@ -21,7 +21,7 @@ conda activate DrBenchmark
 pip install -r requirements.txt
 ```
 
-The commands of the tutorial are typed at the root of the repository. The first run downloads the model and the dataset from the HuggingFace Hub: nothing else has to be prepared. Each run keeps a model of 445 MB.
+The commands of the tutorial are typed at the root of the repository. The first run downloads the model and the corpus from the HuggingFace Hub: nothing else has to be prepared. Each run keeps a model of 445 MB.
 
 ## 1. Train a model on a task
 
@@ -31,7 +31,7 @@ python -m drbenchmark.train.cli --tasks quaero-ner_medline --models Dr-BERT/DrBE
 
 - `--tasks`: the task, one of the 27 names that `python -m drbenchmark.train.cli --help` lists and that [recipes/README.md](./recipes/README.md) describes. Several names can be given, or `all`.
 - `--models`: the model to fine-tune, by its name on the HuggingFace Hub or by the path of its directory. Without `--models`, the models are the ones of `models.txt`.
-- `--offline false`: the dataset and the model are downloaded from the HuggingFace Hub. Without it they are read from local copies, which have to be made first: this is the default mode of the repository, for a machine without network access (see [Running the benchmark](./README.md#running-the-benchmark)).
+- `--offline false`: the network is used. The corpus is downloaded from the HuggingFace Hub and saved in `corpora/quaero/medline/`, where the next runs read it, and the model is read from the Hub. Without it nothing is downloaded: the corpus and the model have to be saved first. This is the default mode of the repository, for a machine without network access (see [Running the benchmark](./README.md#running-the-benchmark)).
 - `--epochs 5`: 5 epochs instead of the 15 of the task, to make the tutorial short. The hyper-parameters of a task are in its YAML file, [recipes/quaero/yaml/ner.yaml](./recipes/quaero/yaml/ner.yaml): a run of the benchmark is given none on its command line.
 
 ```plain
@@ -47,10 +47,10 @@ python -m drbenchmark.train.cli --tasks quaero-ner_medline --models Dr-BERT/DrBE
 
 The model is trained on the training set, and evaluated on the validation set after each epoch: the `eval_` scores above are the ones of the last epoch. The checkpoint with the best score on the validation set is the model of the run: it is evaluated on the test set, and kept. The run writes:
 
-- its results, `recipes/quaero/runs/DrBenchmark-quaero-ner_medline-3af4cf7540034bff.json`: its scores and its predictions on the test set, its hyper-parameters and the versions that computed it;
-- its model, `recipes/quaero/save_models/DrBenchmark-quaero-ner_medline-3af4cf7540034bff_best_model/`.
+- its results, `runs/quaero-ner_medline/DrBenchmark-quaero-ner_medline-988fab3d3f682c77.json`: its scores and its predictions on the test set, its hyper-parameters and the versions that computed it;
+- its model, `models/fine_tuned/quaero-ner_medline/DrBenchmark-quaero-ner_medline-988fab3d3f682c77/`.
 
-The name of a run is built from its arguments: the task, the model, the seed and the hyper-parameters. The same command names the same run, on every machine.
+The name of a run is built from what it computes: its task, its model, its seed and its hyper-parameters. The same command names the same run, on every machine, with or without the network.
 
 ## 2. Do a second run
 
@@ -102,7 +102,7 @@ Dumping to reports/overall_averaged_metrics.json
 Dumping to reports/overall_std_metrics.json
 ```
 
-The tool reads the results of every run of every recipe. `reports/results.json` has the scores of each run on the test set, by model then by task. The two other files have their averages and their standard deviations.
+The tool reads the results of every run of every task. `reports/results.json` has the scores of each run on the test set, by model then by task. The two other files have their averages and their standard deviations.
 
 ```json
 {
@@ -181,7 +181,7 @@ python -m drbenchmark.tools.cli show-prediction-errors --task quaero-ner_medline
 ```
 
 ```plain
-Run: /path/to/DrBenchmark/recipes/quaero/runs/DrBenchmark-quaero-ner_medline-3af4cf7540034bff.json
+Run: /path/to/DrBenchmark/runs/quaero-ner_medline/DrBenchmark-quaero-ner_medline-988fab3d3f682c77.json
 Task quaero-ner_medline, model Dr-BERT/DrBERT-7GB, seed 0 (other seeds: 1)
 833 examples of the test set, 632 with an error
 
@@ -214,7 +214,7 @@ python -m drbenchmark.tools.cli remove-kept-models
 ```
 
 ```plain
-/path/to/DrBenchmark/recipes/quaero/save_models/DrBenchmark-quaero-ner_medline-e5de16c4954b4c11_best_model  445.3 MB  (quaero-ner_medline, Dr-BERT/DrBERT-7GB, seed 1)
+/path/to/DrBenchmark/models/fine_tuned/quaero-ner_medline/DrBenchmark-quaero-ner_medline-21c0011d339ba72a  445.3 MB  (quaero-ner_medline, Dr-BERT/DrBERT-7GB, seed 1)
 1 model to remove, 445.3 MB: 1 model stays. Nothing was removed: give --remove to remove them.
 ```
 
@@ -226,10 +226,10 @@ python -m drbenchmark.tools.cli remove-kept-models
 
 ```bash
 python -m drbenchmark.tools.cli remove-kept-models --task quaero-ner_medline --model Dr-BERT/DrBERT-7GB --all --remove
-rm recipes/quaero/runs/DrBenchmark-quaero-ner_medline-3af4cf7540034bff.json recipes/quaero/runs/DrBenchmark-quaero-ner_medline-e5de16c4954b4c11.json
+rm runs/quaero-ner_medline/DrBenchmark-quaero-ner_medline-988fab3d3f682c77.json runs/quaero-ner_medline/DrBenchmark-quaero-ner_medline-21c0011d339ba72a.json
 ```
 
 - **The whole benchmark**: `python -m drbenchmark.train.cli --tasks all --nb-run 4` does 4 runs of every task for each model of `models.txt`, which is where [other models](./README.md#evaluate-other-models) are added. On a cluster, the scripts for SLURM do one run per job: see [Running with SLURM](./README.md#running-with-slurm).
-- **Without network access**: `python -m drbenchmark.corpus.cli download` and `python -m drbenchmark.model.cli download` save the datasets and the models where the runs read them in offline mode, which is the default one. The command that trains is then typed without `--offline false`, and `show-prediction-errors` with `--offline`.
+- **Without network access**: `python -m drbenchmark.corpus.cli download` and `python -m drbenchmark.model.cli download` save the corpora and the models where the runs read them, on a machine that has the network. The command that trains is then typed without `--offline false`: the offline mode is the default one, and a run has the same name in both modes.
 - **Your own data**: the command that predicts labels the sentences of a file, and scores a model on an annotated corpus: see [Using a trained model](./README.md#using-a-trained-model).
 - **A task of your own**: [recipes/ADDING_A_TASK.md](./recipes/ADDING_A_TASK.md) adds a task to the benchmark, from a template recipe.

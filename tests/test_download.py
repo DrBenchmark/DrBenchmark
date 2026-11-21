@@ -1,54 +1,32 @@
-"""Tests of the commands that save the datasets and the models for the offline mode.
+"""Tests of the command that saves the models where they are read without the network.
 
 Nothing is downloaded: the functions that download are replaced by ones that record
-where the datasets and the models are saved. It has to be where the recipes read them,
-wherever the commands are run from.
+where the models are saved. It has to be where the recipes read them, wherever the
+command is run from.
 """
 
+import datetime
 import os
 import sys
 import types
 
 import pytest
 
-from helpers import ALL_TASKS, MODELS_FILE, MODELS_OF_THE_FILE, RECIPES, REPO, Task, use_repository
+from helpers import MODELS_FILE, MODELS_OF_THE_FILE, REPO, Task, read_json, use_repository, use_stores
 
-from drbenchmark.corpus import registry as corpus_registry, store as corpus_store
 from drbenchmark.model import cli as model_cli, store as model_store
 from drbenchmark.train import arguments as script_arguments
 
 
 class Saved:
-    """Stands for a dataset, a model or a tokenizer: records the directories it is saved to."""
+    """Stands for a model or a tokenizer: records the directories it is saved to."""
 
     def __init__(self):
         self.directories = []
 
-    def save_to_disk(self, directory):
+    def save_pretrained(self, directory):
+        os.makedirs(directory, exist_ok=True)
         self.directories.append(os.path.realpath(directory))
-
-    save_pretrained = save_to_disk
-
-
-def task_ids(task):
-    return task.name
-
-
-# DEFT-2019 is not downloaded: its access is restricted and it is not on the Hub
-@pytest.mark.parametrize("task", [task for task in ALL_TASKS if task.recipe != "deft2019"], ids=task_ids)
-def test_dataset_is_saved_where_the_recipe_reads_it(task, monkeypatch, tmp_path):
-    saved = Saved()
-    monkeypatch.setattr("datasets.load_dataset", lambda *args, **kwargs: saved)
-    monkeypatch.chdir(tmp_path)
-
-    (corpus,) = {corpus for corpus, subset in corpus_registry.CORPORA if corpus.lower() == task.recipe}
-    corpus_store.save_locally(corpus, task.subset)
-
-    # A run reads `<data_dir>/local_hf_<subset>/`, and `data_dir` is relative to `scripts/`
-    read = task.scripts_dir / task.config["data_dir"] / f"local_hf_{task.subset}"
-    assert saved.directories == [os.path.realpath(read)]
-    assert saved.directories[0].startswith(str(RECIPES / task.recipe / "data"))
-    assert not list(tmp_path.iterdir())
 
 
 def test_models_to_download_are_the_ones_of_the_models_file(monkeypatch, tmp_path):
@@ -96,18 +74,28 @@ def test_models_are_needed(download_models, tmp_path):
 
 
 def test_model_is_saved_where_the_recipes_read_it(monkeypatch, tmp_path):
+    """Under its name: the organisation and the model are directories, as on the HuggingFace Hub."""
     saved = Saved()
     for name in ("AutoModel", "AutoTokenizer"):
         monkeypatch.setattr(f"transformers.{name}", types.SimpleNamespace(from_pretrained=lambda model_name: saved))
+    use_stores(monkeypatch, tmp_path / "stores")
     monkeypatch.chdir(tmp_path)
 
-    model_store.save_locally("Dr-BERT/DrBERT-7GB")
-    assert saved.directories == [str(REPO / "models" / "dr-bert_drbert-7gb")] * 2
-    assert not list(tmp_path.iterdir())
+    copy = tmp_path / "stores" / "models" / "pretrained" / "Dr-BERT" / "DrBERT-7GB"
+    assert model_store.save_locally("Dr-BERT/DrBERT-7GB") == str(copy)
+    assert saved.directories == [str(copy)] * 2
+    # What the copy is: the runs of the model that is given by this directory are the ones of the model
+    manifest = read_json(copy / "model.json")
+    assert (manifest["name"], manifest["saved"]) == ("Dr-BERT/DrBERT-7GB", datetime.date.today().isoformat())
+    assert [path.name for path in tmp_path.iterdir()] == ["stores"]
 
-    # In offline mode, the scripts of the recipes read the model there
+    # The scripts of the recipes read the model there, with or without the network
     task = Task("cas-pos")
-    monkeypatch.chdir(task.scripts_dir)
-    monkeypatch.setattr(sys, "argv", [task.script, *task.script_args("Dr-BERT/DrBERT-7GB"), "--offline", "True"])
-    read = script_arguments.parse_args().model_name
-    assert os.path.realpath(task.scripts_dir / read) == saved.directories[0]
+    for offline in ("True", "False"):
+        monkeypatch.setattr(sys, "argv", [task.script, f"--config={task.config_path}", "--model=Dr-BERT/DrBERT-7GB", "--offline", offline])
+        args = script_arguments.parse_args()
+        assert (args.model, args.model_name) == ("Dr-BERT/DrBERT-7GB", str(copy))
+
+
+def test_copies_of_the_real_repository_are_in_its_models():
+    assert model_store.local_copy("Dr-BERT/DrBERT-7GB") == str(REPO / "models" / "pretrained" / "Dr-BERT" / "DrBERT-7GB")

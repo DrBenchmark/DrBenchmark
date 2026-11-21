@@ -9,7 +9,7 @@ import sys
 
 import pytest
 
-from helpers import ALL_TASKS, RECIPES, REPO, relative_path
+from helpers import ALL_TASKS, RECIPES, REPO, relative_path, use_stores
 
 from drbenchmark.train import arguments as script_arguments, run as run_module
 
@@ -89,6 +89,8 @@ def test_run_has_the_same_name_from_any_directory(task, launch, tmp_path, monkey
     """The command line of the launcher gives the same arguments, hence the same name to the run."""
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
+    # The runs of the repository are not looked at
+    use_stores(monkeypatch, tmp_path / "stores")
 
     def parse(cwd, launcher):
         directory, command_line = launch(task, cwd, launcher)
@@ -96,12 +98,18 @@ def test_run_has_the_same_name_from_any_directory(task, launch, tmp_path, monkey
         monkeypatch.setattr(sys, "argv", command_line)
         return script_arguments.parse_args()
 
+    def but_the_yaml_file(args):
+        """The launcher gives its YAML file from its own location: the path is the only argument that depends on how it is typed."""
+        return {name: value for name, value in vars(args).items() if name != "config"}
+
     (_, (cwd, launcher)), *others = ways_to_launch(task, elsewhere).items()
     reference = parse(cwd, launcher)
-    assert reference.config == task.config_arg
+    assert os.path.samefile(os.path.join(cwd, reference.config), task.config_path)
     assert (reference.seed, reference.epochs) == (3, 2)
 
     for description, (cwd, launcher) in others:
         args = parse(cwd, launcher)
-        assert args == reference, description
+        assert os.path.samefile(os.path.join(cwd, args.config), task.config_path), description
+        assert but_the_yaml_file(args) == but_the_yaml_file(reference), description
         assert run_module.create_run_name(args) == run_module.create_run_name(reference), description
+        assert run_module.get_run_path(args) == run_module.get_run_path(reference), description

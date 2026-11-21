@@ -10,7 +10,7 @@ The corpus is hosted on the HuggingFace Hub: [DrBenchmark/CLISTER](https://huggi
 |:---------|------:|-----------:|-----:|
 | `source` |   499 |        101 |  400 |
 
-The subset is downloaded automatically when `offline` is set to `False` in `config.yaml`. When it is set to `True`, which is the default value of the repository, it is read from `./data/local_hf_source/`: this directory is created by `python -m drbenchmark.corpus.cli download`, run from the root of the repository.
+The subset is saved in `corpora/clister/source/`, at the root of the repository, where the runs read it: by `python -m drbenchmark.corpus.cli download CLISTER`, or by the first run that reads it when `offline` is set to `False` in `config.yaml`. When it is set to `True`, which is the default value of the repository, nothing is downloaded: it has to be saved first.
 
 ## Run Training
 

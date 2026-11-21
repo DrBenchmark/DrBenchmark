@@ -5,9 +5,6 @@ gradient_accumulation_steps: 4
 batch_size: 4
 weight_decay: 0.01
 learning_rate: 1.0e-4
-output_dir: "../save_models/"
-run_dir: "../runs/"
-data_dir: "../data/"
 subset: "ner"
 fewshot: 1.0
 task: "deft2021-ner"

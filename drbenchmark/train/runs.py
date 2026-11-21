@@ -1,4 +1,4 @@
-"""The runs that were computed, read from their results: `recipes/<recipe>/runs/*.json`."""
+"""The runs that were computed, read from their results: `runs/<task>/*.json`."""
 
 import dataclasses
 import json
@@ -7,6 +7,7 @@ from glob import glob
 
 from .. import paths
 from ..metrics import registry
+from ..model.store import is_same, name_in_results
 
 
 # ---------------------------------------------------------------------------------------------
@@ -38,7 +39,6 @@ def read_run(path):
     with open(path, encoding="utf-8") as f:
         results = json.load(f)
     hyperparameters = results["hyperparameters"]
-    scripts_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(path))), "scripts")
 
     state = results.get("trainer_state") or {}
     validation = results.get("validation") or {}
@@ -51,15 +51,15 @@ def read_run(path):
     if results.get("model_name") is None:
         missing = "not kept (--keep_model false)"
     else:
-        # The run wrote the path from the directory of its script
-        model_dir = os.path.normpath(os.path.join(scripts_dir, results["model_name"]))
+        # The run wrote the path from the directory of its results
+        model_dir = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(path)), results["model_name"]))
         if not os.path.isfile(os.path.join(model_dir, "config.json")):
             model_dir, missing = None, "not here"
 
     return Run(
         path=path,
         task=hyperparameters["task"],
-        model=str(hyperparameters.get("hub_model_name") or hyperparameters["model_name"]),
+        model=name_in_results(hyperparameters),
         seed=hyperparameters["seed"],
         fewshot=hyperparameters.get("fewshot") if hyperparameters.get("fewshot") is not None else 1.0,
         hyperparameters=hyperparameters,
@@ -73,20 +73,14 @@ def read_run(path):
 
 
 def is_model(run, model):
-    """Whether a run is the one of a model, given by its name on the HuggingFace Hub or by its path.
-
-    A run in offline mode has the directory of the copy of its model, `models/<organisation>_<name>`
-    in lower case, and its name on the Hub when it was computed by the recent scripts.
-    """
-    path = str(run.hyperparameters.get("model_name") or "")
-    local_copy = os.path.basename(path.rstrip("/"))
-    return model in (run.hyperparameters.get("hub_model_name"), path) or local_copy == model.lower().replace("/", "_")
+    """Whether a run is the one of a model, given by its name on the HuggingFace Hub or by its path: see `model.store.is_same`."""
+    hyperparameters = run.hyperparameters
+    return is_same(model, (run.model, hyperparameters.get("model"), hyperparameters.get("hub_model_name"), hyperparameters.get("model_name")))
 
 
 def read_runs(task=None, model=None):
-    """The runs whose results are in `recipes/<recipe>/runs/`, sorted by task, model and seed."""
-    recipe = task.split("-")[0] if task else "*"
-    runs = [read_run(path) for path in sorted(glob(os.path.join(paths.RECIPES_DIR, recipe, "runs", "*.json")))]
+    """The runs whose results are in `runs/<task>/`, sorted by task, model and seed."""
+    runs = [read_run(path) for path in sorted(glob(os.path.join(paths.RUNS_DIR, task or "*", "*.json")))]
     runs = [run for run in runs if (task is None or run.task == task) and (model is None or is_model(run, model))]
     return sorted(runs, key=lambda run: (run.task, run.model, run.fewshot != 1.0, run.fewshot, run.seed))
 

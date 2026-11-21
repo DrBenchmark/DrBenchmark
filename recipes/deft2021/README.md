@@ -51,7 +51,7 @@ The corpus is hosted on the HuggingFace Hub: [DrBenchmark/DEFT2021](https://hugg
 | `ner`  | Task 1 - Named-Entity Recognition   | 2,153 |        793 | 1,766 |
 | `cls`  | Task 2 - Multi-label Classification |   118 |         49 |   108 |
 
-The subsets are downloaded automatically when `offline` is set to `False` in `config.yaml`. When it is set to `True`, which is the default value of the repository, they are read from `./data/local_hf_<subset>/`: these directories are created by `python -m drbenchmark.corpus.cli download`, run from the root of the repository.
+The subsets are saved in `corpora/deft2021/<subset>/`, at the root of the repository, where the runs read them: by `python -m drbenchmark.corpus.cli download DEFT2021`, or by the first run that reads them when `offline` is set to `False` in `config.yaml`. When it is set to `True`, which is the default value of the repository, nothing is downloaded: they have to be saved first.
 
 ## Run Training
 

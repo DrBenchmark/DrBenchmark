@@ -6,13 +6,13 @@ import what is slow to load (`torch`, `transformers`, `numpy`).
 """
 
 import os
-import sys
 import yaml
 import json
 import random
 import argparse
 
 from .. import paths
+from ..model.store import resolve
 from .run import ALREADY_COMPUTED, get_run_path, report_status
 
 
@@ -35,53 +35,8 @@ def str2bool(value):
     raise argparse.ArgumentTypeError(f"expected true or false, got '{value}'")
 
 
-def relative_path(path, start):
-    """`path` written from the directory `start`, with its final slash if it has one."""
-    relative = os.path.relpath(path, start)
-    return relative + '/' if path.endswith('/') else relative
-
-
 def is_in_repository(path):
-    return os.path.commonpath([os.path.realpath(path), paths.REPO_DIR]) == paths.REPO_DIR
-
-
-def move_to_scripts_dir(args_cli):
-    """Make the `scripts/` directory of the running recipe the current directory.
-
-    A recipe writes its paths from its `scripts/` directory: in its YAML file (`../runs/`),
-    and in its results (`../../../models/<model>`). They are kept as they are, so that
-    neither the name of a run, which is built from its arguments, nor the content of its
-    results depend on the directory the script is started from. The paths given on the
-    command line are relative to that directory: they are rewritten from `scripts/`.
-    """
-    scripts_dir = os.path.dirname(os.path.realpath(sys.argv[0]))
-    if os.path.dirname(os.path.dirname(scripts_dir)) != paths.RECIPES_DIR:
-        # Not started as the script of a recipe (`recipes/<recipe>/scripts/<script>.py`):
-        # the paths are left as they are, relative to the current directory
-        return
-    started_from_scripts_dir = os.path.samefile(os.getcwd(), scripts_dir)
-
-    # The YAML file of a recipe is always written from `scripts/` (`../yaml/pos.yaml`),
-    # whatever the way the launcher or the user spells its path
-    config = args_cli["config"]
-    if is_in_repository(config):
-        args_cli["config"] = relative_path(os.path.realpath(config), scripts_dir)
-    elif not os.path.isabs(config) and not started_from_scripts_dir:
-        args_cli["config"] = relative_path(config, scripts_dir)
-
-    if started_from_scripts_dir:
-        return
-
-    for name in ("output_dir", "run_dir", "data_dir"):
-        path = args_cli[name]
-        if path is not None and not os.path.isabs(path):
-            args_cli[name] = relative_path(path, scripts_dir)
-    # A model given by a relative path. A name of the HuggingFace Hub is not a path that exists.
-    model = args_cli["model_name"]
-    if model is not None and not os.path.isabs(model) and os.path.exists(model):
-        args_cli["model_name"] = relative_path(model, scripts_dir)
-
-    os.chdir(scripts_dir)
+    return os.path.commonpath([os.path.realpath(path), os.path.realpath(paths.REPO_DIR)]) == os.path.realpath(paths.REPO_DIR)
 
 
 def add_arguments(parser, but=()):
@@ -102,11 +57,11 @@ def add_arguments(parser, but=()):
     add("--model_name", type=str, required=False,
         help="HuggingFace Hub model name")
     add("--output_dir", type=str, required=False,
-        help="Path were the model will be saved")
+        help="Directory where the model of the run is kept (default: models/fine_tuned/<task>/, in the repository)")
     add("--run_dir", type=str, required=False,
-        help="Path were the run output will be saved")
+        help="Directory where the results of the run are written (default: runs/<task>/, in the repository)")
     add("--data_dir", type=str, required=False,
-        help="Path where the data are stored")
+        help="Directory of the corpora, where the one of the task is read in <corpus>/<subset>/ (default: corpora/, in the repository)")
     add("--seed", type=int, required=False,
         help="Seed to be used (between 0 and 2**32-1) in `transformers.set_seed` for reproducibility.")
     add("--epochs", type=int, required=False,
@@ -127,7 +82,7 @@ def add_arguments(parser, but=()):
     add("--fewshot", type=float, required=False,
         help="Percentage of the train subset used during training")
     add("--offline", type=str2bool, required=False, metavar="{true,false}",
-        help="Use the datasets and models saved locally instead of the HuggingFace Hub")
+        help="Do not use the network: the corpus and the model have to be saved already")
     add("--max_train_samples", type=int, required=False,
         help="For debugging purposes or quicker training, truncate the number of train examples to this value if set.")
     add("--max_val_samples", type=int, required=False,
@@ -180,9 +135,6 @@ def parse_args():
     # Load global config arguments
     args_global = yaml.safe_load(open(paths.CONFIG_FILE))
 
-    # From here, the current directory is the `scripts/` directory of the recipe
-    move_to_scripts_dir(args_cli)
-
     # Update args with local arguments (which contains great default for each task)
     args.update(args_local)
     # Overwrite local args with global arguments (which allow changing params for all tasks)
@@ -204,36 +156,32 @@ def parse_args():
     if args['max_train_samples'] is not None and (args['fewshot'] is not None and args['fewshot'] != 1.0):
         raise ValueError('Cannot use `max_train_samples` and `fewshot` at the same time. Please check local and global config files.')
 
-    args["output_dir"] = args["output_dir"].rstrip('/')
-
-    # Resolve path to model, it can be either hub, full path, rel path
-    m = args["model_name"]
-    # Name of the model on the HuggingFace Hub, when it is not given by a path
-    hub_model_name = None
-    # If path exists, no problem
-    if not os.path.exists(m):
-        # If path not exist, it's either a model from the hub model or a
-        #  path relative to the root of the repository, as `drbenchmark.train.cli` gives it,
-        #  while the current directory is `recipes/task/scripts`
-        # Try to fix the relative path
-        fixed_path = os.path.join('..', '..', '..', m)
-        if os.path.exists(fixed_path):
-            # Great it's a local path
-            m = fixed_path
-        else:
-            # Still do not exist, it must me a model from the hub
-            hub_model_name = m
-            if args['offline']:
-                # If online
-                model_name_clean = m.lower().replace('/', '_')
-                m = os.path.join('..', '..', '..', 'models', model_name_clean)
-    args['model_name'] = m
-    # Written in the results of the run, for the tools to know which model it is: in offline
-    # mode, `model_name` is the directory of its local copy, whose name is in lower case
-    args['hub_model_name'] = hub_model_name
-
     if args['subset'] in subset2task_detail:
         args['task'] += '_' + subset2task_detail[args['subset']]
+
+    # The directories of the run: the ones of the repository, unless they are given. A path of the
+    # command line is read from the current directory, and a path of a file from the directory of this file.
+    directories = {
+        "run_dir": os.path.join(paths.RUNS_DIR, args["task"]),
+        "output_dir": os.path.join(paths.FINE_TUNED_DIR, args["task"]),
+        "data_dir": paths.CORPORA_DIR,
+    }
+    files = {paths.CONFIG_FILE: args_global, args_cli["config"]: args_local}
+    for name, of_the_repository in directories.items():
+        if args_cli.get(name):
+            args[name] = os.path.abspath(args_cli[name])
+            continue
+        args[name] = of_the_repository
+        for file, values in files.items():
+            if values.get(name):
+                args[name] = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(file)), values[name]))
+                break
+
+    # The model: what names it, where it is read and its name on the HuggingFace Hub. See `model.store.resolve`
+    model = resolve(args["model_name"], args["offline"])
+    args['model'] = model.name
+    args['model_name'] = model.location
+    args['hub_model_name'] = model.hub_name
 
     if args["offline"]:
         os.environ["WANDB_DISABLED"] = "true"
@@ -251,11 +199,10 @@ def parse_args():
         # If a seed was provided: checl whether it was already computed
         if os.path.exists(get_run_path(args)):
             # If yes do nothing
-            print(f"This configuration was already computed (seed: {args['seed']}, model: {args['model_name']}).")
+            print(f"This configuration was already computed (seed: {args['seed']}, model: {args['model']}).")
             print(json.dumps(args))
             print("Exiting...")
             report_status(ALREADY_COMPUTED, get_run_path(args))
             exit(0)
-    # print(f">> Model path: >>{args['model_name']}<<")
 
     return argparse.Namespace(**args)

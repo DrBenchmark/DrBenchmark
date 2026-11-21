@@ -48,7 +48,7 @@ TASKS = registry.TASKS
 # The recipe that a new task is made from: it is not one of the benchmark
 TEMPLATE = RECIPES / "template"
 
-# The directories of `recipes/` with scripts, but the template: `common/`, the code they share, has none
+# The recipes of the benchmark: the directories of `recipes/` with scripts, but the template
 RECIPE_NAMES = sorted(path.name for path in RECIPES.iterdir() if (path / "scripts").is_dir() and path != TEMPLATE)
 
 # A `models.txt` with what is not a model: empty lines and comments, some after spaces. Its
@@ -114,7 +114,7 @@ class Task:
         return args
 
     def command(self, model):
-        """What is started in `scripts/` for the task: the program and its arguments, without the seed and the options."""
+        """What is started for the task: the program and its arguments, without the seed and the options."""
         return registry.command(self.name, str(model))
 
     def launcher_command(self, model, cwd=None):
@@ -140,8 +140,8 @@ def run_command(command, cwd, timeout=900):
 def copy_package(repository):
     """Make `repository` a directory where the commands of the package work as in the real one.
 
-    The package finds `reports/`, `recipes/` and `models.txt` from its own location: its copy
-    uses the ones of `repository`.
+    The package finds `recipes/`, `corpora/`, `runs/`, `models/`, `reports/` and `models.txt` from
+    its own location: its copy uses the ones of `repository`.
     """
     shutil.copytree(PACKAGE, repository / "drbenchmark", ignore=shutil.ignore_patterns("__pycache__"))
     (repository / "reports").mkdir()
@@ -167,13 +167,27 @@ def run_tool(tool, repository, *arguments, cwd):
     return python_m("drbenchmark.tools.cli", tool, *arguments, repository=repository, cwd=cwd, timeout=300)
 
 
+STORES = (("CORPORA_DIR", "corpora"), ("RUNS_DIR", "runs"), ("MODELS_DIR", "models"),
+          ("PRETRAINED_DIR", "models/pretrained"), ("FINE_TUNED_DIR", "models/fine_tuned"))
+
+
+def use_stores(monkeypatch, root):
+    """Make the package that is imported here read and write the corpora, the runs and the models in `root`.
+
+    The recipes and `config.yaml` stay the ones of the repository: a test neither reads what
+    the repository has of runs and models, nor writes there.
+    """
+    for name, relative in STORES:
+        monkeypatch.setattr(paths, name, os.path.join(str(root), *relative.split("/")))
+    return root
+
+
 def use_repository(monkeypatch, repository):
     """Make the package that is imported here read and write in `repository`, for the time of a test."""
     repository = str(repository)
     monkeypatch.setattr(paths, "REPO_DIR", repository)
-    for name, relative in (("RECIPES_DIR", "recipes"), ("MODELS_DIR", "models"), ("REPORTS_DIR", "reports"),
-                           ("MODELS_FILE", "models.txt"), ("CONFIG_FILE", "config.yaml")):
-        monkeypatch.setattr(paths, name, os.path.join(repository, relative))
+    for name, relative in (*STORES, ("RECIPES_DIR", "recipes"), ("REPORTS_DIR", "reports"), ("MODELS_FILE", "models.txt"), ("CONFIG_FILE", "config.yaml")):
+        monkeypatch.setattr(paths, name, os.path.join(repository, *relative.split("/")))
 
 
 def run_without_slurm(script, cwd, directory, task_id=0, last_task_id=None, run_python=False):
@@ -219,45 +233,52 @@ def read_json(path):
 
 
 class Runs:
-    """Results of runs in a directory that is laid out as `recipes/`."""
+    """Results of runs in a directory that is laid out as the repository: `runs/<task>/` and `models/fine_tuned/<task>/`."""
 
-    def __init__(self, recipes):
-        self.recipes = recipes
+    def __init__(self, repository):
+        self.repository = repository
+        self.directory = repository / "runs"
 
     def write(self, task="cas-pos", seed=0, validation=0.5, metric="f1", model="Some-Org/Some-Model", kept=True, fewshot=1.0,
               metrics=None, recent=True, offline=False):
         """Write the results of a run, and the model that it kept.
 
         `kept`: True when the model is there, False when it was removed since, None when
-        the run did not keep it. A run which is not `recent` was written by the scripts that
-        did not say which score of the validation set chose its checkpoint.
+        the run did not keep it. A run which is not `recent` was computed by the first scripts,
+        and moved since: its results do not say which score of the validation set chose its
+        checkpoint, and name its model as it was read, by its copy in lower case when it is `offline`.
         """
-        recipe = self.recipes / task.split("-")[0]
-        for name in ("runs", "scripts", "save_models"):
-            (recipe / name).mkdir(parents=True, exist_ok=True)
         name = f"DrBenchmark-{task}-{model.replace('/', '_')}-{seed}-{fewshot}"
+        (self.directory / task).mkdir(parents=True, exist_ok=True)
         if kept:
-            (recipe / "save_models" / f"{name}_best_model").mkdir()
-            (recipe / "save_models" / f"{name}_best_model" / "config.json").write_text("{}")
-        local_copy = f"../../../models/{model.lower().replace('/', '_')}"
+            self.model_dir_of(task, name).mkdir(parents=True)
+            (self.model_dir_of(task, name) / "config.json").write_text("{}")
+        if recent:
+            read = f"models/pretrained/{model}" if offline else model
+        else:
+            read = f"../../../models/{model.lower().replace('/', '_')}" if offline else model
         results = {
-            # A run writes the path from the directory of its script
-            "model_name": None if kept is None else f"../save_models/{name}_best_model",
+            # A run writes the path from the directory of its results
+            "model_name": None if kept is None else f"../../models/fine_tuned/{task}/{name}",
             "metrics": metrics or {"overall_f1": 0.75, "overall_accuracy": 0.875},
             "hyperparameters": {
                 "task": task, "seed": seed, "fewshot": fewshot, "max_position_embeddings": 512,
-                "model_name": local_copy if offline else model, "hub_model_name": model if recent else None,
+                "model": model, "model_name": read, "hub_model_name": model if recent else None,
             },
             "trainer_state": {"best_metric": validation, "log_history": [{f"eval_{metric}": validation, "epoch": 1.0}]},
         }
         if recent:
             results["validation"] = {"metric": metric, "score": validation}
-        path = recipe / "runs" / f"{name}.json"
+        path = self.directory / task / f"{name}.json"
         path.write_text(json.dumps(results))
         return path
 
+    def model_dir_of(self, task, name):
+        return self.repository / "models" / "fine_tuned" / task / name
+
     def model_dir(self, path):
-        return path.parent.parent / "save_models" / f"{path.stem}_best_model"
+        """Directory of the model that the run of some results kept."""
+        return self.model_dir_of(path.parent.name, path.stem)
 
 
 def close(first, second):

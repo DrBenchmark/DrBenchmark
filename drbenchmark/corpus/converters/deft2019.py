@@ -13,10 +13,21 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+"""DEFT-2019: a corpus of clinical cases annotated with four types of entities, whose access is restricted.
+
+It is not on the HuggingFace Hub: it is read from the files of its distribution, which have to be
+acquired first. `convert` gives the corpus with its three splits, in sentences. The validation set
+is taken from the training documents, always the same ones.
+
+    python -m drbenchmark.corpus.cli prepare DEFT2019 --from <directory of the distribution>
+
+The directory has `distribution-corpus.txt`, which says whether each document is in the training
+or in the test set, and `DEFT-cas-cliniques/`, with a text file and a BRAT annotation file for each document.
+"""
+
 import os
 import random
 from pathlib import Path
-from dataclasses import dataclass
 from typing import Dict, List
 
 import datasets
@@ -64,83 +75,30 @@ _LICENSE = "ddd"
 _LABELS_BASE = ['age', 'genre', 'issue', 'origine']
 
 
-@dataclass
-class DrBenchmarkConfig(datasets.BuilderConfig):
-    name: str = None
-    version: datasets.Version = None
-    description: str = None
-    schema: str = None
-    subset_id: str = None
+# The columns of the corpus: the words of a sentence, and their labels
+FEATURES = datasets.Features(
+    {
+        "id": datasets.Value("string"),
+        "document_id": datasets.Value("string"),
+        "tokens": datasets.Sequence(datasets.Value("string")),
+        "ner_tags": datasets.Sequence(
+            datasets.features.ClassLabel(
+                names=['O', 'B-age', 'I-age', 'B-genre', 'I-genre', 'B-issue', 'I-issue', 'B-origine', 'I-origine'],
+            )
+        ),
+    }
+)
+
+# The files of the distribution that are read
+DISTRIBUTION = 'distribution-corpus.txt'
+ANNOTATIONS = "DEFT-cas-cliniques"
 
 
-class DEFT2019(datasets.GeneratorBasedBuilder):
+class Reader:
+    """What reads the files of the distribution: the code of the loading script that the corpus had for `datasets`.
 
-    SOURCE_VERSION = datasets.Version("1.0.0")
-
-    BUILDER_CONFIGS = []
-
-    BUILDER_CONFIGS.append(
-        DrBenchmarkConfig(
-            name="DEFT_2019",
-            version=SOURCE_VERSION,
-            description="DEFT 2019",
-            schema="source"
-        )
-    )
-
-    def _info(self) -> datasets.DatasetInfo:
-
-        return datasets.DatasetInfo(
-            description=_DESCRIPTION,
-            features=datasets.Features(
-                {
-                    "id": datasets.Value("string"),
-                    "document_id": datasets.Value("string"),
-                    "tokens": datasets.Sequence(datasets.Value("string")),
-                    "ner_tags": datasets.Sequence(
-                        datasets.features.ClassLabel(
-                            names=['O', 'B-age', 'I-age', 'B-genre', 'I-genre', 'B-issue', 'I-issue', 'B-origine', 'I-origine'],
-                        )
-                    ),
-                }
-            ),
-            supervised_keys=None,
-            homepage=_HOMEPAGE,
-            citation=_CITATION,
-            license=_LICENSE,
-        )
-
-    def _split_generators(self, dl_manager):
-
-        if self.config.data_dir is None:
-            raise ValueError("This is a local dataset. Please pass the data_dir kwarg to load_dataset.")
-
-        else:
-            data_dir = self.config.data_dir
-
-        return [
-            datasets.SplitGenerator(
-                name=datasets.Split.TRAIN,
-                gen_kwargs={
-                    "data_dir": data_dir,
-                    "split": "train",
-                },
-            ),
-            datasets.SplitGenerator(
-                name=datasets.Split.VALIDATION,
-                gen_kwargs={
-                    "data_dir": data_dir,
-                    "split": "validation",
-                },
-            ),
-            datasets.SplitGenerator(
-                name=datasets.Split.TEST,
-                gen_kwargs={
-                    "data_dir": data_dir,
-                    "split": "test",
-                },
-            ),
-        ]
+    `datasets` does not run loading scripts any more: the code is called by `convert`, and is otherwise unchanged.
+    """
 
     def remove_prefix(self, a: str, prefix: str) -> str:
         if a.startswith(prefix):
@@ -522,7 +480,7 @@ class DEFT2019(datasets.GeneratorBasedBuilder):
 
         key = 0
 
-        with open(os.path.join(data_dir, 'distribution-corpus.txt')) as f_dist:
+        with open(os.path.join(data_dir, DISTRIBUTION)) as f_dist:
 
             distribution = [line.strip() for line in f_dist.readlines()]
 
@@ -534,7 +492,7 @@ class DEFT2019(datasets.GeneratorBasedBuilder):
             train, validation = np.split(train, [int(len(train) * 0.7096)])
             test = [raw.split('\t')[0] for raw in distribution if len(raw.split('\t')) == 4 and raw.split('\t')[1] == 'test 2019']
 
-            ann_path = Path(data_dir) / "DEFT-cas-cliniques"
+            ann_path = Path(data_dir) / ANNOTATIONS
 
             for guid, txt_file in enumerate(sorted(ann_path.glob("*.txt"))):
                 brat_example = self.parse_brat_file(txt_file, parse_notes=True)
@@ -570,3 +528,15 @@ class DEFT2019(datasets.GeneratorBasedBuilder):
             for r in all_res:
                 if r["document_id"] + '.txt' in allowed_ids:
                     yield r["id"], r
+
+
+def convert(data_dir):
+    """The corpus, from the directory of its distribution: its three splits."""
+    for name in (DISTRIBUTION, ANNOTATIONS):
+        if not os.path.exists(os.path.join(data_dir, name)):
+            raise FileNotFoundError(f"{os.path.join(data_dir, name)} does not exist: the directory of the corpus has {DISTRIBUTION} and {ANNOTATIONS}/")
+    reader = Reader()
+    return datasets.DatasetDict({
+        split: datasets.Dataset.from_list([example for _, example in reader._generate_examples(data_dir, split)], features=FEATURES)
+        for split in ("train", "validation", "test")
+    })

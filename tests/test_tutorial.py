@@ -13,7 +13,8 @@ import sys
 
 import pytest
 
-from helpers import RECIPES, REPO, TASKS, Task, copy_package, python_m, read_json, run_command
+import synthetic
+from helpers import RECIPES, REPO, TASKS, Task, copy_package, python_m, read_json, run_command, use_stores
 
 from drbenchmark import protocol
 from drbenchmark.train import arguments as script_arguments, run as run_module
@@ -26,7 +27,7 @@ TRAINING = ["python", "-m", "drbenchmark.train.cli", "--tasks", TASK, "--models"
 # What follows the tasks and the model in this command: the options of the runs
 OPTIONS = TRAINING[7:]
 # The runs of the tutorial, by seed: their names are built from the arguments of this command
-RUNS = ["DrBenchmark-quaero-ner_medline-3af4cf7540034bff", "DrBenchmark-quaero-ner_medline-e5de16c4954b4c11"]
+RUNS = ["DrBenchmark-quaero-ner_medline-988fab3d3f682c77", "DrBenchmark-quaero-ner_medline-21c0011d339ba72a"]
 # Where the tutorial says that the repository is, in the outputs that have its path
 REPOSITORY = "/path/to/DrBenchmark"
 # What is typed for each output that the tutorial shows: `python -m <module>`, and the tool for the command of the tools
@@ -121,14 +122,15 @@ def test_tutorial_says_what_the_repository_has():
     assert f"with {sizes[1]} titles to train on" in text and f"{sizes[2]} examples of the test set" in text
 
 
-def test_runs_of_the_tutorial_have_the_names_it_shows(monkeypatch):
+def test_runs_of_the_tutorial_have_the_names_it_shows(monkeypatch, tmp_path):
     """The name of a run is built from its arguments: the ones of the tutorial name the runs that it shows.
 
     `max_position_embeddings` is given with the value of `config.yaml` that the tutorial was typed
-    with, for the test not to depend on that file.
+    with, for the test not to depend on that file, nor on the runs that the repository has.
     """
     task = Task(TASK)
-    monkeypatch.chdir(task.scripts_dir)
+    use_stores(monkeypatch, tmp_path)
+    monkeypatch.chdir(tmp_path)
     # What the command starts for the task, without the seed: with one, a run that exists stops the script
     monkeypatch.setattr(sys, "argv", [*task.command(MODEL)[1:], *OPTIONS, "--max_position_embeddings", "512"])
     arguments = vars(script_arguments.parse_args())
@@ -137,14 +139,17 @@ def test_runs_of_the_tutorial_have_the_names_it_shows(monkeypatch):
     text = tutorial()
     assert set(re.findall(r"DrBenchmark-quaero-ner_medline-[0-9a-f]{16}", text)) == set(RUNS)
     # The results and the model of the first run, then what the tools say of each run
-    assert f"`recipes/quaero/runs/{RUNS[0]}.json`" in text and f"`recipes/quaero/save_models/{RUNS[0]}_best_model/`" in text
-    assert f"Run: {REPOSITORY}/recipes/quaero/runs/{RUNS[0]}.json\nTask {TASK}, model {MODEL}, seed 0 (other seeds: 1)\n" in text
-    assert f"{REPOSITORY}/recipes/quaero/save_models/{RUNS[1]}_best_model  445.3 MB  ({TASK}, {MODEL}, seed 1)\n" in text
+    assert f"`runs/{TASK}/{RUNS[0]}.json`" in text and f"`models/fine_tuned/{TASK}/{RUNS[0]}/`" in text
+    assert f"Run: {REPOSITORY}/runs/{TASK}/{RUNS[0]}.json\nTask {TASK}, model {MODEL}, seed 0 (other seeds: 1)\n" in text
+    assert f"{REPOSITORY}/models/fine_tuned/{TASK}/{RUNS[1]}  445.3 MB  ({TASK}, {MODEL}, seed 1)\n" in text
+    # The same runs with and without the network: the tutorial is typed with it, the benchmark is run without it
+    monkeypatch.setattr(sys, "argv", [*task.command(MODEL)[1:], "--offline", "true", *OPTIONS[2:], "--max_position_embeddings", "512"])
+    assert [run_module.create_run_name({**vars(script_arguments.parse_args()), "seed": seed}) for seed in (0, 1)] == RUNS
     # The removal of the runs: the models that the tool finds from the results, then the results
     removal = blocks()[-1][1].splitlines()
     assert removal == [
         f"python -m drbenchmark.tools.cli remove-kept-models --task {TASK} --model {MODEL} --all --remove",
-        "rm " + " ".join(f"recipes/quaero/runs/{run}.json" for run in RUNS),
+        "rm " + " ".join(f"runs/{TASK}/{run}.json" for run in RUNS),
     ]
 
 
@@ -160,18 +165,15 @@ def test_commands_of_the_tutorial_print_what_it_shows(tiny_bert, synthetic_data,
     repository.mkdir()
     copy_package(repository)
     shutil.copy(REPO / "config.yaml", repository)
-    recipe = repository / "recipes" / "quaero"
-    # Neither the runs nor the data of this repository
-    shutil.copytree(RECIPES / "quaero", recipe, ignore=shutil.ignore_patterns("__pycache__", "logs", "runs", "save_models", "data"))
-    (recipe / "runs").mkdir()
-    # The data, where the task reads them in offline mode
-    shutil.copytree(synthetic_data / "quaero" / "local_hf_medline", recipe / "data" / "local_hf_medline")
+    shutil.copytree(RECIPES / "quaero", repository / "recipes" / "quaero", ignore=shutil.ignore_patterns("__pycache__"))
+    # The corpus of the task, where it is saved: neither the corpora nor the runs of this repository
+    shutil.copytree(synthetic.corpus_dir(synthetic_data, "quaero", "medline"), repository / "corpora" / "quaero" / "medline")
 
     def results():
-        return sorted(recipe.glob("runs/*.json"), key=lambda path: read_json(path)["hyperparameters"]["seed"])
+        return sorted((repository / "runs" / TASK).glob("*.json"), key=lambda path: read_json(path)["hyperparameters"]["seed"])
 
     def kept_models():
-        return sorted(path.name for path in recipe.glob("save_models/*_best_model"))
+        return sorted(path.name for path in (repository / "models" / "fine_tuned" / TASK).iterdir())
 
     def type_command(command):
         """Type a command of the tutorial for the tiny model, on the local data and for one epoch: the lines that it prints."""
@@ -210,7 +212,7 @@ def test_commands_of_the_tutorial_print_what_it_shows(tiny_bert, synthetic_data,
             expected = [line for line in expected if not line.startswith((" ", "["))]
             assert len(expected) >= 2 and [line for line in expected if shape(line) not in map(shape, printed)] == [], command
         # Each run that is computed writes its results and keeps its model: the first command computes one, the third one another
-        assert sorted(path.stem + "_best_model" for path in results()) == kept_models()
+        assert sorted(path.stem for path in results()) == kept_models()
         assert len(kept_models()) == (1 if number < 2 else 2), command
 
     # The scores that are collected: the two runs of the task, as the tutorial shows them

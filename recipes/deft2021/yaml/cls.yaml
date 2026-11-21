@@ -5,9 +5,6 @@ gradient_accumulation_steps: 12
 batch_size: 1
 weight_decay: 0.01
 learning_rate: 2.0e-5
-output_dir: "../save_models/"
-run_dir: "../runs/"
-data_dir: "../data/"
 subset: "cls"
 fewshot: 1.0
 task: "deft2021-cls"

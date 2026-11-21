@@ -10,7 +10,7 @@ import argparse
 
 from transformers import AutoTokenizer
 
-from ...corpus.store import load_benchmark_dataset
+from ...corpus.store import load_for_tool
 from ...model.store import local_model, models_to_evaluate
 from ... import paths
 
@@ -69,8 +69,8 @@ def arguments():
     parser.add_argument("--models", type=str, nargs='+', required=False, default=None,
                         help="Name or path of the models to analyse (default: the models of models.txt).")
     parser.add_argument("--offline", action="store_true",
-                        help="Read the models and the datasets where `python -m drbenchmark.model.cli download` and "
-                             "`python -m drbenchmark.corpus.cli download` save them, instead of the HuggingFace Hub.")
+                        help="Do not use the network: the models and the corpora have to be saved already "
+                             "(`python -m drbenchmark.model.cli download`, `python -m drbenchmark.corpus.cli download`).")
     return parser.parse_args()
 
 
@@ -93,7 +93,7 @@ def main():
             t_key = f"{task['model']}-{task['subset']}"
 
             if t_key not in test_sets:
-                test_sets[t_key] = load_benchmark_dataset(task['model'], task['subset'], args.offline, trust_remote_code=True)["test"]
+                test_sets[t_key] = load_for_tool(task['model'], task['subset'], args.offline)["test"]
 
             print(f">> {t_key}")
 

@@ -19,7 +19,7 @@ The corpus is hosted on the HuggingFace Hub: [DrBenchmark/PxCorpus](https://hugg
 |------:|-----------:|-----:|
 | 1,386 |        198 |  397 |
 
-The corpus is downloaded automatically when `offline` is set to `False` in `config.yaml`. When it is set to `True`, which is the default value of the repository, it is read from `./data/local_hf_None/`: this directory is created by `python -m drbenchmark.corpus.cli download`, run from the root of the repository.
+The corpus is saved in `corpora/pxcorpus/default/`, at the root of the repository, where the runs read it: by `python -m drbenchmark.corpus.cli download PxCorpus`, or by the first run that reads it when `offline` is set to `False` in `config.yaml`. When it is set to `True`, which is the default value of the repository, nothing is downloaded: it has to be saved first.
 
 ## Run Training
 

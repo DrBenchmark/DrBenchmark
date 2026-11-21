@@ -20,7 +20,7 @@ from drbenchmark.train import arguments as script_arguments, cli, run as run_mod
 MODEL = "some org/a model"  # with a space, to check that it is given as one argument
 
 # A run that the command started: its task, then the model, the subset when the script reads several,
-# and the options, in the directory of the script
+# and the options, in the directory that the command is run from
 Call = collections.namedtuple("Call", "task arguments directory")
 
 # A script that only records how it is started. It finds what it has to do for its task in a file:
@@ -30,11 +30,14 @@ import json, os, sys
 
 arguments = sys.argv[1:]
 given = {name: arguments[arguments.index(name) + 1] if name in arguments else None for name in ("--config", "--subset")}
+# The script is given by its path: the directory of its recipe names its corpus
+script = os.path.abspath(sys.argv[0])
+recipe = os.path.basename(os.path.dirname(os.path.dirname(script)))
 with open(%(tasks)r) as f:
-    task = json.load(f)["|".join([os.path.basename(os.path.dirname(os.getcwd())), os.path.basename(sys.argv[0]), str(given["--config"]), str(given["--subset"])])]
-# One line per call: the task, the program, the current directory, then each argument, all followed by a tab
+    task = json.load(f)["|".join([recipe, os.path.basename(script), os.path.basename(str(given["--config"])), str(given["--subset"])])]
+# One line per call: the task, the program, the script, the current directory, then each argument, all followed by a tab
 with open(%(calls)r, "a") as f:
-    f.write("\\t".join([task["name"], sys.executable, os.path.realpath(os.getcwd()), *arguments]) + "\\t\\n")
+    f.write("\\t".join([task["name"], sys.executable, script, os.path.realpath(os.getcwd()), *arguments]) + "\\t\\n")
 if task["already_computed"]:
     # As a recipe does when the results of its run exist
     with open(os.environ["DRBENCHMARK_RUN_STATUS"], "w") as f:
@@ -55,7 +58,8 @@ class FakeRepository:
     """
 
     def __init__(self, directory):
-        self.directory = directory
+        # As the package finds it from its own location
+        self.directory = directory.resolve()
         self.calls = directory / "calls.txt"
         self.tasks = directory / "tasks.json"
         directory.mkdir()
@@ -77,7 +81,7 @@ class FakeRepository:
             scripts_dir.mkdir(parents=True, exist_ok=True)
             (scripts_dir / task.script).write_text(FAKE_SCRIPT % {"tasks": str(self.tasks), "calls": str(self.calls)})
             # What the command gives to the script says which task it is
-            tasks["|".join([task.recipe, task.script, task.config_arg, str(task.cli_subset)])] = {
+            tasks["|".join([task.recipe, task.script, task.config_path.name, str(task.cli_subset)])] = {
                 "name": task_name, "exit_code": exit_code, "already_computed": task_name in already_computed,
             }
         self.tasks.write_text(json.dumps(tasks))
@@ -86,10 +90,15 @@ class FakeRepository:
         """Run the command of the copy of the package, from the root of the fake repository or from `cwd`."""
         return train(*arguments, cwd=self.directory if cwd is None else cwd, repository=self.directory)
 
+    def config_of(self, task_name):
+        """The YAML file of a task, as the command gives it to the script: by its path."""
+        task = Task(task_name)
+        return str(self.directory / "recipes" / task.recipe / "yaml" / task.config_path.name)
+
     def started(self):
-        """How the scripts were started, in the order they were: [(task, program, directory, arguments)]."""
+        """How the scripts were started, in the order they were: [(task, program, script, directory, arguments)]."""
         lines = [line.split("\t")[:-1] for line in self.calls.read_text().splitlines()]
-        return [(task, program, directory, arguments) for task, program, directory, *arguments in lines]
+        return [(task, program, script, directory, arguments) for task, program, script, directory, *arguments in lines]
 
     def recorded_calls(self):
         """The runs that were started, in the order they were.
@@ -98,11 +107,12 @@ class FakeRepository:
         a call has the model, the subset and what follows them, the seed and the options.
         """
         calls = []
-        for task_name, _, directory, arguments in self.started():
+        for task_name, _, script, directory, arguments in self.started():
             task = Task(task_name)
             subset = ["--subset", task.cli_subset] if task.cli_subset else []
             config, model, rest = arguments[:2], arguments[2:4], arguments[4:]
-            assert config == ["--config", os.path.join("..", "yaml", os.path.basename(task.config_arg))], arguments
+            assert script == str(self.scripts_dir(task_name) / task.script), script
+            assert config == ["--config", self.config_of(task_name)], arguments
             assert model[0] == "--model_name" and rest[:len(subset)] == subset, arguments
             calls.append(Call(task_name, [model[1], *subset[1:], *rest[len(subset):]], directory))
         return calls
@@ -144,12 +154,15 @@ def test_script_of_a_task_is_started_by_python_itself(fake_repository):
     completed = fake_repository.run("--tasks", "cas-pos", "e3c-ner_clinical", "--models", MODEL, "--epochs", "2")
     assert completed.returncode == 0, completed.stderr
 
-    # The program, its directory and its arguments: the YAML file of the task, the model, the subset, the seed and the options
+    # The program, the script by its path, the current directory, which stays the one of the command, and the arguments:
+    # the YAML file of the task by its path, the model, the subset, the seed and the options
+    repository = fake_repository.directory
     assert fake_repository.started() == [
-        ("cas-pos", sys.executable, os.path.realpath(fake_repository.scripts_dir("cas-pos")),
-         ["--config", os.path.join("..", "yaml", "pos.yaml"), "--model_name", MODEL, "--seed", "0", "--epochs", "2"]),
-        ("e3c-ner_clinical", sys.executable, os.path.realpath(fake_repository.scripts_dir("e3c-ner_clinical")),
-         ["--config", os.path.join("..", "yaml", "ner.yaml"), "--model_name", MODEL, "--subset", "French_clinical", "--seed", "0", "--epochs", "2"]),
+        ("cas-pos", sys.executable, str(repository / "recipes" / "cas" / "scripts" / "pos.py"), str(repository),
+         ["--config", str(repository / "recipes" / "cas" / "yaml" / "pos.yaml"), "--model_name", MODEL, "--seed", "0", "--epochs", "2"]),
+        ("e3c-ner_clinical", sys.executable, str(repository / "recipes" / "e3c" / "scripts" / "ner.py"), str(repository),
+         ["--config", str(repository / "recipes" / "e3c" / "yaml" / "ner.yaml"), "--model_name", MODEL, "--subset", "French_clinical", "--seed", "0",
+          "--epochs", "2"]),
     ]
     # The fake recipes have nothing but these scripts
     recipes = fake_repository.directory / "recipes"
@@ -404,22 +417,19 @@ def test_models_file_is_only_needed_without_models(fake_repository):
 
 
 def test_runs_from_any_directory(fake_repository, elsewhere):
-    """Each script is started in its `scripts/` directory, wherever the command is run from."""
+    """Each script is started by its path, with the path of its YAML file, in the directory the command is run from."""
     tasks = ["cas-pos", "e3c-ner_clinical"]
     fake_repository.create_scripts(dict.fromkeys(tasks, 0))
-    expected = [
-        Call("cas-pos", [MODEL, "--seed", "0"], os.path.realpath(fake_repository.scripts_dir("cas-pos"))),
-        Call(
-            "e3c-ner_clinical", [MODEL, "French_clinical", "--seed", "0"],
-            os.path.realpath(fake_repository.scripts_dir("e3c-ner_clinical")),
-        ),
-    ]
 
-    for cwd in (None, elsewhere, fake_repository.scripts_dir("cas-pos")):
+    for cwd in (fake_repository.directory, elsewhere, fake_repository.scripts_dir("cas-pos")):
         fake_repository.calls.write_text("")
         completed = fake_repository.run("--tasks", *tasks, "--models", MODEL, cwd=cwd)
         assert completed.returncode == 0, completed.stderr
-        assert fake_repository.recorded_calls() == expected, cwd
+        # `recorded_calls` checks the paths of the script and of its YAML file
+        assert fake_repository.recorded_calls() == [
+            Call("cas-pos", [MODEL, "--seed", "0"], os.path.realpath(cwd)),
+            Call("e3c-ner_clinical", [MODEL, "French_clinical", "--seed", "0"], os.path.realpath(cwd)),
+        ], cwd
 
 
 def test_models_file_of_the_repository_is_read(fake_repository, elsewhere):
@@ -438,54 +448,36 @@ def test_models_file_of_the_repository_is_read(fake_repository, elsewhere):
         assert fake_repository.models() == MODELS_OF_THE_FILE, cwd
 
 
-def test_local_model_typed_from_another_directory(fake_repository, elsewhere):
-    """A relative path is relative to the current directory: the recipes get it from the root of the repository."""
+@pytest.mark.parametrize("from_the_repository", [True, False])
+def test_models_are_given_as_they_are_typed(from_the_repository, fake_repository, elsewhere):
+    """A relative path is relative to the current directory: the scripts are started there, and look for the model there."""
+    cwd = fake_repository.directory if from_the_repository else elsewhere
     fake_repository.create_scripts({"cas-pos": 0})
-    (elsewhere / "my_model").mkdir()
+    (cwd / "my_model").mkdir()
 
-    completed = fake_repository.run(
-        "--tasks", "cas-pos", "--models", "my_model", "my_model/", "a_hub/model", str(elsewhere / "my_model"),
-        cwd=elsewhere,
-    )
+    typed = ["my_model", "./my_model/", "a_hub/model", str(cwd / "my_model")]
+    completed = fake_repository.run("--tasks", "cas-pos", "--models", *typed, cwd=cwd)
     assert completed.returncode == 0, completed.stderr
-    assert fake_repository.models() == [
-        # `script_arguments.parse_args` looks for a relative path from the root of the repository
-        os.path.join("..", "elsewhere", "my_model"),
-        os.path.join("..", "elsewhere", "my_model") + "/",
-        # A name of the HuggingFace Hub and an absolute path do not change
-        "a_hub/model",
-        str(elsewhere / "my_model"),
-    ]
-
-
-def test_local_model_typed_from_the_root_of_the_repository(fake_repository):
-    """From the root of the repository, the models are given as they are typed, as before."""
-    fake_repository.create_scripts({"cas-pos": 0})
-    (fake_repository.directory / "my_model").mkdir()
-
-    completed = fake_repository.run("--tasks", "cas-pos", "--models", "./my_model/", "my_model")
-    assert completed.returncode == 0, completed.stderr
-    assert fake_repository.models() == ["./my_model/", "my_model"]
+    assert fake_repository.models() == typed
+    assert {call.directory for call in fake_repository.recorded_calls()} == {os.path.realpath(cwd)}
 
 
 @pytest.fixture
 def small_repository(tmp_path, synthetic_data):
     """What the command needs to run the tasks of CAS for real, on the synthetic data.
 
-    The copy of the command runs the copy of the recipe, which reads its data and writes its
-    results in the directories of its YAML file, as in the repository.
+    The copy of the command runs the copy of the recipe, which reads its corpus and writes its
+    results and its models in the directories of the copy, as in the repository.
     """
     repository = tmp_path / "repository"
     recipe = repository / "recipes" / "cas"
     recipe.mkdir(parents=True)
     copy_package(repository)
     shutil.copy(REPO / "config.yaml", repository)
-    not_copied = shutil.ignore_patterns("__pycache__", "logs")
     for name in ("scripts", "yaml"):
-        shutil.copytree(RECIPES / "cas" / name, recipe / name, ignore=not_copied)
-    # Where the datasets are saved for the offline mode: `data/local_hf_<subset>/`
-    os.symlink(synthetic_data / "cas", recipe / "data")
-    (recipe / "runs").mkdir()
+        shutil.copytree(RECIPES / "cas" / name, recipe / name, ignore=shutil.ignore_patterns("__pycache__"))
+    # Where the corpora are saved: `corpora/<corpus>/<subset>/`
+    os.symlink(synthetic_data, repository / "corpora")
     return repository
 
 
@@ -498,7 +490,7 @@ def test_run_already_computed_is_not_computed_again(small_repository, tiny_bert,
         )
         assert completed.returncode == 0, (completed.stdout + completed.stderr)[-3000:]
         results = {}
-        for path in (small_repository / "recipes" / "cas" / "runs").glob("*.json"):
+        for path in (small_repository / "runs" / "cas-pos").glob("*.json"):
             results[read_json(path)["hyperparameters"]["seed"]] = path
         return completed, results
 
@@ -508,9 +500,20 @@ def test_run_already_computed_is_not_computed_again(small_repository, tiny_bert,
     assert "already computed" not in completed.stdout
     assert "INFO::2 run(s): 2 computed, 0 already computed, 0 failed" in completed.stderr
     for path in first.values():
-        hyperparameters = read_json(path)["hyperparameters"]
+        results = read_json(path)
+        hyperparameters = results["hyperparameters"]
         # The options of the command were given to the recipe
         assert (hyperparameters["epochs"], hyperparameters["offline"], hyperparameters["max_train_samples"]) == (1, True, 8)
+        # The directories of a run are the ones of the repository, which the results name from its root: they do not say where it is
+        assert {name: hyperparameters[name] for name in ("config", "run_dir", "output_dir", "data_dir")} == {
+            "config": "recipes/cas/yaml/pos.yaml", "run_dir": "runs/cas-pos", "output_dir": "models/fine_tuned/cas-pos", "data_dir": "corpora"}
+        # The model that the run kept has the name of the run: the results name it from their directory
+        assert results["model_name"] == f"../../models/fine_tuned/cas-pos/{path.stem}"
+        assert (small_repository / "models" / "fine_tuned" / "cas-pos" / path.stem / "config.json").is_file()
+    # Nothing else is written: neither in the recipe nor in the directory the command is run from
+    assert sorted(path.name for path in (small_repository / "recipes" / "cas").iterdir()) == ["scripts", "yaml"]
+    assert sorted(path.name for path in (small_repository / "models" / "fine_tuned" / "cas-pos").iterdir()) == sorted(path.stem for path in first.values())
+    assert list(elsewhere.iterdir()) == []
     written = {seed: path.stat().st_mtime_ns for seed, path in first.items()}
 
     completed, second = run("--nb-run", "3", *options)
@@ -523,5 +526,5 @@ def test_run_already_computed_is_not_computed_again(small_repository, tiny_bert,
 
     # With another value of an option, these are other runs
     completed, _ = run("--nb-run", "1", *options[:-1], "6")
-    assert len(list((small_repository / "recipes" / "cas" / "runs").glob("*.json"))) == 4
+    assert len(list((small_repository / "runs" / "cas-pos").glob("*.json"))) == 4
     assert "already computed" not in completed.stdout

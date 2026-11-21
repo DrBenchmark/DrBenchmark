@@ -18,9 +18,8 @@ import types
 import pytest
 
 import synthetic
-from helpers import ALL_TASKS, RECIPES, REPO, Runs, Task, close, copy_package, environ_of, named, python_m, read_json, run_tool
+from helpers import ALL_TASKS, RECIPES, REPO, Runs, Task, close, copy_package, environ_of, named, python_m, read_json, run_tool, use_stores
 
-from drbenchmark import paths as package_paths
 from drbenchmark.train import run as run_module
 
 MODEL = "Some-Org/Some-Model"
@@ -105,10 +104,11 @@ def test_prediction_as_it_is_written_in_a_file(prediction, text, predict):
 
 @pytest.fixture
 def runs(predict, tmp_path, monkeypatch):
-    recipes = tmp_path / "recipes"
-    recipes.mkdir()
-    monkeypatch.setattr(package_paths, "RECIPES_DIR", str(recipes))
-    return Runs(recipes)
+    """The runs of a repository that only has the ones a test writes: in `runs/<task>/`, with their models in `models/fine_tuned/<task>/`."""
+    repository = tmp_path / "repository"
+    repository.mkdir()
+    use_stores(monkeypatch, repository)
+    return Runs(repository)
 
 
 def test_runs_are_read_in_their_results(runs, predict):
@@ -117,8 +117,9 @@ def test_runs_are_read_in_their_results(runs, predict):
     assert (run.task, run.model, run.seed, run.fewshot) == ("cas-pos", MODEL, 3, 1.0)
     assert (run.validation, run.validation_metric) == (0.25, "f1")
     assert run.path == str(path)
-    # The path that the run wrote is the one from the directory of its script
+    # The path that the run wrote is the one from the directory of its results
     assert run.model_dir == str(runs.model_dir(path)) and run.missing is None
+    assert read_json(path)["model_name"] == f"../../models/fine_tuned/cas-pos/{path.stem}"
 
 
 def test_score_of_the_validation_set_of_the_first_scripts(runs, predict):
@@ -143,11 +144,28 @@ def test_runs_are_sorted_and_filtered(runs, predict):
 
 @pytest.mark.parametrize("recent, offline", [(True, False), (True, True), (False, True), (False, False)])
 def test_model_of_a_run_is_found_by_its_name_on_the_hub(recent, offline, runs, predict):
-    """In offline mode a run has the copy of its model: the first scripts did not write its name."""
+    """A run names its model, wherever it read it: its runs are found by its name, with or without the network."""
     runs.write(recent=recent, offline=offline)
     runs.write(model="another/model", recent=recent, offline=offline)
-    assert len(predict.read_runs(model=MODEL)) == 1
-    assert len(predict.read_runs(model="some-org/some-model")) == (1 if offline else 0)
+    assert [run.model for run in predict.read_runs(model=MODEL)] == [MODEL]
+    assert [run.model for run in predict.read_runs(model="another/model")] == ["another/model"]
+    assert predict.read_runs(model="a-third/model") == []
+
+
+def test_model_of_a_run_is_found_by_the_path_of_its_copy(runs, predict):
+    """The copy that `drbenchmark.model.cli download` saved is the model: by its path too."""
+    runs.write()
+    runs.write(model="another/model")
+    copy = runs.repository / "models" / "pretrained" / "Some-Org" / "Some-Model"
+    copy.mkdir(parents=True)
+    (copy / "model.json").write_text(json.dumps({"name": MODEL, "revision": None}))
+    assert [run.model for run in predict.read_runs(model=str(copy))] == [MODEL]
+    # A directory that is not the copy of a model is the model of the runs that name it
+    other = runs.repository / "my_model"
+    other.mkdir()
+    assert predict.read_runs(model=str(other)) == []
+    runs.write(model=str(other), seed=5)
+    assert [run.seed for run in predict.read_runs(model=str(other))] == [5]
 
 
 def test_model_which_is_not_there(runs, predict):
@@ -222,8 +240,8 @@ def test_list_of_the_runs(runs, predict):
     assert len({line.index(MODEL) for line in lines[1:lines.index("")]}) == 1
 
     assert {line.split()[0] for line in predict.list_runs("cas-pos").splitlines()[1:4]} == {"cas-pos"}
-    assert predict.list_runs("essai-pos") == f"No run in {runs.recipes / 'essai' / 'runs'} for the task essai-pos."
-    assert predict.list_runs(model="x/y") == f"No run in {runs.recipes / '*' / 'runs'} for the model x/y."
+    assert predict.list_runs("essai-pos") == f"No run in {runs.directory / 'essai-pos'} for the task essai-pos."
+    assert predict.list_runs(model="x/y") == f"No run in {runs.directory / '*'} for the model x/y."
 
 
 def test_list_says_which_part_of_the_training_set_a_run_read(runs, predict):
@@ -258,7 +276,7 @@ def test_no_run_for_the_model(runs, predict):
     with pytest.raises(predict.PredictError) as error:
         predict.chosen_run("cas-pos", MODEL)
     assert str(error.value) == (
-        f"No run of cas-pos for {MODEL} in {runs.recipes / 'cas' / 'runs'}.\n"
+        f"No run of cas-pos for {MODEL} in {runs.directory / 'cas-pos'}.\n"
         "The models that have runs of this task: another/model\n"
         f"A run is computed with `python -m drbenchmark.train.cli --tasks cas-pos --models {MODEL}`."
     )
@@ -710,9 +728,7 @@ def test_scores_of_predictions(predict):
 
 def the_test_set(task, data):
     """The test set of a task, as its recipe reads it."""
-    from datasets import load_from_disk
-
-    return load_from_disk(str(data / task.recipe / f"local_hf_{task.subset}"))["test"]
+    return synthetic.test_set(data, task.recipe, task.subset)
 
 
 @pytest.mark.e2e
@@ -723,8 +739,9 @@ def test_prediction_is_the_one_of_the_run(task, run_recipe, tiny_bert, synthetic
     `drbenchmark.predict` loads the model that the run kept and reads the test set again: its
     predictions are the ones that the run wrote.
     """
-    result = run_recipe(task.name, tiny_bert).result
-    model = predict.load(model_dir=result["model_name"])
+    run = run_recipe(task.name, tiny_bert)
+    result = run.result
+    model = predict.load(model_dir=str(run.model_dir))
     predictions = model.predict(list(the_test_set(task, synthetic_data)))
     assert close(predictions, named(task, result["predictions"]["system_predictions"], model.labels))
 
@@ -733,9 +750,11 @@ def test_prediction_is_the_one_of_the_run(task, run_recipe, tiny_bert, synthetic
 @pytest.mark.parametrize("task", ALL_TASKS, ids=task_ids)
 def test_scores_of_the_test_set_are_the_ones_of_the_run(task, run_recipe, tiny_bert, synthetic_data, predict):
     """The test set of a task is annotated data: what is expected for its examples and their scores are the ones of the run."""
-    result = run_recipe(task.name, tiny_bert).result
-    model = predict.load(model_dir=result["model_name"])
-    read = predict.read_examples(str(synthetic_data / task.recipe / f"local_hf_{task.subset}"), model, annotated=True)
+    run = run_recipe(task.name, tiny_bert)
+    result = run.result
+    model = predict.load(model_dir=str(run.model_dir))
+    # The corpus of the task, where it is saved
+    read = predict.read_examples(str(synthetic.corpus_dir(synthetic_data, task.recipe, task.subset)), model, annotated=True)
     references, identifiers = predict.references_of(model, read)
     assert identifiers == result["predictions"]["identifiers"]
     assert close(references, named(task, result["predictions"]["real_labels"], model.labels))
@@ -749,8 +768,9 @@ def test_scores_of_the_test_set_are_the_ones_of_the_run(task, run_recipe, tiny_b
 @pytest.mark.parametrize("task_name", ["cas-pos", "cas-cls", "frenchmedmcqa-mcqa"])
 def test_prediction_is_the_one_of_the_run_with_the_tokenizer_of_drbert(task_name, run_recipe, tiny_drbert, synthetic_data, predict):
     task = Task(task_name)
-    result = run_recipe(task.name, tiny_drbert).result
-    model = predict.load(model_dir=result["model_name"])
+    run = run_recipe(task.name, tiny_drbert)
+    result = run.result
+    model = predict.load(model_dir=str(run.model_dir))
     predictions = model.predict(list(the_test_set(task, synthetic_data)))
     assert close(predictions, named(task, result["predictions"]["system_predictions"], model.labels))
 
@@ -759,8 +779,9 @@ def test_prediction_is_the_one_of_the_run_with_the_tokenizer_of_drbert(task_name
 def test_prediction_is_the_one_of_the_run_with_the_tokenizer_of_flaubert(run_recipe, tiny_flaubert, synthetic_data, predict):
     """The classification of a sentence: the tagging tasks do not write results with FlauBERT, a known defect."""
     task = Task("cas-cls")
-    result = run_recipe(task.name, tiny_flaubert).result
-    model = predict.load(model_dir=result["model_name"])
+    run = run_recipe(task.name, tiny_flaubert)
+    result = run.result
+    model = predict.load(model_dir=str(run.model_dir))
     assert "flaubert" in model.description["model"]
     predictions = model.predict(list(the_test_set(task, synthetic_data)))
     assert predictions == named(task, result["predictions"]["system_predictions"], model.labels)
@@ -771,8 +792,9 @@ def test_prediction_is_the_one_of_the_run_with_the_tokenizer_of_flaubert(run_rec
 def test_text_is_cut_as_when_the_model_was_trained(task_name, run_recipe, tiny_bert, synthetic_data, predict):
     """A text that is too long is cut at the length of the run, which is written with its model."""
     task = Task(task_name)
-    result = run_recipe(task.name, tiny_bert, "--max_position_embeddings", "6").result
-    model = predict.load(model_dir=result["model_name"])
+    run = run_recipe(task.name, tiny_bert, "--max_position_embeddings", "6")
+    result = run.result
+    model = predict.load(model_dir=str(run.model_dir))
     assert model.predictor.max_length == 6
     examples = list(the_test_set(task, synthetic_data))
     predictions = model.predict(examples)
@@ -833,10 +855,10 @@ def test_words_that_a_model_does_not_read_have_no_entity(predict, token_classifi
 def test_model_that_the_first_scripts_kept(task_name, named_classes, run_recipe, tiny_bert, synthetic_data, predict, tmp_path):
     """The first scripts saved a model without what describes it, and only the tagging models with the names of their classes."""
     task = Task(task_name)
-    result = run_recipe(task.name, tiny_bert).result
-    recent = predict.load(model_dir=result["model_name"])
+    run = run_recipe(task.name, tiny_bert)
+    recent = predict.load(model_dir=str(run.model_dir))
     kept = tmp_path / "kept_best_model"
-    shutil.copytree(result["model_name"], kept)
+    shutil.copytree(run.model_dir, kept)
     (kept / "drbenchmark.json").unlink()
     (kept / "README.md").unlink()
     if task.kind not in ("pos", "ner"):
@@ -871,12 +893,10 @@ def trained_repository(tmp_path_factory, synthetic_data, tiny_bert):
     copy_package(repository)
     for name in ("config.yaml", "predict_demo.ipynb"):
         shutil.copy(REPO / name, repository)
-    not_copied = shutil.ignore_patterns("__pycache__", "logs")
     for name in ("scripts", "yaml"):
-        shutil.copytree(RECIPES / "cas" / name, recipe / name, ignore=not_copied)
-    # Where the datasets are saved for the offline mode: `data/local_hf_<subset>/`
-    os.symlink(synthetic_data / "cas", recipe / "data")
-    (recipe / "runs").mkdir()
+        shutil.copytree(RECIPES / "cas" / name, recipe / name, ignore=shutil.ignore_patterns("__pycache__"))
+    # Where the corpora are saved: `corpora/<corpus>/<subset>/`
+    os.symlink(synthetic_data, repository / "corpora")
 
     completed = python_m(
         "drbenchmark.train.cli", "--tasks", "cas-pos", "cas-cls", "--models", tiny_bert, "--nb-run", "2", "--epochs", "1", "--offline", "true",
@@ -896,8 +916,9 @@ def run_predict(repository, *arguments, cwd=None, stdin=None):
 
 def runs_of(repository, task_name):
     """The results of the runs of a task: {seed: results}."""
-    results = [read_json(path) for path in (repository / "recipes" / "cas" / "runs").glob("*.json")]
-    return {result["hyperparameters"]["seed"]: result for result in results if result["hyperparameters"]["task"] == task_name}
+    results = [read_json(path) for path in (repository / "runs" / task_name).glob("*.json")]
+    assert all(result["hyperparameters"]["task"] == task_name for result in results)
+    return {result["hyperparameters"]["seed"]: result for result in results}
 
 
 def taken_run(repository, task_name):
@@ -1058,7 +1079,9 @@ def test_annotated_table_and_saved_dataset_are_scored(trained_repository, tiny_b
     annotated = tmp_path / "annotated.csv"
     write_table(annotated, [["tokens", "label"]] + [[" ".join(example["tokens"]), names[example["label"]]] for example in test])
 
-    for corpus in (annotated, synthetic_data / "cas" / "local_hf_cls"):
+    # A table, the corpus of the task where it is saved, and a dataset that `datasets` saved
+    saved = synthetic.corpus_dir(synthetic_data, "cas", "cls")
+    for corpus in (annotated, saved, saved / "dataset"):
         output = tmp_path / "compared.csv"
         completed = run_predict(
             trained_repository, "--task", "cas-cls", "--model", tiny_bert, "--evaluate", corpus, "--words", "--output", output, cwd=tmp_path)
@@ -1077,11 +1100,16 @@ def test_annotated_table_and_saved_dataset_are_scored(trained_repository, tiny_b
 
     # Another split of the saved dataset, and one that it does not have
     completed = run_predict(
-        trained_repository, "--task", "cas-cls", "--model", tiny_bert, "--evaluate", synthetic_data / "cas" / "local_hf_cls", "--split", "train")
+        trained_repository, "--task", "cas-cls", "--model", tiny_bert, "--evaluate", saved, "--split", "train")
     assert completed.stdout.splitlines()[0].startswith("12 examples of ")
     completed = run_predict(
-        trained_repository, "--task", "cas-cls", "--model", tiny_bert, "--input", synthetic_data / "cas" / "local_hf_cls", "--split", "dev")
+        trained_repository, "--task", "cas-cls", "--model", tiny_bert, "--input", saved, "--split", "dev")
     assert completed.returncode == 1 and "has no split dev: its splits are train, validation, test. Give one with --split." in completed.stderr
+    # A directory that has neither a corpus nor a dataset
+    completed = run_predict(trained_repository, "--task", "cas-cls", "--model", tiny_bert, "--input", saved.parent)
+    assert completed.returncode == 1 and "Traceback" not in completed.stderr
+    assert completed.stderr.splitlines()[-1] == (
+        f"{saved.parent} is neither a corpus that is saved (`corpora/<corpus>/<subset>/`) nor a dataset saved by `datasets`")
 
     # A class that the model does not have, and a corpus without any example
     write_table(annotated, [["tokens", "label"], ["une toux", "unknown"]])
@@ -1097,7 +1125,8 @@ def test_directory_of_a_kept_model_is_enough(trained_repository, tiny_bert, tmp_
     """A kept model that was moved: what the run wrote next to it says what it is."""
     run = runs_of(trained_repository, "cas-cls")[0]
     moved = tmp_path / "my-model"
-    shutil.copytree(trained_repository / "recipes" / "cas" / "scripts" / run["model_name"], moved)
+    # The results name the model from their directory
+    shutil.copytree(trained_repository / "runs" / "cas-cls" / run["model_name"], moved)
 
     completed = run_predict(trained_repository, "--model-dir", moved, "le patient présente une douleur", cwd=tmp_path)
     assert completed.returncode == 0, completed.stderr[-3000:]
@@ -1192,7 +1221,7 @@ def kept_models(tmp_path):
     repository = tmp_path / "repository"
     repository.mkdir()
     copy_package(repository)
-    runs = Runs(repository / "recipes")
+    runs = Runs(repository)
     paths = {
         "first": runs.write(seed=0, validation=0.5),
         "best": runs.write(seed=1, validation=0.75),
@@ -1234,7 +1263,7 @@ def test_models_that_are_not_taken_to_predict_are_removed(kept_models, tmp_path,
     assert all(path.is_file() for path in paths.values())
 
     # The model that `drbenchmark.predict` takes is the same one, and nothing else is to remove
-    monkeypatch.setattr(package_paths, "RECIPES_DIR", str(repository / "recipes"))
+    use_stores(monkeypatch, repository)
     assert predict.chosen_run("cas-pos", MODEL)[0].path == str(paths["best"])
     again = run_tool("remove-kept-models", repository, "--remove", cwd=tmp_path)
     assert again.stdout.splitlines() == ["No model to remove: 3 models stay."]
@@ -1243,11 +1272,11 @@ def test_models_that_are_not_taken_to_predict_are_removed(kept_models, tmp_path,
 def test_only_the_directories_that_the_runs_save_are_removed(kept_models, tmp_path):
     """Results that give another directory for their model, e.g. the model that was fine-tuned: it is left."""
     repository, runs, paths = kept_models
-    other = repository / "models" / "some-org_some-model"
+    other = repository / "models" / "pretrained" / "Some-Org" / "Some-Model"
     other.mkdir(parents=True)
     (other / "config.json").write_text("{}")
     results = read_json(paths["first"])
-    results["model_name"] = "../../../models/some-org_some-model"
+    results["model_name"] = "../../models/pretrained/Some-Org/Some-Model"
     paths["first"].write_text(json.dumps(results))
 
     completed = run_tool("remove-kept-models", repository, "--all", "--remove", cwd=tmp_path)

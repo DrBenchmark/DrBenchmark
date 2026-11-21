@@ -16,6 +16,7 @@ import yaml
 import synthetic
 from helpers import ALL_TASKS, PACKAGE, RECIPE_NAMES, RECIPES, REPO, TASKS, TEMPLATE, Task, copy_package, python_m, read_json, run_command, run_tool
 
+from drbenchmark.corpus import cli as corpus_cli, formats as corpus_formats
 from drbenchmark.metrics import registry as metrics_registry
 
 GUIDE = RECIPES / "ADDING_A_TASK.md"
@@ -35,15 +36,13 @@ def test_template_is_not_a_recipe_of_the_benchmark():
 
 def test_template_has_the_files_of_a_recipe():
     files = sorted(str(path.relative_to(TEMPLATE)) for path in TEMPLATE.rglob("*") if path.is_file() and "__pycache__" not in path.parts)
+    # Nothing else: the corpora, the runs and the models are in the directories of the repository
     written = ["README.md", "scripts/cls.py", "scripts/run_cls.sh", "yaml/cls.yaml"]
-    # The directories that the runs read and write in: git keeps them for the file that makes it ignore their content
-    kept = [f"{directory}/.gitignore" for directory in ("data", "runs", "save_models", "scripts/logs")]
-    assert files == sorted(written + kept)
-    reference = RECIPES / "cas"
-    assert all((TEMPLATE / name).read_bytes() == (reference / name).read_bytes() for name in kept)
+    assert files == written
     # The guide lists them
     guide = GUIDE.read_text(encoding="utf-8")
-    assert all(f"| `{name}`" in guide for name in written) and "| `data/`, `runs/`, `save_models/`" in guide
+    assert all(f"| `{name}`" in guide for name in written)
+    assert all(f"`{directory}/`" in guide for directory in ("corpora", "runs", "models")) and "save_models" not in guide and "local_hf" not in guide
 
 
 def test_script_of_the_template_starts_as_the_other_ones():
@@ -66,7 +65,6 @@ def test_yaml_file_of_the_template_has_the_keys_of_the_other_ones():
     reference = Task("cas-cls").config
     assert set(config) == set(reference)
     assert (config["task"], config["dataset"], config["subset"], config["fewshot"]) == ("mycorpus-cls", "DrBenchmark/MyCorpus", None, 1.0)
-    assert [config[name] for name in ("output_dir", "run_dir", "data_dir")] == [reference[name] for name in ("output_dir", "run_dir", "data_dir")]
 
 
 def test_launcher_of_the_template_is_the_one_of_a_recipe():
@@ -104,7 +102,7 @@ def test_guide_names_what_exists():
         "drbenchmark/task/registry.py": ["TASKS = {", "Script("],
         "drbenchmark/train/arguments.py": ["subset2task_detail = {"],
         "drbenchmark/metrics/registry.py": ["def kind_of("],
-        "drbenchmark/corpus/registry.py": ["CORPORA = ["],
+        "drbenchmark/corpus/registry.py": ["CORPORA = {", "def on_the_hub("],
         "tests/synthetic.py": ["def build_all("],
         "drbenchmark/tools/scores/build_excel_table_of_scores.py": ["order = [", "dataset2pretty = {"],
     }
@@ -129,7 +127,7 @@ def test_guide_adds_a_task_that_runs(tiny_bert, tmp_path):
     repository.mkdir()
     copy_package(repository)
     shutil.copy(REPO / "config.yaml", repository)
-    shutil.copytree(TEMPLATE, repository / "recipes" / "template", ignore=shutil.ignore_patterns("__pycache__", "logs"))
+    shutil.copytree(TEMPLATE, repository / "recipes" / "template", ignore=shutil.ignore_patterns("__pycache__"))
 
     # The recipe is a copy of the template
     copy, = [line for block in code_blocks("bash") for line in block.splitlines() if line.startswith("cp ")]
@@ -142,19 +140,31 @@ def test_guide_adds_a_task_that_runs(tiny_bert, tmp_path):
     assert tasks.count("TASKS = {\n") == 1
     table.write_text(tasks.replace("TASKS = {\n", "TASKS = {\n" + LINE_OF_THE_TABLE), encoding="utf-8")
 
-    # 4. The data, where the recipe reads them in offline mode: the synthetic dataset of the guide
+    # 4. The data: the synthetic dataset of the guide, in the three files that its command imports
     datasets = eval("{" + code_blocks("python")[2] + "}", vars(synthetic))
-    datasets["mycorpus"][None].save_to_disk(str(recipe / "data" / "local_hf_None"))
+    (import_corpus,) = [shlex.split(line) for line in code_blocks("bash")[1].splitlines()]
+    assert import_corpus[:4] == ["python", "-m", "drbenchmark.corpus.cli", "import"]
+    files = dict(zip(("train", "validation", "test"), ("train.csv", "dev.csv", "test.csv")))
+    assert all(import_corpus[import_corpus.index(f"--{split}") + 1] == file for split, file in files.items())
+    for split, file in files.items():
+        corpus_formats.write_table(str(repository / file), corpus_cli.readable(datasets["mycorpus"][None][split]), ["id", "text", "label"], ",")
+    completed = python_m(*import_corpus[2:], repository=repository)
+    assert completed.returncode == 0, completed.stderr[-3000:]
+    assert completed.stdout.splitlines() == [
+        f"mycorpus is saved in {repository}/corpora/mycorpus/default: 12 train, 6 validation, 6 test", "    label: 3 classes (first, second, third)"]
 
     # 5. The three commands, with a tiny model
-    train, collect, predict = [shlex.split(line) for line in code_blocks("bash")[1].splitlines()]
+    train, collect, predict = [shlex.split(line) for line in code_blocks("bash")[2].splitlines()]
     assert train[:3] == ["python", "-m", "drbenchmark.train.cli"] and predict[:3] == ["python", "-m", "drbenchmark.predict.cli"]
     assert collect == ["python", "-m", "drbenchmark.tools.cli", "collect-and-average-scores"]
     with_the_tiny_model = [str(tiny_bert) if argument == "Dr-BERT/DrBERT-7GB" else argument for argument in train[3:]]
     completed = python_m("drbenchmark.train.cli", *with_the_tiny_model, repository=repository)
     assert completed.returncode == 0, (completed.stdout + completed.stderr)[-3000:]
     assert "INFO::1 run(s): 1 computed, 0 already computed, 0 failed" in completed.stderr
-    (results,) = (recipe / "runs").glob("DrBenchmark-mycorpus-cls-*.json")
+    (results,) = (repository / "runs" / "mycorpus-cls").glob("DrBenchmark-mycorpus-cls-*.json")
+    assert (repository / "models" / "fine_tuned" / "mycorpus-cls" / results.stem / "config.json").is_file()
+    # The recipe has nothing but its files
+    assert sorted(path.name for path in recipe.iterdir()) == ["README.md", "scripts", "yaml"]
 
     completed = run_tool("collect-and-average-scores", repository, cwd=repository)
     assert completed.returncode == 0, completed.stderr[-3000:]
@@ -173,4 +183,4 @@ def test_guide_adds_a_task_that_runs(tiny_bert, tmp_path):
     # The launcher of the recipe does the same run: it is already computed
     completed = run_command(f"bash recipes/mycorpus/scripts/run_cls.sh {tiny_bert} --seed 0 --epochs 1", cwd=repository)
     assert completed.returncode == 0 and "This configuration was already computed" in completed.stdout
-    assert [path.name for path in (recipe / "runs").glob("*.json")] == [results.name]
+    assert [path.name for path in (repository / "runs" / "mycorpus-cls").glob("*.json")] == [results.name]

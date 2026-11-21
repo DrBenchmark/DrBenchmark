@@ -6,10 +6,10 @@ A sub-corpus of 717 files has been compiled for the 2019 edition of the DEFT (DÃ
 
 ## Data
 
-The access to the DEFT 2019 data is restricted: the corpus is not available on the HuggingFace Hub and has to be acquired first (see the [main README](../../README.md)). Once acquired, put the content of the `DEFT2021-cas-cliniques` archive directly in `./data/`:
+The access to the DEFT 2019 data is restricted: the corpus is not available on the HuggingFace Hub and has to be acquired first (see the [main README](../../README.md)). Once acquired, the content of the `DEFT2021-cas-cliniques` archive is in a directory of yours:
 
 ```plain
-> ./data/
+> <directory>/
     > DEFT-cas-cliniques
         > *.txt
         > *.ann
@@ -20,9 +20,13 @@ The access to the DEFT 2019 data is restricted: the corpus is not available on t
     > distribution-corpus.txt
 ```
 
-When `offline` is set to `False` in `config.yaml`, the corpus is read from these files by the local loading script `drbenchmark/corpus/converters/deft2019.py`. This script only uses `distribution-corpus.txt` (assignment of each file to the training or test set of DEFT 2019) and the BRAT files of `DEFT-cas-cliniques/`. The documents are split into sentences, and the validation set is randomly taken from the training documents.
+The corpus is prepared once from these files, and saved in `corpora/deft2019/default/`, at the root of the repository, where the runs read it, with or without the network:
 
-When `offline` is set to `True`, which is the default value of the repository, the recipe reads instead a dataset saved beforehand (with `save_to_disk`) in `./data/local_hf_None/`. Unlike for the other datasets, this directory is not created by `python -m drbenchmark.corpus.cli download`: DEFT 2019 is not one of the corpora that it saves.
+```bash
+python -m drbenchmark.corpus.cli prepare DEFT2019 --from <directory>
+```
+
+The files are read by [drbenchmark/corpus/converters/deft2019.py](../../drbenchmark/corpus/converters/deft2019.py), which only uses `distribution-corpus.txt` (assignment of each file to the training or test set of DEFT 2019) and the BRAT files of `DEFT-cas-cliniques/`. The documents are split into sentences, and the validation set is randomly taken from the training documents. `python -m drbenchmark.corpus.cli download` does not save DEFT 2019: it is not on the HuggingFace Hub.
 
 ## Run Training
 

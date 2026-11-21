@@ -13,7 +13,6 @@ import yaml
 from helpers import ALL_TASKS, PACKAGE, RECIPE_NAMES, RECIPES, REPO, TASKS, load_module
 
 from drbenchmark import protocol
-from drbenchmark.corpus import registry as corpus_registry
 
 
 def task_ids(task):
@@ -76,11 +75,10 @@ def test_training_script_uses_the_shared_code(task):
 @pytest.mark.parametrize("task", ALL_TASKS, ids=task_ids)
 def test_yaml_file(task):
     config = task.config
-    required = {
-        "epochs", "model_name", "batch_size", "weight_decay", "learning_rate",
-        "output_dir", "run_dir", "data_dir", "subset", "fewshot", "task", "dataset",
-    }
+    required = {"epochs", "model_name", "batch_size", "weight_decay", "learning_rate", "subset", "fewshot", "task", "dataset"}
     assert required <= set(config), required - set(config)
+    # The directories of a run are the ones of the repository: `runs/<task>/`, `models/fine_tuned/<task>/` and `corpora/`
+    assert not {"output_dir", "run_dir", "data_dir"} & set(config)
 
     assert config["task"].split("-")[0] == task.recipe
     # `arguments.parse_args` appends the subset to the name: e3c-ner -> e3c-ner_clinical
@@ -88,22 +86,19 @@ def test_yaml_file(task):
     assert config["dataset"].startswith("DrBenchmark/")
     assert config["dataset"].split("/")[1].lower() == task.recipe
     assert config["fewshot"] == 1.0
-    assert (config["output_dir"], config["run_dir"], config["data_dir"]) == ("../save_models/", "../runs/", "../data/")
 
 
-def test_datasets_saved_for_the_offline_mode():
-    """`python -m drbenchmark.corpus.cli download` saves every dataset the recipes read in offline mode.
+def test_recipes_only_have_their_scripts_and_their_yaml_files():
+    """Neither data, nor results, nor models: they are in the directories of the repository."""
+    for recipe in RECIPE_NAMES + ["template"]:
+        assert sorted(path.name for path in (RECIPES / recipe).iterdir() if not path.name.startswith(".")) == ["README.md", "scripts", "yaml"], recipe
+        assert not [path for path in (RECIPES / recipe / "scripts").iterdir() if path.is_dir() and path.name != "__pycache__"], recipe
 
-    DEFT-2019 is the exception: its access is restricted and it is not on the Hub.
-    """
-    saved = {(corpus.lower(), subset) for corpus, subset in corpus_registry.CORPORA}
-    read = {(task.recipe, task.subset) for task in ALL_TASKS}
-    assert read - saved == {("deft2019", None)}
-    assert saved <= read
 
-    datasets = {task.recipe: task.config["dataset"] for task in ALL_TASKS}
-    for corpus, _ in corpus_registry.CORPORA:
-        assert f"DrBenchmark/{corpus}" == datasets[corpus.lower()]
+@pytest.mark.parametrize("directory", ["corpora", "runs", "models", "reports", "logs"])
+def test_what_the_commands_write_is_not_in_the_repository_of_git(directory):
+    """The directories of the corpora, of the runs, of the models and of the reports are kept empty: git ignores what is written in them."""
+    assert (REPO / directory / ".gitignore").read_text().splitlines()[0] == "*"
 
 
 def names_of_tasks(text):

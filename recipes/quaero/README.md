@@ -48,7 +48,7 @@ This version differs from the original corpus on two points:
 - Nested entities are not kept: when several annotations overlap, only the longest one is used.
 - The EMEA documents are split into sentences, as some of them are longer than the maximum input length of the models. The MEDLINE titles are left as they are. The table above therefore counts sentences for `emea` and titles for `medline`.
 
-The subsets are downloaded automatically when `offline` is set to `False` in `config.yaml`. When it is set to `True`, which is the default value of the repository, they are read from `./data/local_hf_<subset>/`: these directories are created by `python -m drbenchmark.corpus.cli download`, run from the root of the repository.
+The subsets are saved in `corpora/quaero/<subset>/`, at the root of the repository, where the runs read them: by `python -m drbenchmark.corpus.cli download QUAERO`, or by the first run that reads them when `offline` is set to `False` in `config.yaml`. When it is set to `True`, which is the default value of the repository, nothing is downloaded: they have to be saved first.
 
 ## Run Training
 

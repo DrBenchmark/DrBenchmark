@@ -46,7 +46,7 @@ def arguments():
     parser.add_argument("--models", type=str, nargs='+', required=False, default=None,
                         help="Name or path of the models to analyse (default: the models of models.txt).")
     parser.add_argument("--offline", action="store_true",
-                        help="Read the models where `python -m drbenchmark.model.cli download` saves them, instead of the HuggingFace Hub.")
+                        help="Do not use the network: the models have to be saved already (`python -m drbenchmark.model.cli download`).")
     return parser.parse_args()
 
 

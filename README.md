@@ -28,9 +28,9 @@ python -m drbenchmark.train.cli --tasks all --nb-run 4
 
 **Note**: With conda, `conda env create -f environment.yml` creates the `DrBenchmark` environment and installs the dependencies of `requirements.txt` in it: it does what the two commands above do.
 
-**Note**: The access to **DEFT-2019** data is restricted. Once data is acquired, add files to `./recipes/deft2019/data/` (see [its README](./recipes/deft2019/README.md) for the expected layout).
+**Note**: The access to **DEFT-2019** data is restricted. Once data is acquired, `python -m drbenchmark.corpus.cli prepare DEFT2019 --from <directory of its files>` saves the corpus where the runs read it (see [its README](./recipes/deft2019/README.md) for the expected layout).
 
-**Note**: `offline` is set to `True` by default in `./config.yaml`: the datasets and the models are read from local copies, which have to be built first with `python -m drbenchmark.corpus.cli download` and `python -m drbenchmark.model.cli download`. The second one saves the models of `models.txt`, or the ones that are given, e.g. `python -m drbenchmark.model.cli download Dr-BERT/DrBERT-7GB`. This is the mode to use on an **offline machine / cluster**. To download the datasets and the models directly from the HuggingFace Hub instead, set `offline` to `False` in `./config.yaml`, or give `--offline false` to the command that trains.
+**Note**: `offline` is set to `True` by default in `./config.yaml`: nothing is downloaded, and the corpora and the models have to be saved first, with `python -m drbenchmark.corpus.cli download` and `python -m drbenchmark.model.cli download`, in `corpora/` and `models/pretrained/`. The second one saves the models of `models.txt`, or the ones that are given, e.g. `python -m drbenchmark.model.cli download Dr-BERT/DrBERT-7GB`. This is the mode to use on an **offline machine / cluster**. With `offline` set to `False` in `./config.yaml`, or `--offline false` given to the command that trains, a corpus that is not saved yet is downloaded from the HuggingFace Hub and saved, and a model that has no copy is read from the Hub. A run is the same one in both modes: it has the same name, and is not computed twice.
 
 **Note**: `requirements.txt` bounds each dependency below the next major release after the one the tests were run with, and the tests are also run with the lowest versions it allows. To install exactly the versions of a tested environment, which are listed in `constraints.txt`, use `pip install -r requirements.txt -c constraints.txt` (Python >= 3.12 is needed).
 
@@ -38,7 +38,7 @@ python -m drbenchmark.train.cli --tasks all --nb-run 4
 
 **Note**: `python -m drbenchmark.train.cli` starts the Python script of each task itself, with the Python that runs it: it needs neither bash nor the launchers of the recipes (`run*.sh`), which are shortcuts for a shell. Bash is only needed by these launchers and by the scripts for SLURM. The benchmark has not been tested on Windows.
 
-**Note**: The command gives each run its seed: 0 for the first run of a task for a model, 1 for the second one, and so on (`--seed` gives another seed to the first run). A run whose results already are in `recipes/<recipe>/runs/` is not computed again: the same command resumes a benchmark that was interrupted, and `--nb-run 4` after `--nb-run 2` only computes the two runs that are missing. Such a run is skipped at once: its script stops before it loads the libraries that train. Its last message says how many runs were computed, were already computed and failed. A launcher that is not given a seed draws one: the command does not take such a run for one of its own.
+**Note**: The command gives each run its seed: 0 for the first run of a task for a model, 1 for the second one, and so on (`--seed` gives another seed to the first run). A run whose results already are in `runs/<task>/` is not computed again: the same command resumes a benchmark that was interrupted, and `--nb-run 4` after `--nb-run 2` only computes the two runs that are missing. Such a run is skipped at once: its script stops before it loads the libraries that train. Its last message says how many runs were computed, were already computed and failed. A launcher that is not given a seed draws one: the command does not take such a run for one of its own.
 
 **Note**: The command accepts the options of the recipes and gives them to every run, e.g. `python -m drbenchmark.train.cli --tasks cas-pos --offline false --epochs 1 --fewshot 0.25`. They are listed by `python -m drbenchmark.train.cli --help`. A run with other options is another run, with its own results.
 
@@ -84,7 +84,7 @@ A task is a Python script and a YAML file in a recipe, with a line in the table 
 
 ## Using a trained model
 
-Each run keeps its best model in `recipes/<recipe>/save_models/`. `python -m drbenchmark.predict.cli` predicts with it on your own data: a sentence, a file or an annotated corpus.
+Each run keeps its best model in `models/fine_tuned/<task>/`. `python -m drbenchmark.predict.cli` predicts with it on your own data: a sentence, a file or an annotated corpus.
 
 ```bash
 # The runs, their scores and the models that they kept
@@ -119,7 +119,7 @@ Une [femme de 44 ans]/LIVB était hospitalisée pour une [toux sèche]/DISO .
 | Text file                         | all, without annotation               | One example per line. A tabulation between the texts of a task that reads several                                                             |
 | CoNLL file (`.conll`)             | the ones that label words (POS, NER)  | One word per line, an empty line after each sentence. With `--evaluate`, the label of a word at the end of its line                           |
 | CSV or TSV file (`.csv`, `.tsv`)  | the other ones                        | A first line that names the columns: the ones of the dataset of the task. With `--evaluate`, the column of the answer: the name of the class, the names of the labels separated by `\|`, the score, or the letters of the right answers |
-| Directory                         | all                                   | A dataset saved by `datasets` (`save_to_disk`) with the columns of the dataset of the task, e.g. a copy of `python -m drbenchmark.corpus.cli download`. `--split` chooses its split (`test` by default) |
+| Directory                         | all                                   | A corpus that is saved, `corpora/<corpus>/<subset>/`, or a dataset saved by `datasets` (`save_to_disk`), with the columns of the dataset of the task. `--split` chooses its split (`test` by default) |
 
 The predictions of `--input` are written on the standard output, or in the file of `--output`: in the CoNLL format for the tasks that label words (the word, then its label), in CSV for the other ones (the columns that were read, then `prediction`). `--evaluate` prints the scores of the task: the ones a run computes on its test set, for the whole corpus then for each class. With `--output`, it also writes its predictions, next to what was expected.
 

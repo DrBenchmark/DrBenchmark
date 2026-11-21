@@ -8,7 +8,7 @@ python -m drbenchmark.tools.cli collect-and-average-scores
 python -m drbenchmark.tools.cli collect-and-average-scores --help
 ```
 
-- They read and write in the repository, whose files they find from the location of the package (`recipes/<recipe>/runs/`, `reports/`, `models.txt`): from the root of the repository, or from any directory once the package is installed (`pip install -e .`).
+- They read and write in the repository, whose files they find from the location of the package (`runs/`, `models/`, `corpora/`, `reports/`, `models.txt`): from the root of the repository, or from any directory once the package is installed (`pip install -e .`).
 - A tool has the name of what it does. The tools are in three families: `scores/`, `runs/` and `analysis/`.
 - Every tool describes itself and its options with `--help`.
 - Their dependencies are in `requirements.txt` (`openpyxl`, `seaborn` and `python-liquid` are only used here).
@@ -24,6 +24,7 @@ python -m drbenchmark.tools.cli collect-and-average-scores --help
 | [plot-few-shot-scores](./scores/plot_few_shot_scores.py)                           | Draws the scores for each proportion of the training set                  | `reports/fewshot/<corpus>@<task>.pdf`                                                           |
 | [show-prediction-errors](./runs/show_prediction_errors.py)                     | Shows the test examples that a run got wrong, and the classes it confused | printed                                                                                       |
 | [remove-kept-models](./runs/remove_kept_models.py)                             | Removes models that the runs kept, to free disk space                     | printed                                                                                       |
+| [migrate-layout](./runs/migrate_layout.py)                                     | Moves the runs, the corpora and the models of the earlier layout          | `runs/`, `models/`, `corpora/`                                                                |
 | [probe-biases-with-mask-filling](./analysis/probe_biases_with_mask_filling.py)         | Lists the words the models predict about groups of patients               | `reports/bias.json`, `reports/bias.tex`                                                           |
 | [measure-vocabulary-overlap](./analysis/measure_vocabulary_overlap.py)             | Measures how much the vocabularies of the models overlap                  | `reports/matrix.txt`, `reports/matrix_Blues.png`                                                  |
 | [count-subwords-per-word](./analysis/count_subwords_per_word.py)                     | Counts the sub-word tokens per word of each dataset, for each model       | `reports/tokens.json`, LaTeX rows printed                                                       |
@@ -32,7 +33,7 @@ python -m drbenchmark.tools.cli collect-and-average-scores --help
 
 ## From the runs to the tables
 
-Each run of a recipe writes its results in `recipes/<recipe>/runs/DrBenchmark-<task name>-<hash>.json`. The tools below turn these files into the scores of the benchmark. `collect-and-average-scores` has to be run first for the tools that read the scores it collects: `check-number-of-runs`, the two tables and the figure. The other ones read the runs themselves.
+Each run of a task writes its results in `runs/<task>/DrBenchmark-<task>-<hash>.json`. The tools below turn these files into the scores of the benchmark. `collect-and-average-scores` has to be run first for the tools that read the scores it collects: `check-number-of-runs`, the two tables and the figure. The other ones read the runs themselves.
 
 ```bash
 python -m drbenchmark.tools.cli collect-and-average-scores    # reports/results.json
@@ -49,7 +50,7 @@ python -m drbenchmark.tools.cli report --nb-run 2 --csv > table.csv    # the tab
 
 ### collect-and-average-scores
 
-Reads every run of every recipe and writes:
+Reads every run of every task and writes:
 
 - `reports/results.json`: the scores of each run, by model, then by `<corpus>|<task>|<proportion of the training set>`, then by metric;
 - `reports/overall_averaged_metrics.json`: their averages, for the runs on the whole training set;
@@ -74,7 +75,7 @@ python -m drbenchmark.tools.cli collect-and-average-scores --ignore max_position
 
 The seed, the paths and the names of the model and of the task are not compared. Two computed values are: `effective_batch_size` (`batch_size` x `gradient_accumulation_steps`, so that 12 examples per batch and 12 accumulated batches of one example are the same training), and `updates_per_epoch`, the number of updates of the weights per epoch that the run really did, read in the state of its trainer when it has it.
 
-**A model has one name.** In offline mode a run only knows the local copy of its model, `../../../models/dr-bert_drbert-7gb`. The recent runs also have its name on the HuggingFace Hub (`hub_model_name`); for the other ones, it is looked for in `models.txt`, then in the recent runs. When it is not found, the name is rebuilt from the directory, in lower case.
+**A model has one name.** A run names the model that it fine-tuned, `model`: its name on the HuggingFace Hub, with or without the network, or the path of its directory. The first scripts did not: in offline mode their runs only have the copy of the model, whose name was in lower case, `../../../models/dr-bert_drbert-7gb`. Its name is then looked for in `models.txt`, then in the other runs; when it is not found, it is rebuilt from the directory, in lower case.
 
 **The versions that computed the runs.** A run writes the versions of Python and of the libraries it was computed with, the commit of the repository, and whether the scripts were changed since that commit. The versions that are not the same for every run are listed, with the number of runs of each one: the runs are averaged all the same. The first runs did not write them: their versions are `unknown`.
 
@@ -84,7 +85,7 @@ Prints the scores of `reports/results.json` that do not come from the expected n
 
 ### write-slurm-script-for-missing-runs
 
-Prints a script for SLURM with one job per missing run, for each task of the benchmark and each model of `models.txt` (`--models`), so that all of them have 4 runs (`--nb-run`) on the whole training set. The runs are read in `recipes/<recipe>/runs/`: `collect-and-average-scores` does not have to be run first. The script has to be submitted from the root of the repository.
+Prints a script for SLURM with one job per missing run, for each task of the benchmark and each model of `models.txt` (`--models`), so that all of them have 4 runs (`--nb-run`) on the whole training set. The runs are read in `runs/<task>/`: `collect-and-average-scores` does not have to be run first. The script has to be submitted from the root of the repository.
 
 A job is a run of the command that trains with its seed, e.g. `python -m drbenchmark.train.cli --tasks cas-cls --models Dr-BERT/DrBERT-7GB --nb-run 1 --seed 2`. The seeds are the first ones, from 0, that no run of the task for the model has: a run that this command computed is not asked for again, and a run whose seed was drawn by a launcher is counted as one of the runs. After `run_all_slurm.sh` or `run_all_jean_zay.sh`, submitting the same script again also computes the runs that are missing, but with one job for every run: this tool only writes the jobs of the missing ones.
 
@@ -109,11 +110,11 @@ Draws, for each task, the score of the models when they are trained on 25%, 50%,
 
 ### show-prediction-errors
 
-Shows what a run got wrong on the test set. The results of a run have its predictions, but neither the text of the examples nor, for some tasks, the names of the classes: the test set is read again (from the HuggingFace Hub, or from its local copy with `--offline`).
+Shows what a run got wrong on the test set. The results of a run have its predictions, but neither the text of the examples nor, for some tasks, the names of the classes: the test set is read again, where its corpus is saved (`corpora/`). A corpus that is not saved is downloaded first, unless `--offline` is given.
 
 ```bash
 python -m drbenchmark.tools.cli show-prediction-errors --task cas-pos --model Dr-BERT/DrBERT-7GB
-python -m drbenchmark.tools.cli show-prediction-errors --run recipes/cas/runs/DrBenchmark-cas-pos-8c05112b3a9ba5af.json
+python -m drbenchmark.tools.cli show-prediction-errors --run runs/cas-pos/DrBenchmark-cas-pos-9eeabbd198d738d8.json
 ```
 
 The run is the one of a task for a model on the whole training set, with the lowest seed or the one of `--seed`, or the one of a results file (`--run`). The tool prints:
@@ -125,7 +126,7 @@ A similarity score has no class: the examples are the ones whose predicted score
 
 ### remove-kept-models
 
-Removes models that the runs kept, to free disk space. Each run keeps its best model in `recipes/<recipe>/save_models/`: about 440 MB for a model of the size of BERT base. To predict for a task with a fine-tuned model, the command that predicts, `python -m drbenchmark.predict.cli`, takes one of them: the model of the run with the best score on the validation set, among the runs on the whole training set. `python -m drbenchmark.predict.cli --list` shows which one.
+Removes models that the runs kept, to free disk space. Each run keeps its best model in `models/fine_tuned/<task>/`, in a directory that has its name: about 440 MB for a model of the size of BERT base. To predict for a task with a fine-tuned model, the command that predicts, `python -m drbenchmark.predict.cli`, takes one of them: the model of the run with the best score on the validation set, among the runs on the whole training set. `python -m drbenchmark.predict.cli --list` shows which one.
 
 ```bash
 python -m drbenchmark.tools.cli remove-kept-models             # lists the models that are not taken to predict, and their size
@@ -135,11 +136,34 @@ python -m drbenchmark.tools.cli remove-kept-models --task cas-cls --all --remove
 
 Nothing is removed without `--remove`. `--task` and `--model` say which runs are concerned, and `--all` removes the models that are taken to predict too. The results of the runs are not touched: their scores and their predictions stay, and `python -m drbenchmark.predict.cli --list` shows that their model is not here. A run does not keep its model at all when it is given `--keep_model false`.
 
+### migrate-layout
+
+Moves what a repository of the earlier layout has to the places of the toolkit. Before the package `drbenchmark`, each recipe had its data, its results and its kept models:
+
+| Earlier layout                                     | Now                                              |
+|:---------------------------------------------------|:-------------------------------------------------|
+| `recipes/<recipe>/data/local_hf_<subset>/`         | `corpora/<corpus>/<subset>/`, with its manifest  |
+| `recipes/<recipe>/runs/<run>.json`                 | `runs/<task>/<run>.json`                         |
+| `recipes/<recipe>/save_models/<run>_best_model/`   | `models/fine_tuned/<task>/<run>/`                |
+| `models/<organisation>_<model>/`                   | `models/pretrained/<organisation>/<model>/`      |
+
+```bash
+python -m drbenchmark.tools.cli migrate-layout           # lists what would be moved
+python -m drbenchmark.tools.cli migrate-layout --move    # moves it
+```
+
+- **A run gets the name that it has now.** A run is named after what it computes: its task, its model, its seed and its hyper-parameters. Its earlier name also depended on where its files were and on the offline mode. With its new name, the command that trains finds it and does not compute it again. Its results say which model it fine-tuned (`model`) and where they were (`migrated_from`). Two runs that only differed by where they read their model, with and without the network, are the same run: the second one is left where it is.
+- **A copy of a model gets the name of the model back.** The copies had their names in lower case: the name is the one of `models.txt`, of a run, or the one the copy was loaded with. A copy whose name is not found, and the runs of this model, are left where they are, and listed: add the name to `models.txt` and run the tool again.
+- **The manifest of a corpus says what is known.** The earlier layout did not write where a dataset came from: its revision is not known.
+- The YAML file of a recipe of your own that still gives the three directories of the earlier layout (`output_dir`, `run_dir`, `data_dir`) loses these lines.
+
+Nothing is moved without `--move`, and nothing is replaced: what is already at its new place stays where it is.
+
 ## Analyses of the models and of the datasets
 
 These tools do not need any run. They read the models of `models.txt`, or the ones given with `--models` (names on the HuggingFace Hub, or paths), and the datasets of the benchmark but DEFT-2019.
 
-By default the models and the datasets are downloaded from the HuggingFace Hub. With `--offline`, they are read where `python -m drbenchmark.model.cli download` and `python -m drbenchmark.corpus.cli download` save them (`models/` and `recipes/<recipe>/data/`), as the recipes do in offline mode.
+A model is read from its copy when it has one, in `models/pretrained/`, and from the HuggingFace Hub otherwise. A corpus is read where it is saved, in `corpora/`: it is downloaded and saved first when it is not. With `--offline`, nothing is downloaded: the models and the corpora have to be saved already, by `python -m drbenchmark.model.cli download` and `python -m drbenchmark.corpus.cli download`, as for the runs in offline mode.
 
 ```bash
 python -m drbenchmark.tools.cli count-subwords-per-word --offline

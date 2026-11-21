@@ -7,6 +7,7 @@ sets are shortened.
 """
 
 import functools
+from pathlib import Path
 
 from datasets import ClassLabel, Dataset, DatasetDict, Features, Sequence, Value
 
@@ -163,7 +164,7 @@ def build_all():
     """Return every dataset used by the recipes, as {recipe: {subset: DatasetDict}}.
 
     The subset `None` stands for the datasets that have a single configuration: the
-    recipes read them from `local_hf_None/`.
+    recipes read them in the directory `default/` of their corpus.
     """
     return {
         "cas": cas_like(["O", "B_scope_neg", "I_scope_neg"], ["O", "B_xcope_inc", "I_xcope_inc"]),
@@ -236,12 +237,31 @@ def dataset_of(recipe, subset):
     return build_all()[recipe][None if subset in (None, "None") else subset]
 
 
-def save_all(root):
-    """Write every dataset where the recipes expect it in offline mode.
+def corpus_dir(root, recipe, subset):
+    """Where the corpus of a recipe is saved for a subset, in the directory of corpora `root`: `<root>/<recipe>/<subset>/`."""
+    from drbenchmark.corpus import store
 
-    The dataset of a recipe is saved in `<root>/<recipe>/local_hf_<subset>/`, so the
-    recipe has to be run with `--data_dir <root>/<recipe>`.
-    """
+    return Path(store.directory(recipe, None if subset in (None, "None") else subset, str(root)))
+
+
+def save(dataset, root, recipe, subset=None):
+    """Save a dataset as the corpus of a recipe, in the format that the runs read: with its manifest."""
+    from drbenchmark.corpus import store
+
+    path = corpus_dir(root, recipe, subset)
+    store.save(dataset, str(path), recipe, subset, {"type": "synthetic"})
+    return path
+
+
+def save_all(root):
+    """Save every dataset as a corpus in `root`, where the recipes read them with `--data_dir <root>`."""
     for recipe, subsets in build_all().items():
         for subset, dataset in subsets.items():
-            dataset.save_to_disk(str(root / recipe / f"local_hf_{subset}"))
+            save(dataset, root, recipe, subset)
+
+
+def test_set(root, recipe, subset):
+    """The test set of the corpus of a recipe that is saved in `root`."""
+    from datasets import load_from_disk
+
+    return load_from_disk(str(corpus_dir(root, recipe, subset) / "dataset"))["test"]

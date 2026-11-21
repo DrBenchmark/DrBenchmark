@@ -1,6 +1,6 @@
 """Show the examples of the test set that a run got wrong, and the classes that it confused.
 
-The results of a run (`recipes/<recipe>/runs/*.json`) have its predictions on the test set,
+The results of a run (`runs/<task>/*.json`) have its predictions on the test set,
 but not the text of the examples, and the classes of some tasks are numbers there. The test
 set is read again to show, for one run:
 
@@ -15,10 +15,11 @@ import os
 import sys
 import json
 import argparse
-from glob import glob
 from collections import Counter
 
-from ...corpus.store import label_names, load_benchmark_dataset
+from ...corpus.store import class_names as label_names, load_for_tool
+from ...model.store import name_in_results
+from ...train.runs import is_model, read_runs
 from ... import paths
 
 # The kinds of predictions that the recipes write, for each example of the test set:
@@ -45,7 +46,7 @@ def arguments():
     parser.add_argument("--run", type=str, required=False, default=None, metavar="PATH",
                         help="Results file of the run, instead of --task and --model.")
     parser.add_argument("--offline", action="store_true",
-                        help="Read the test set where `python -m drbenchmark.corpus.cli download` saves it, instead of the HuggingFace Hub.")
+                        help="Do not use the network: the corpus has to be saved already (`python -m drbenchmark.corpus.cli download`).")
     parser.add_argument("--max-confusions", type=int, required=False, default=20, metavar="N",
                         help="Number of confusions to show, the most frequent ones first (default: 20). All of them with 0.")
     parser.add_argument("--max-examples", type=int, required=False, default=20, metavar="N",
@@ -64,48 +65,28 @@ def read_results(path):
         return json.load(f)
 
 
-def is_model(hyperparameters, model):
-    """Whether a run is the one of a model, given by its name on the HuggingFace Hub or by its path.
-
-    A run in offline mode has the directory of the copy of its model, `models/<organisation>_<name>`
-    in lower case, and its name on the Hub when it was computed by the recent scripts.
-    """
-    path = str(hyperparameters.get("model_name") or "")
-    local_copy = os.path.basename(path.rstrip("/"))
-    return model in (hyperparameters.get("hub_model_name"), path) or local_copy == model.lower().replace("/", "_")
-
-
 def chosen_run(args):
     """Path and results of the run that is asked for, and the seeds of the other runs it was chosen among."""
     if args.run is not None:
         return args.run, read_results(args.run), []
 
-    directory = os.path.join(paths.RECIPES_DIR, args.task.split("-")[0], "runs")
     # The runs of the task on the whole training set
-    runs = [(path, read_results(path)) for path in sorted(glob(os.path.join(directory, "*.json")))]
-    runs = [
-        (path, results) for path, results in runs
-        if results["hyperparameters"].get("task") == args.task and results["hyperparameters"].get("fewshot", 1.0) == 1.0
-    ]
-    of_the_model = sorted(
-        ((path, results) for path, results in runs if is_model(results["hyperparameters"], args.model)),
-        key=lambda run: run[1]["hyperparameters"]["seed"],
-    )
+    runs = [run for run in read_runs(args.task) if run.fewshot == 1.0]
+    of_the_model = sorted((run for run in runs if is_model(run, args.model)), key=lambda run: run.seed)
     if not of_the_model:
-        models = sorted({str(results["hyperparameters"].get("hub_model_name") or results["hyperparameters"]["model_name"])
-                         for _, results in runs})
-        sys.exit(f"No run of {args.task} for {args.model} in {directory}.\n"
+        models = sorted({run.model for run in runs})
+        sys.exit(f"No run of {args.task} for {args.model} in {os.path.join(paths.RUNS_DIR, args.task)}.\n"
                  + ("The models that have runs of this task: " + ", ".join(models) if models else "No model has a run of this task."))
 
-    seeds = [results["hyperparameters"]["seed"] for _, results in of_the_model]
+    seeds = [run.seed for run in of_the_model]
     if args.seed is None:
-        path, results = of_the_model[0]
+        run = of_the_model[0]
     elif args.seed in seeds:
-        path, results = of_the_model[seeds.index(args.seed)]
+        run = of_the_model[seeds.index(args.seed)]
     else:
         sys.exit(f"No run of {args.task} for {args.model} has the seed {args.seed}: the seeds of its runs are "
                  + ", ".join(str(seed) for seed in seeds) + ".")
-    return path, results, [seed for seed in seeds if seed != results["hyperparameters"]["seed"]]
+    return run.path, read_results(run.path), [seed for seed in seeds if seed != run.seed]
 
 
 def kind_of(references):
@@ -144,9 +125,8 @@ def names_of_classes(test, kind, references):
     They are the ones of the column of the test set that has the references of the run.
     """
     for column, feature in test.features.items():
-        try:
-            names = label_names(feature)
-        except AttributeError:
+        names = label_names(feature)
+        if names is None:
             # A column of texts or of numbers
             continue
         if kind == CLASSES and hasattr(feature, "names") and list(test[column])[:len(references)] == references:
@@ -223,13 +203,13 @@ def main():
     if not references:
         sys.exit(f"{path} has no prediction.")
 
-    test = load_benchmark_dataset(hyperparameters["dataset"], hyperparameters["subset"], args.offline)["test"]
+    test = load_for_tool(hyperparameters["dataset"], hyperparameters["subset"], args.offline)["test"]
     examples, id_column = examples_of(test, predictions["identifiers"], len(references))
     kind = kind_of(references)
     names = names_of_classes(test, kind, references) if kind in (CLASSES, LABEL_SETS) else None
     described = errors_of(kind, references, predicted, names)
 
-    model = hyperparameters.get("hub_model_name") or hyperparameters["model_name"]
+    model = name_in_results(hyperparameters)
     print(f"Run: {path}")
     print(f"Task {hyperparameters['task']}, model {model}, seed {hyperparameters['seed']}"
           + (f" (other seeds: {', '.join(str(seed) for seed in other_seeds)})" if other_seeds else ""))

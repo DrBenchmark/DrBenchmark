@@ -13,7 +13,7 @@ The corpus is hosted on the HuggingFace Hub: [DrBenchmark/CAS](https://huggingfa
 | `ner_neg`  | Task 3 - Negation scope detection              | 2,653 |        379 |  758 |
 | `ner_spec` | Task 4 - Speculation scope detection           | 2,653 |        379 |  758 |
 
-The subsets are downloaded automatically when `offline` is set to `False` in `config.yaml`. When it is set to `True`, which is the default value of the repository, they are read from `./data/local_hf_<subset>/`: these directories are created by `python -m drbenchmark.corpus.cli download`, run from the root of the repository.
+The subsets are saved in `corpora/cas/<subset>/`, at the root of the repository, where the runs read them: by `python -m drbenchmark.corpus.cli download CAS`, or by the first run that reads them when `offline` is set to `False` in `config.yaml`. When it is set to `True`, which is the default value of the repository, nothing is downloaded: they have to be saved first.
 
 ## Run Training
 

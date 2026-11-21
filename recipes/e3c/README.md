@@ -15,7 +15,7 @@ The corpus is hosted on the HuggingFace Hub: [DrBenchmark/E3C](https://huggingfa
 
 The original corpus does not come with predefined subsets. For `French_clinical`, the training and validation sets are taken from the layer 2 of the corpus and the test set is the whole layer 1. For `French_temporal`, the layer 1 is randomly split into 70% for training, 10% for validation and 20% for test.
 
-The subsets are downloaded automatically when `offline` is set to `False` in `config.yaml`. When it is set to `True`, which is the default value of the repository, they are read from `./data/local_hf_<subset>/`: these directories are created by `python -m drbenchmark.corpus.cli download`, run from the root of the repository.
+The subsets are saved in `corpora/e3c/<subset>/`, at the root of the repository, where the runs read them: by `python -m drbenchmark.corpus.cli download E3C`, or by the first run that reads them when `offline` is set to `False` in `config.yaml`. When it is set to `True`, which is the default value of the repository, nothing is downloaded: they have to be saved first.
 
 ## Run Training
 

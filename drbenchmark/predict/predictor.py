@@ -82,7 +82,7 @@ def list_runs(task=None, model=None):
     """A table of the runs: their scores, whether their model is there, and the one that is taken for each model."""
     runs = read_runs(task, model)
     if not runs:
-        return f"No run in {os.path.join(paths.RECIPES_DIR, task.split('-')[0] if task else '*', 'runs')}" \
+        return f"No run in {os.path.join(paths.RUNS_DIR, task or '*')}" \
             + (f" for the task {task}" if task else "") + (f" for the model {model}" if model else "") + "."
 
     taken = set()
@@ -114,7 +114,7 @@ def chosen_run(task, model, seed=None):
     if not runs:
         others = sorted({run.model for run in read_runs(task)})
         raise PredictError(
-            f"No run of {task} for {model} in {os.path.join(paths.RECIPES_DIR, task.split('-')[0], 'runs')}.\n"
+            f"No run of {task} for {model} in {os.path.join(paths.RUNS_DIR, task)}.\n"
             + ("The models that have runs of this task: " + ", ".join(others) if others else "No model has a run of this task.")
             + f"\nA run is computed with `python -m drbenchmark.train.cli --tasks {task} --models {model}`."
         )

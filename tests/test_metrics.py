@@ -335,8 +335,9 @@ def test_scores_of_the_predictions_of_a_run_are_the_ones_of_the_run(task, run_re
     """The predictions that a run wrote for its test set, given to the command in two files: the scores are the ones that the run wrote."""
     from drbenchmark.metrics import cli
 
-    result = run_recipe(task.name, tiny_bert).result
-    labels = [name for _, name in sorted((int(index), name) for index, name in read_labels(result).items())]
+    run = run_recipe(task.name, tiny_bert)
+    result = run.result
+    labels = [name for _, name in sorted((int(index), name) for index, name in read_labels(run).items())]
     expected = named(task, result["predictions"]["real_labels"], labels)
     predicted = named(task, result["predictions"]["system_predictions"], labels)
     defined = registry_of_tasks().load(task.name)
@@ -366,7 +367,7 @@ def test_scores_of_the_predictions_of_a_run_are_the_ones_of_the_run(task, run_re
         assert close(scores, result["metrics"])
 
 
-def read_labels(result):
+def read_labels(run):
     """The names of the outputs of the model that a run kept: {number: name}."""
-    with open(f"{result['model_name']}/config.json", encoding="utf-8") as f:
+    with open(run.model_dir / "config.json", encoding="utf-8") as f:
         return json.load(f)["id2label"]

@@ -105,7 +105,7 @@ def test_every_tool_has_a_name_for_the_command():
     assert sorted(tools_cli.TOOLS.values()) == modules
     assert all(name == module.split(".")[1].replace("_", "-") for name, module in tools_cli.TOOLS.items())
     # Nothing else in the directory of the tools: its command and what describes it
-    assert sorted(path.name for path in (PACKAGE / "tools").glob("*.*")) == ["README.md", "__init__.py", "cli.py"]
+    assert sorted(path.name for path in (PACKAGE / "tools").glob("*.*") if not path.name.startswith(".")) == ["README.md", "__init__.py", "cli.py"]
 
 
 @pytest.fixture(scope="module")
@@ -116,7 +116,7 @@ def results_repository(run_recipe, tiny_bert, tmp_path_factory):
     for task in ALL_TASKS:
         run = run_recipe(task.name, tiny_bert)
         run.check()
-        runs_directory = repository / "recipes" / task.recipe / "runs"
+        runs_directory = repository / "runs" / task.name
         runs_directory.mkdir(parents=True, exist_ok=True)
         for run_file in run.run_files:
             shutil.copy(run_file, runs_directory)
@@ -239,7 +239,7 @@ class RunsRepository:
             run["trainer_state"] = {"epoch": float(epochs), "global_step": updates_per_epoch * epochs}
         if environment is not None:
             run["environment"] = environment
-        runs_directory = self.repository / "recipes" / task.split("-")[0] / "runs"
+        runs_directory = self.repository / "runs" / task
         runs_directory.mkdir(parents=True, exist_ok=True)
         (runs_directory / f"{name}.json").write_text(json.dumps(run))
 
@@ -368,7 +368,7 @@ def test_runs_with_different_hyperparameters_are_not_averaged(runs):
     for expected in (
         "some/model | morfitt-cls | 1.0 of the training set",
         "    epochs\n        10: 2 run(s)\n",
-        "        3: 1 run(s)\n            recipes/morfitt/runs/three_epochs.json\n",
+        "        3: 1 run(s)\n            runs/morfitt-cls/three_epochs.json\n",
         "1 set(s) of runs cannot be averaged",
         "--ignore epochs",
     ):
@@ -387,7 +387,7 @@ def test_hyperparameter_which_is_not_set_is_a_value(runs):
     completed = runs.collect_and_average_scores()
     assert completed.returncode == 1
     assert "    max_position_embeddings\n" in completed.stderr
-    assert "        not set: 1 run(s)\n            recipes/morfitt/runs/not_truncated.json\n" in completed.stderr
+    assert "        not set: 1 run(s)\n            runs/morfitt-cls/not_truncated.json\n" in completed.stderr
 
 
 def test_effective_batch_size_is_compared(runs):
@@ -403,7 +403,7 @@ def test_effective_batch_size_is_compared(runs):
     completed = runs.collect_and_average_scores()
     assert completed.returncode == 1
     assert "    effective_batch_size (batch_size x gradient_accumulation_steps)\n        12: 3 run(s)\n" in completed.stderr
-    assert "        1: 1 run(s)\n            recipes/morfitt/runs/one_example_per_update.json\n" in completed.stderr
+    assert "        1: 1 run(s)\n            runs/morfitt-cls/one_example_per_update.json\n" in completed.stderr
     assert "--ignore effective_batch_size" in completed.stderr
 
 
@@ -424,7 +424,7 @@ def test_updates_of_the_weights_are_compared(runs):
     completed = runs.collect_and_average_scores()
     assert completed.returncode == 1
     assert "    updates_per_epoch (measured: updates of the weights during the training / epochs)\n" in completed.stderr
-    assert "        1514: 1 run(s)\n            recipes/morfitt/runs/not_accumulated.json\n" in completed.stderr
+    assert "        1514: 1 run(s)\n            runs/morfitt-cls/not_accumulated.json\n" in completed.stderr
     assert "effective_batch_size" not in completed.stderr
     assert runs.collect_and_average_scores("--ignore", "updates_per_epoch").returncode == 0
 
@@ -526,7 +526,7 @@ def write_slurm_script(tmp_path):
     repository.mkdir()
     copy_package(repository)
     (repository / "models.txt").write_text(f"# The models to evaluate\n{MODEL_OF_THE_FILE}\n")
-    runs = Runs(repository / "recipes")
+    runs = Runs(repository)
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
 

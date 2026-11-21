@@ -1,9 +1,10 @@
-"""The examples that are read in a file or in a saved dataset, and the predictions that are written."""
+"""The examples that are read in a file or in a saved corpus, and the predictions that are written."""
 
 import csv
 import dataclasses
 import os
 
+from ..corpus import store
 from .predictor import PredictError
 
 
@@ -93,7 +94,11 @@ def read_dataset(path, model, annotated, split):
     from datasets import load_from_disk
 
     task = model.task
-    dataset = load_from_disk(path)
+    try:
+        # A corpus that is saved has its manifest, and its dataset in a directory of its own
+        dataset = store.load_saved(path) if store.is_saved(path) else load_from_disk(path)
+    except FileNotFoundError:
+        raise PredictError(f"{path} is neither a corpus that is saved (`corpora/<corpus>/<subset>/`) nor a dataset saved by `datasets`")
     if hasattr(dataset, "keys"):
         # The splits of a dataset
         if split not in dataset:
@@ -109,7 +114,7 @@ def read_dataset(path, model, annotated, split):
 
 
 def read_examples(path, model, annotated=False, words=False, split="test", file_format=None):
-    """The examples of a file or of a saved dataset, for a model. `annotated`: with what the model should predict."""
+    """The examples of a file or of a saved corpus, for a model. `annotated`: with what the model should predict."""
     if os.path.isdir(path):
         return read_dataset(path, model, annotated, split)
     if not os.path.isfile(path):

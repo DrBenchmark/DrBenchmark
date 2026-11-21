@@ -9,13 +9,13 @@ import importlib.metadata
 import math
 import os
 import platform
+import shutil
 import sys
-from pathlib import Path
 
 import pytest
 
 import synthetic
-from helpers import ALL_TASKS, RECIPES, Task, read_json, run_command
+from helpers import ALL_TASKS, RECIPES, REPO, Task, read_json, run_command
 
 from drbenchmark.train import run as run_module
 
@@ -42,8 +42,16 @@ def test_recipe(task, run_recipe, tiny_bert):
     assert result["hyperparameters"]["subset"] == task.subset
     assert result["trainer_state"]["epoch"] == 1
 
-    # The best model is saved next to the results
-    assert (Path(result["model_name"]) / "config.json").is_file()
+    # The best model is kept under the name of the run: the results name it from their directory, which the run created
+    name = run.run_files[0].stem
+    assert result["model_name"] == f"../models/{name}"
+    assert (run.directory / "models" / name / "config.json").is_file() and run.model_dir == run.directory / "models" / name
+    # Nothing else is left of the training: its checkpoints are removed
+    assert [path.name for path in (run.directory / "models").iterdir()] == [name]
+    # The model that is fine-tuned: a directory, which has no name on the HuggingFace Hub
+    hyperparameters = result["hyperparameters"]
+    assert (hyperparameters["model"], hyperparameters["model_name"], hyperparameters["hub_model_name"]) == (str(tiny_bert), str(tiny_bert), None)
+    assert hyperparameters["config"] == f"recipes/{task.recipe}/yaml/{task.config_path.name}"
 
     # The versions that computed the run
     environment = result["environment"]
@@ -81,7 +89,7 @@ def test_recipe(task, run_recipe, tiny_bert):
 
 
 def names(directory):
-    return sorted(path.name for path in directory.iterdir() if path.name != "__pycache__")
+    return sorted(path.name for path in directory.iterdir() if path.name != "__pycache__") if directory.is_dir() else None
 
 
 # A task without subset, and one with a subset: by their launcher, and by their script as the command starts it
@@ -91,10 +99,9 @@ def test_recipe_started_from_another_directory(task_name, with_launcher, run_rec
     """A recipe is started by hand from a directory out of the repository, with paths relative to that directory."""
     task = Task(task_name)
     os.symlink(tiny_bert, tmp_path / "model")
-    os.symlink(synthetic_data / task.recipe, tmp_path / "data")
-    (tmp_path / "runs").mkdir()
-    recipe = RECIPES / task.recipe
-    before = {name: names(recipe / name) for name in ("runs", "save_models", "scripts")}
+    os.symlink(synthetic_data, tmp_path / "data")
+    in_the_repository = [REPO / "runs", REPO / "models", REPO / "corpora", RECIPES / task.recipe, RECIPES / task.recipe / "scripts"]
+    before = [names(directory) for directory in in_the_repository]
 
     arguments = "--data_dir data/ --run_dir runs/ --output_dir models/ --offline True --seed 0 --epochs 1"
     if with_launcher:
@@ -104,31 +111,44 @@ def test_recipe_started_from_another_directory(task_name, with_launcher, run_rec
         command = [sys.executable, script, *task.script_args("model", cwd=tmp_path), *arguments.split()]
     completed = run_command(command, cwd=tmp_path)
     assert completed.returncode == 0, completed.stderr[-3000:]
-    assert f"Working directory: {task.scripts_dir}" in completed.stderr
+    # The script stays in the directory it is started from
+    assert f"Working directory: {tmp_path}" in completed.stderr
 
-    # The results are written in the directory given, and nothing in the recipe
+    # The results are written in the directory given, which the run creates, and nothing in the repository
     (run_file,) = (tmp_path / "runs").glob("*.json")
     result = read_json(run_file)
-    assert {name: names(recipe / name) for name in before} == before
+    assert [names(directory) for directory in in_the_repository] == before
 
-    # The paths are written from `scripts/`, whatever the directory the recipe is started from
+    # The directories are the ones that are given, whole: they are not in the repository
     hyperparameters = result["hyperparameters"]
-    assert hyperparameters["config"] == task.config_arg
-    for argument, typed in (("model_name", "model"), ("data_dir", "data"), ("run_dir", "runs"), ("output_dir", "models")):
-        path = hyperparameters[argument]
-        assert not os.path.isabs(path), argument
-        assert os.path.realpath(task.scripts_dir / path) == os.path.realpath(tmp_path / typed), argument
+    assert hyperparameters["config"] == f"recipes/{task.recipe}/yaml/{task.config_path.name}"
+    for argument, typed in (("model_name", "model"), ("model", "model"), ("data_dir", "data"), ("run_dir", "runs"), ("output_dir", "models")):
+        assert hyperparameters[argument] == str(tmp_path / typed), argument
+    assert hyperparameters["hub_model_name"] is None
 
-    best_model = task.scripts_dir / result["model_name"]
-    assert os.path.realpath(best_model).startswith(str(tmp_path / "models"))
-    assert (best_model / "config.json").is_file()
+    # The kept model is named from the directory of the results, and nothing else is left of the training
+    assert result["model_name"] == f"../models/{run_file.stem}"
+    assert names(tmp_path / "models") == [run_file.stem]
+    assert (tmp_path / "models" / run_file.stem / "config.json").is_file()
 
-    # The run is the one that the command does, from `scripts/`
+    # The run is the one that the command does
     reference = run_recipe(task_name, tiny_bert).result
     assert result["predictions"]["identifiers"] == reference["predictions"]["identifiers"]
     assert result["predictions"]["real_labels"] == reference["predictions"]["real_labels"]
     assert result["trainer_state"]["global_step"] == reference["trainer_state"]["global_step"]
     assert set(result["metrics"]) == set(reference["metrics"])
+
+
+def test_results_and_kept_model_are_moved_together(run_recipe, tiny_bert, tmp_path):
+    """The results name the model that the run kept from their own directory: a copy of both, somewhere else, is a run with its model."""
+    from drbenchmark.train import runs
+
+    run = run_recipe("cas-pos", tiny_bert)
+    shutil.copytree(run.directory, tmp_path / "copy")
+    (copied,) = (tmp_path / "copy" / "runs").glob("*.json")
+    read = runs.read_run(str(copied))
+    assert read.model_dir == str(tmp_path / "copy" / "models" / copied.stem) and read.missing is None
+    assert (read.task, read.model, read.seed) == ("cas-pos", str(tiny_bert), 0)
 
 
 def test_flaubert_sequence_classification(run_recipe, tiny_flaubert):
@@ -203,7 +223,7 @@ def expected_labels(task):
 @pytest.mark.parametrize("task", ALL_TASKS, ids=task_ids)
 def test_names_of_the_classes_are_saved_with_the_model(task, run_recipe, tiny_bert):
     """Without them a prediction is a number, which only the dataset explains."""
-    config = read_json(os.path.join(run_recipe(task.name, tiny_bert).result["model_name"], "config.json"))
+    config = read_json(run_recipe(task.name, tiny_bert).model_dir / "config.json")
     names = [config["id2label"][str(index)] for index in range(len(config["id2label"]))]
     if task.kind == "mcqa":
         # Every set of answers among five
@@ -215,8 +235,8 @@ def test_names_of_the_classes_are_saved_with_the_model(task, run_recipe, tiny_be
 
 def test_kept_model_is_described(run_recipe, tiny_bert):
     """What a run writes next to its model: the directory is enough to know what the model is."""
-    result = run_recipe("quaero-ner_emea", tiny_bert).result
-    directory = result["model_name"]
+    run = run_recipe("quaero-ner_emea", tiny_bert)
+    result, directory = run.result, run.model_dir
     description = read_json(os.path.join(directory, run_module.DESCRIPTION))
     assert run_module.DESCRIPTION == "drbenchmark.json"
 
@@ -266,7 +286,7 @@ def test_kept_model_is_described(run_recipe, tiny_bert):
     ("clister-regr", "text-classification", ["datasets:", "- DrBenchmark/CLISTER"]),
 ])
 def test_card_of_a_kept_model(task_name, pipeline, dataset, run_recipe, tiny_bert):
-    directory = run_recipe(task_name, tiny_bert).result["model_name"]
+    directory = run_recipe(task_name, tiny_bert).model_dir
     header = open(os.path.join(directory, "README.md"), encoding="utf-8").read().split("---\n")[1].splitlines()
     assert header[5:] == [f"pipeline_tag: {pipeline}", *dataset]
 
@@ -278,8 +298,9 @@ def test_model_is_not_kept_when_it_is_asked(run_recipe, tiny_bert):
     result = not_kept.result
 
     assert result["model_name"] is None
-    assert not (not_kept.directory / "save_models").exists() or list((not_kept.directory / "save_models").iterdir()) == []
+    # Neither the model nor the checkpoints of the training
+    assert list((not_kept.directory / "models").iterdir()) == []
     assert (result["hyperparameters"]["keep_model"], kept.result["hyperparameters"]["keep_model"]) == (False, True)
     # What the run computed does not depend on what is kept of it
     assert result["metrics"] == kept.result["metrics"] and result["predictions"] == kept.result["predictions"]
-    assert os.path.isdir(kept.result["model_name"])
+    assert kept.model_dir.is_dir()

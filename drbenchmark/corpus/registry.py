@@ -1,32 +1,85 @@
-"""The corpora of the benchmark that are on the HuggingFace Hub, and their subsets."""
+"""The corpora of the benchmark: their subsets, and where each of them comes from."""
 
-# The name of a corpus, `DrBenchmark/<name>` on the Hub, and one of its subsets: None for a corpus that has no subset.
-# DEFT-2019 is not here: its access is restricted, and it is not on the Hub.
-CORPORA = [
-    ["CLISTER", "source"],
-    ["DEFT2020", "task_1"],
-    ["DEFT2020", "task_2"],
-    ["E3C", "French_clinical"],
-    ["E3C", "French_temporal"],
-    ["FrenchMedMCQA", None],
-    ["MANTRAGSC", "fr_emea"],
-    ["MANTRAGSC", "fr_medline"],
-    ["MANTRAGSC", "fr_patents"],
-    ["MORFITT", "source"],
-    ["QUAERO", "emea"],
-    ["QUAERO", "medline"],
-    ["PxCorpus", None],
-    ["DiaMED", None],
-    ["DEFT2021", "cls"],
-    ["DEFT2021", "ner"],
+import dataclasses
 
-    ["CAS", "pos"],
-    ["CAS", "cls"],
-    ["CAS", "ner_neg"],
-    ["CAS", "ner_spec"],
+from . import sources
 
-    ["ESSAI", "pos"],
-    ["ESSAI", "cls"],
-    ["ESSAI", "ner_neg"],
-    ["ESSAI", "ner_spec"],
-]
+
+# The organisation of the HuggingFace Hub that has the corpora of the benchmark
+ORGANISATION = "DrBenchmark"
+
+
+@dataclasses.dataclass(frozen=True)
+class Corpus:
+    """A corpus: a dataset with the three splits of a task, or several of them, its subsets."""
+    # Its name. Its directory has this name in lower case
+    name: str
+    # Its subsets: None for a corpus that has no subset
+    subsets: tuple
+    # Where it comes from: None for a corpus that is prepared from files, with `python -m drbenchmark.corpus.cli prepare`
+    source: object
+    # The module of `converters` that reads its files, for a corpus that is not on the HuggingFace Hub
+    converter: str = None
+
+
+def on_the_hub(name, *subsets):
+    """A corpus of the benchmark that is on the HuggingFace Hub: `DrBenchmark/<name>`."""
+    return Corpus(name, subsets or (None,), sources.Hub(f"{ORGANISATION}/{name}"))
+
+
+CORPORA = {corpus.name.lower(): corpus for corpus in (
+    on_the_hub("CAS", "pos", "cls", "ner_neg", "ner_spec"),
+    on_the_hub("CLISTER", "source"),
+    # Its access is restricted: it is prepared from the files of its distribution
+    Corpus("DEFT2019", (None,), None, converter="deft2019"),
+    on_the_hub("DEFT2020", "task_1", "task_2"),
+    on_the_hub("DEFT2021", "cls", "ner"),
+    on_the_hub("DiaMED"),
+    on_the_hub("E3C", "French_clinical", "French_temporal"),
+    on_the_hub("ESSAI", "pos", "cls", "ner_neg", "ner_spec"),
+    on_the_hub("FrenchMedMCQA"),
+    on_the_hub("MANTRAGSC", "fr_emea", "fr_medline", "fr_patents"),
+    on_the_hub("MORFITT", "source"),
+    on_the_hub("PxCorpus"),
+    on_the_hub("QUAERO", "emea", "medline"),
+)}
+
+
+def name_of(dataset):
+    """The name of the directory of the corpus of a dataset: `cas` for `DrBenchmark/CAS`, as for `CAS`.
+
+    The dataset of another organisation keeps its organisation, `someone__cas` for `someone/CAS`:
+    it is not the corpus of the benchmark that has the same name.
+    """
+    parts = dataset.strip("/").split("/")
+    if len(parts) > 1 and parts[0] == ORGANISATION:
+        parts = parts[1:]
+    return "__".join(parts).lower()
+
+
+def find(dataset):
+    """The corpus of a dataset: one of the benchmark, or else a dataset of the HuggingFace Hub when its name is the one of a repository.
+
+    None for a name that says nothing of where the corpus comes from: a corpus of one's own, which is imported.
+    """
+    corpus = CORPORA.get(name_of(dataset))
+    if corpus is not None:
+        return corpus
+    if "/" in dataset.strip("/"):
+        return Corpus(dataset.strip("/"), (None,), sources.Hub(dataset.strip("/")))
+    return None
+
+
+def is_of_the_benchmark(dataset):
+    return name_of(dataset) in CORPORA
+
+
+def subset_of(dataset, subset=None):
+    """The subset of a corpus that is meant when none is given: the one of a corpus of the benchmark that has only one.
+
+    MORFITT and CLISTER have one subset, `source`: it is the one that the HuggingFace Hub gives without a name.
+    """
+    corpus = CORPORA.get(name_of(dataset))
+    if subset is None and corpus is not None and len(corpus.subsets) == 1:
+        return corpus.subsets[0]
+    return subset

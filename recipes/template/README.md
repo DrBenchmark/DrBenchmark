@@ -12,7 +12,7 @@ TODO: where the corpus is hosted, e.g. on the HuggingFace Hub ([DrBenchmark/MyCo
 |------:|-----------:|-----:|
 |  TODO |       TODO | TODO |
 
-The corpus is downloaded automatically when `offline` is set to `False` in `config.yaml`. When it is set to `True`, which is the default value of the repository, it is read from `./data/local_hf_None/`: this directory is created by `python -m drbenchmark.corpus.cli download`, run from the root of the repository.
+The corpus is saved in `corpora/mycorpus/default/`, at the root of the repository, where the runs read it: by `python -m drbenchmark.corpus.cli download DrBenchmark/MyCorpus`, or by the first run that reads it when `offline` is set to `False` in `config.yaml`. When it is set to `True`, which is the default value of the repository, nothing is downloaded: it has to be saved first.
 
 ## Run Training
 

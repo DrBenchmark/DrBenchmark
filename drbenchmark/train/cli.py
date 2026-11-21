@@ -18,11 +18,11 @@ import tempfile
 
 from . import arguments as recipe_arguments
 from .. import paths
-from ..task.registry import TASKS, command, scripts_dir
+from ..task.registry import TASKS, command
 from .run import ALREADY_COMPUTED, STATUS_FILE
 
 # Options of the recipes that are not options of the command: it sets the first four itself for
-# each run, and each recipe has its own directories
+# each run, and the directories of the runs are the ones of the repository
 NOT_OPTIONS_OF_THE_COMMAND = ('config', 'model_name', 'subset', 'seed', 'output_dir', 'run_dir', 'data_dir')
 
 
@@ -62,18 +62,6 @@ def arguments():
     return args, given_to_the_recipes
 
 
-def from_repository(model):
-    """A model given by a path relative to the current directory, written from the root of the repository.
-
-    The recipes do not run in the current directory: they look for a relative path from
-    the root of the repository. A name of the HuggingFace Hub is not a path that exists.
-    """
-    if os.path.isabs(model) or not os.path.exists(model):
-        return model
-    relative = os.path.relpath(model, paths.REPO_DIR)
-    return relative + '/' if model.endswith('/') else relative
-
-
 def main():
     args, given_to_the_recipes = arguments()
     # The options that were typed, as the recipes read them: `--epochs 2`
@@ -98,8 +86,6 @@ def main():
         except FileNotFoundError:
             logging.warning('`models.txt` not found. Please provide models in --models')
             args.models = []
-    elif not os.path.samefile(os.getcwd(), paths.REPO_DIR):
-        args.models = [from_repository(model) for model in args.models]
 
     if args.tasks == ['all']:
         args.tasks = sorted(list(TASKS.keys()))
@@ -140,8 +126,8 @@ def main():
             if os.path.exists(status_file):
                 os.remove(status_file)
             try:
-                returncode = subprocess.call(
-                    command(task, model, ['--seed', str(seed), *recipe_options]), cwd=scripts_dir(task), env=environ)
+                # In the current directory: a model that is given by a relative path is looked for there
+                returncode = subprocess.call(command(task, model, ['--seed', str(seed), *recipe_options]), env=environ)
             except KeyboardInterrupt:
                 logging.info('KeyboardInterrupt Exiting...')
                 sys.exit(130)

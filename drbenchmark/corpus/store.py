@@ -1,75 +1,333 @@
-"""The copies of the corpora: `recipes/<recipe>/data/local_hf_<subset>/`, where they are read in offline mode."""
+"""The corpora that are saved: one format, whatever a corpus comes from.
 
-import logging
+A corpus is saved, for each of its subsets, in `corpora/<corpus>/<subset>/` (`default` for a corpus
+that has no subset):
+
+- `dataset/`: its three splits, as the library `datasets` saves them (`save_to_disk`). The classes
+  of a column have their names there;
+- `corpus.json`: its manifest. It says where the corpus comes from (the source and its revision,
+  or the files and their SHA-256), when it was saved, its licence when the source gives it, the
+  size of its splits, its columns, the names of its classes, and a fingerprint of its examples.
+
+The runs and the tools only read this format: a corpus of the HuggingFace Hub is saved first,
+once, unless it is asked not to use the network.
+"""
+
+import datetime
+import hashlib
+import json
 import os
+import shutil
 import sys
-from glob import glob
+import uuid
 
+from . import registry, sources
 from .. import paths
 
-
-HUB = "on a machine that has access to the HuggingFace Hub"
-
-
-def local_copy(corpus, subset):
-    """Directory of the copy of a corpus of the benchmark, for one of its subsets."""
-    return os.path.join(paths.RECIPES_DIR, corpus.lower(), "data", f"local_hf_{subset}")
-
-
-def save_locally(corpus, subset):
-    """Download a corpus of the benchmark from the HuggingFace Hub, and save it where it is read in offline mode."""
-    import aiohttp
-    from datasets import load_dataset
-
-    logging.info(f">> Downloading {corpus}{' - '+subset if subset else ''}")
-
-    dataset = load_dataset(
-        f"DrBenchmark/{corpus}",
-        subset,
-        trust_remote_code=True,
-        storage_options={
-            'client_kwargs': {'timeout': aiohttp.ClientTimeout(20 * 60)}
-        }
-    )
-    dataset.save_to_disk(local_copy(corpus, subset))
+MANIFEST = "corpus.json"
+DATASET = "dataset"
+# The directory of a corpus that has no subset
+DEFAULT = "default"
+# What the name of a directory begins with while a corpus is written in it
+BEING_SAVED = ".saving-"
+# The version of what is written here: a later one may add to the manifest
+FORMAT = 1
 
 
-def load_benchmark_dataset(name, subset, offline, **kwargs):
-    """A dataset of the benchmark, with its three splits: `DrBenchmark/<corpus>` on the HuggingFace Hub.
-
-    In offline mode, it is read where `python -m drbenchmark.corpus.cli download` saves it, as
-    the recipes do: `recipes/<corpus>/data/local_hf_<subset>/`. The tool stops when it is not
-    there. `kwargs` are given to `datasets.load_dataset`.
-    """
-    # Imported here: most of the tools do not read any dataset
-    from datasets import load_dataset, load_from_disk
-
-    if not offline:
-        return load_dataset(name, subset, **kwargs)
-
-    data_dir = os.path.join(paths.RECIPES_DIR, name.split('/')[1].lower(), "data")
-    path = os.path.join(data_dir, f"local_hf_{subset}")
-    if subset is None and not os.path.isdir(path):
-        # The only subset of the dataset, which the Hub gives when none is asked for
-        copies = glob(os.path.join(data_dir, "local_hf_*"))
-        if len(copies) == 1:
-            path = copies[0]
-    if not os.path.isdir(path):
-        of_the_subset = f" (subset {subset})" if subset else ""
-        sys.exit(
-            f"The dataset {name}{of_the_subset} is not in {path}, where it is read with --offline.\n"
-            f"Save the datasets with `python -m drbenchmark.corpus.cli download`, "
-            f"{HUB}, or do not give --offline."
-        )
-    return load_from_disk(path)
+class CorpusError(Exception):
+    """A corpus cannot be read: the message says why, and what to do."""
 
 
-def label_names(feature):
-    """Names of the labels of a column of labels, or of lists of labels.
+def directory(corpus, subset=None, root=None):
+    """Where a subset of a corpus is saved: in the directory of the corpora, or in `root`."""
+    return os.path.join(root or paths.CORPORA_DIR, registry.name_of(corpus), registry.subset_of(corpus, subset) or DEFAULT)
 
-    A list of labels is a `Sequence` or a `List` for `datasets`, depending on its version,
-    and was a Python list for the oldest ones.
+
+def is_saved(path):
+    return os.path.isfile(os.path.join(path, MANIFEST)) and os.path.isdir(os.path.join(path, DATASET))
+
+
+def manifest_of(path):
+    """The manifest of a corpus that is saved in a directory: None when it is not."""
+    if not is_saved(path):
+        return None
+    with open(os.path.join(path, MANIFEST), encoding="utf-8") as f:
+        return json.load(f)
+
+
+def class_names(feature):
+    """The names of the classes of a column of classes, or of lists of classes: None for another column.
+
+    A list of classes is a `Sequence` or a `List` for `datasets`, depending on its version, and was a Python list for the oldest ones.
     """
     if isinstance(feature, list):
-        feature = feature[0]
-    return getattr(feature, "feature", feature).names
+        feature = feature[0] if feature else None
+    for candidate in (feature, getattr(feature, "feature", None)):
+        names = getattr(candidate, "names", None)
+        if names is not None:
+            return list(names)
+    return None
+
+
+def kind_of(feature):
+    """What a column has, for a reader: `string`, `class`, `list of class`..."""
+    if isinstance(feature, list):
+        return f"list of {kind_of(feature[0])}" if feature else "list"
+    inner = getattr(feature, "feature", None)
+    if inner is not None:
+        return f"list of {kind_of(inner)}"
+    if getattr(feature, "names", None) is not None:
+        return "class"
+    return str(getattr(feature, "dtype", type(feature).__name__))
+
+
+def fingerprint(dataset):
+    """SHA-256 of the examples of the splits, in their order, with the names of their classes."""
+    digest = hashlib.sha256()
+    for split in sorted(dataset):
+        features = dataset[split].features
+        classes = {column: class_names(feature) for column, feature in features.items() if class_names(feature) is not None}
+        digest.update(json.dumps([split, classes], sort_keys=True, ensure_ascii=False).encode("utf-8"))
+        for example in dataset[split]:
+            digest.update(json.dumps(example, sort_keys=True, ensure_ascii=False, default=str).encode("utf-8"))
+    return "sha256:" + digest.hexdigest()
+
+
+def describe(dataset):
+    """What the manifest says of the examples: the sizes of the splits, the columns and the names of the classes."""
+    features = dataset[sorted(dataset)[0]].features
+    return {
+        "splits": {split: len(dataset[split]) for split in dataset},
+        "columns": {column: kind_of(feature) for column, feature in features.items()},
+        "classes": {column: class_names(feature) for column, feature in features.items() if class_names(feature) is not None},
+        "fingerprint": fingerprint(dataset),
+    }
+
+
+def load_saved(path):
+    """The corpus that is saved in a directory, with its splits."""
+    from datasets import load_from_disk
+
+    return load_from_disk(os.path.join(path, DATASET))
+
+
+def check_splits(dataset, corpus):
+    missing = [split for split in sources.SPLITS if split not in dataset]
+    if missing:
+        raise CorpusError(f"The corpus {corpus} has no split {', '.join(missing)}: a corpus has the splits {', '.join(sources.SPLITS)}")
+
+
+def write_manifest(path, corpus, subset=None, source=None, licence=None, saved=None):
+    """Write the manifest of the corpus whose dataset is in a directory: it is written last, a corpus that has one is whole."""
+    written = {
+        "format": FORMAT,
+        "corpus": corpus,
+        "subset": subset,
+        "source": source,
+        "licence": licence,
+        "saved": saved or datetime.date.today().isoformat(),
+        # Of what is read back: what the runs will read
+        **describe(load_saved(path)),
+    }
+    with open(os.path.join(path, MANIFEST), "w", encoding="utf-8") as f:
+        json.dump(written, f, ensure_ascii=False, indent=4)
+        f.write("\n")
+    return written
+
+
+def save(dataset, path, corpus, subset=None, source=None, licence=None, replace=True):
+    """Save a corpus in a directory, with its manifest.
+
+    The corpus is written next to the directory, which then gets it at once: a corpus that is
+    there is whole, even when several runs save it at the same time, as the jobs of a job
+    array do. Without `replace`, the corpus that is already saved, by another of them, is kept.
+    """
+    check_splits(dataset, corpus)
+    path = os.path.abspath(path)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    # A directory of its own for each process that saves the corpus, with the rights of any directory that is created
+    temporary = os.path.join(os.path.dirname(path), f"{BEING_SAVED}{os.path.basename(path)}.{uuid.uuid4().hex}")
+    os.mkdir(temporary)
+    try:
+        dataset.save_to_disk(os.path.join(temporary, DATASET))
+        write_manifest(temporary, corpus, subset, source, licence)
+        if replace and os.path.exists(path):
+            shutil.rmtree(path)
+        try:
+            os.rename(temporary, path)
+        except OSError:
+            if not is_saved(path):
+                raise
+    finally:
+        shutil.rmtree(temporary, ignore_errors=True)
+    return manifest_of(path)
+
+
+def adopt(saved_dataset, path, corpus, subset=None, source=None, saved=None):
+    """Make a saved corpus of a dataset that `datasets` saved somewhere else: the dataset is moved, not written again."""
+    from datasets import load_from_disk
+
+    check_splits(load_from_disk(saved_dataset), corpus)
+    os.makedirs(path, exist_ok=True)
+    shutil.move(saved_dataset, os.path.join(path, DATASET))
+    return write_manifest(path, corpus, subset, source, saved=saved)
+
+
+def fetch(corpus, subset, path, replace=True):
+    """Read a corpus from its source and save it."""
+    try:
+        dataset = corpus.source.fetch(subset)
+    except Exception as error:
+        raise CorpusError(f"The corpus {corpus.name}{f' (subset {subset})' if subset else ''} cannot be read from its source: {error}")
+    source, licence = corpus.source.describe()
+    return save(dataset, path, corpus.name, subset, source, licence, replace)
+
+
+def how_to_save(dataset, subset):
+    """What to do for a corpus that is not saved: a sentence."""
+    corpus = registry.find(dataset)
+    if corpus is None:
+        return ("It is not a corpus of the benchmark: import it from your files with "
+                f"`python -m drbenchmark.corpus.cli import --name {registry.name_of(dataset)} ...`.")
+    if corpus.source is None:
+        return (f"It is not on the HuggingFace Hub: prepare it from the files of its distribution with "
+                f"`python -m drbenchmark.corpus.cli prepare {corpus.name} --from <directory>` (see the README of its recipe).")
+    # A dataset of the Hub that is not a corpus of the benchmark is saved by the name of its repository
+    of_the_subset = f" --subset {subset}" if subset and not registry.is_of_the_benchmark(dataset) else ""
+    return f"Save it with `python -m drbenchmark.corpus.cli download {corpus.name}{of_the_subset}`, {sources.HUB}."
+
+
+def saved_directory(dataset, subset=None, root=None):
+    """The directory where a subset of a corpus is saved: None when it is not saved."""
+    path = directory(dataset, subset, root)
+    return path if is_saved(path) else None
+
+
+def not_saved(dataset, subset=None, root=None):
+    """What is said of a corpus that is not saved: where it is looked for, and what to do."""
+    subset = registry.subset_of(dataset, subset)
+    of_the_subset = f" (subset {subset})" if subset else ""
+    return (f"The corpus {dataset}{of_the_subset} is not in {os.path.abspath(directory(dataset, subset, root))}, where it is read.\n"
+            + how_to_save(dataset, subset))
+
+
+def load(dataset, subset=None, root=None, offline=False):
+    """The corpus of a dataset, for a subset: read where it is saved.
+
+    A corpus that is not saved is first read from its source and saved, unless `offline`
+    forbids the network or the corpus has no source that can be read without its files.
+    """
+    subset = registry.subset_of(dataset, subset)
+    path = saved_directory(dataset, subset, root)
+    if path is None:
+        corpus = registry.find(dataset)
+        if offline or corpus is None or corpus.source is None:
+            raise CorpusError(not_saved(dataset, subset, root))
+        path = directory(dataset, subset, root)
+        # Another run may save it at the same time: the first one that is saved is read by all of them
+        fetch(corpus, subset, path, replace=False)
+    return load_saved(path)
+
+
+def verify(path):
+    """What differs between a corpus that is saved and its manifest: nothing when it is as it was saved."""
+    manifest = manifest_of(path)
+    if manifest is None:
+        return ["it is not saved"]
+    found = describe(load_saved(path))
+    return [f"{name}: {found[name]!r} instead of {manifest.get(name)!r}" for name in ("splits", "columns", "classes", "fingerprint") if found[name] != manifest.get(name)]
+
+
+def saved_corpora(root=None):
+    """The corpora that are saved: [(name of the directory of the corpus, name of the directory of the subset, manifest)]."""
+    root = root or paths.CORPORA_DIR
+    found = []
+    for corpus in sorted(os.listdir(root)) if os.path.isdir(root) else []:
+        for subset in sorted(os.listdir(os.path.join(root, corpus))) if os.path.isdir(os.path.join(root, corpus)) else []:
+            manifest = manifest_of(os.path.join(root, corpus, subset))
+            if manifest is not None and not subset.startswith(BEING_SAVED):
+                found.append((corpus, subset, manifest))
+    return found
+
+
+def build(examples, tags_column=None, class_columns=(), labels_columns=(), score_columns=(), words_columns=()):
+    """A corpus, from the examples of its splits: {split: [example]}, as they are read in files.
+
+    The columns that are named get their type: the classes of a column are the values it has,
+    in alphabetical order (`O` first for the labels of words). An example gets an identifier,
+    `id`, when the files give none. The other columns keep the type of their values.
+
+    - `tags_column`: the labels of the words of a sentence;
+    - `class_columns`: one class for an example;
+    - `labels_columns`: several labels for an example, separated by `|` in a text. A column
+      `<name>_one_hot` is added, with 0 or 1 for each label: the tasks with several labels read it;
+    - `score_columns`: a number;
+    - `words_columns`: the words of a sentence, separated by spaces in a text.
+    """
+    from datasets import ClassLabel, Dataset, DatasetDict, Features, Sequence, Value
+
+    def several(value):
+        """The values of a cell that has several: a list, or a text where `|` separates them."""
+        if isinstance(value, str):
+            return [name.strip() for name in value.split("|") if name.strip()]
+        return [str(name) for name in value or []]
+
+    rows = {split: [dict(example) for example in examples[split]] for split in examples}
+    for split, of_the_split in rows.items():
+        for number, row in enumerate(of_the_split):
+            for column in (tags_column, *class_columns, *labels_columns, *score_columns, *words_columns):
+                if column is not None and column not in row:
+                    raise CorpusError(f"The example {number + 1} of the split {split} has no column {column}: its columns are {', '.join(row)}")
+            row.setdefault("id", str(number))
+            row["id"] = str(row["id"])
+            for column in words_columns:
+                row[column] = row[column].split() if isinstance(row[column], str) else list(row[column])
+            for column in class_columns:
+                row[column] = str(row[column])
+            for column in labels_columns:
+                row[column] = several(row[column])
+            for column in score_columns:
+                try:
+                    row[column] = float(row[column])
+                except (TypeError, ValueError):
+                    raise CorpusError(f"The example {number + 1} of the split {split} has no number in the column {column}: {row[column]!r}")
+    everything = [row for of_the_split in rows.values() for row in of_the_split]
+    if not everything:
+        raise CorpusError("The files have no example")
+
+    def names(column, first=()):
+        found = {name for row in everything for name in (row[column] if isinstance(row[column], list) else [row[column]])}
+        return [name for name in first if name in found] + sorted(found - set(first))
+
+    typed = {"id": Value("string")}
+    if tags_column is not None:
+        typed[tags_column] = Sequence(ClassLabel(names=names(tags_column, first=("O",))))
+    for column in class_columns:
+        typed[column] = ClassLabel(names=names(column))
+    for column in labels_columns:
+        labels = names(column)
+        typed[column] = Sequence(ClassLabel(names=labels))
+        typed[f"{column}_one_hot"] = Sequence(Value("float32"))
+        for row in everything:
+            row[f"{column}_one_hot"] = [float(label in row[column]) for label in labels]
+    for column in score_columns:
+        typed[column] = Value("float32")
+    for column in words_columns:
+        typed[column] = Sequence(Value("string"))
+
+    # The other columns: the type that their values have
+    inferred = Dataset.from_list([{column: value for column, value in row.items() if column not in typed} for row in everything]).features
+    columns = list(dict.fromkeys(column for row in everything for column in row))
+    features = Features({column: typed.get(column) or inferred[column] for column in columns})
+    return DatasetDict({
+        split: Dataset.from_list([{column: row.get(column) for column in columns} for row in of_the_split], features=features)
+        for split, of_the_split in rows.items()
+    })
+
+
+def load_for_tool(dataset, subset=None, offline=False):
+    """The corpus of a dataset, for a tool: the tool stops with what to do when the corpus cannot be read."""
+    try:
+        return load(dataset, subset, offline=offline)
+    except CorpusError as error:
+        sys.exit(str(error) + (" Or do not give --offline: the corpus is then downloaded." if offline else ""))

@@ -10,7 +10,7 @@ The corpus is hosted on the HuggingFace Hub: [DrBenchmark/FrenchMedMCQA](https:/
 |------:|-----------:|-----:|
 | 2,171 |        312 |  622 |
 
-The corpus is downloaded automatically when `offline` is set to `False` in `config.yaml`. When it is set to `True`, which is the default value of the repository, it is read from `./data/local_hf_None/`: this directory is created by `python -m drbenchmark.corpus.cli download`, run from the root of the repository.
+The corpus is saved in `corpora/frenchmedmcqa/default/`, at the root of the repository, where the runs read it: by `python -m drbenchmark.corpus.cli download FrenchMedMCQA`, or by the first run that reads it when `offline` is set to `False` in `config.yaml`. When it is set to `True`, which is the default value of the repository, nothing is downloaded: it has to be saved first.
 
 ## Run Training
 
