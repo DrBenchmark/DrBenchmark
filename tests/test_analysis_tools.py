@@ -10,13 +10,14 @@ import json
 import os
 import re
 import shutil
+import sys
 from collections import Counter
 
 import pytest
 from datasets import ClassLabel, Dataset, Features, Sequence, Value
 
 import synthetic
-from helpers import Task, copy_package, read_json, run_tool
+from helpers import Task, copy_package, read_json, run_tool, use_repository
 
 N_TEST = synthetic.SPLIT_SIZES["test"]
 # The datasets of the benchmark, and their tasks, but the ones of DEFT-2019
@@ -120,11 +121,11 @@ def test_measure_vocabulary_overlap(repository, elsewhere, tiny_bert, tiny_flaub
 
 @pytest.mark.e2e
 def test_models_of_the_models_file_are_read_offline(repository, elsewhere, tiny_bert):
-    """Without `--models`, the models are the ones of `models.txt`; with `--offline`, their local copies are read."""
+    """Without `--models`, the models are the ones of `models.yaml`; with `--offline`, their local copies are read."""
     # Where the models are saved, under their names
     shutil.copytree(tiny_bert, repository / "models" / "pretrained" / "Some-Org" / "Some-Model")
     # Neither the empty lines nor the comments are models
-    (repository / "models.txt").write_text("# The models to evaluate\n\n   # not/this-one\n  Some-Org/Some-Model  \n#nor/this-one")
+    (repository / "models.yaml").write_text("# The models to evaluate\n\n   # Not: not/this-one\nSome: Some-Org/Some-Model  \n#Nor: nor/this-one")
 
     completed = run_tool("measure-vocabulary-overlap", repository, "--offline", cwd=elsewhere)
     assert completed.returncode == 0, completed.stderr[-3000:]
@@ -227,6 +228,8 @@ def test_build_latex_table_of_scores(repository, elsewhere):
         },
         "another/model": {"cas|pos|1.0": {"overall_f1": 0.8, "overall_accuracy": 0.85}},
     }))
+    # The short name of a model is the one of `models.yaml`, whatever the name that is given: here, the short name in lower case
+    (repository / "models.yaml").write_text("CamemBERT: almanach/camembert-base\nDrBERT-FS: Dr-BERT/DrBERT-7GB\n")
     completed = run_tool(
         "build-latex-table-of-scores", repository, "--models", "Dr-BERT/DrBERT-7GB", "another/model", cwd=elsewhere,
     )
@@ -245,8 +248,8 @@ def test_build_latex_table_of_scores(repository, elsewhere):
 
 
 def test_build_latex_table_of_the_models_file(repository, elsewhere):
-    """Without `--models`, the columns are the models of `models.txt`, but its comments."""
-    (repository / "models.txt").write_text("# The models to evaluate\nalmanach/camembert-base\n\nDr-BERT/DrBERT-7GB\n")
+    """Without `--models`, the columns are the models of `models.yaml`, but its comments."""
+    (repository / "models.yaml").write_text("# The models to evaluate\nCamemBERT: almanach/camembert-base\n\nDrBERT-FS: Dr-BERT/DrBERT-7GB\n")
     scores = {"cas|pos|1.0": {"overall_f1": 0.5, "overall_accuracy": 0.5}}
     (elsewhere / "averages.json").write_text(json.dumps({"almanach/camembert-base": scores, "Dr-BERT/DrBERT-7GB": scores}))
 
@@ -267,10 +270,11 @@ def test_plot_few_shot_scores(repository, elsewhere):
             for proportion in (0.25, 0.5, 0.75, 1.0)
         }
 
+    (repository / "models.yaml").write_text("DrBERT-FS: Dr-BERT/DrBERT-7GB\nCamemBERT: almanach/camembert-base\n")
     (repository / "reports" / "results.json").write_text(json.dumps({
         "Dr-BERT/DrBERT-7GB": scores(0.3),
         "almanach/camembert-base": scores(0.2),
-        # A model without a name for the figures is not drawn
+        # A model that is not in `models.yaml` is not drawn
         "another/model": scores(0.1),
     }))
     completed = run_tool("plot-few-shot-scores", repository, cwd=elsewhere)
@@ -282,6 +286,27 @@ def test_plot_few_shot_scores(repository, elsewhere):
     assert all(path.read_bytes().startswith(b"%PDF") for path in figures.iterdir())
     assert completed.stdout.splitlines() == [str(figures / "cas@pos.pdf"), str(figures / "clister@regr.pdf")]
     assert not list(elsewhere.iterdir())
+
+
+def test_few_shot_figure_has_one_line_for_each_model_of_the_models_file(repository, monkeypatch):
+    """Under its short name, with the style of its line: a model that is not in the file is not drawn."""
+    monkeypatch.setenv("MPLBACKEND", "Agg")
+    from drbenchmark.tools.scores import plot_few_shot_scores as tool
+
+    use_repository(monkeypatch, repository)
+    (repository / "models.yaml").write_text("DrBERT-FS: Dr-BERT/DrBERT-7GB\nMine: my/model\n")
+    scores = {f"cas|pos|{proportion}": {"overall_f1": [proportion / 2], "overall_accuracy": [proportion]} for proportion in (0.25, 0.5, 0.75, 1.0)}
+    (repository / "reports" / "results.json").write_text(json.dumps({"my/model": scores, "another/model": scores, "Dr-BERT/DrBERT-7GB": scores}))
+
+    lines = []
+    monkeypatch.setattr(tool.plt, "plot", lambda proportions, values, **options: lines.append((options["label"], options["linestyle"], values)))
+    monkeypatch.setattr(tool.plt, "legend", lambda **options: None)
+    monkeypatch.setattr(sys, "argv", ["plot-few-shot-scores"])
+    tool.main()
+    # The style of the line of a model of the paper, and a solid line for another model
+    assert [(label, style) for label, style, _ in lines] == [("Mine", "-"), ("DrBERT-FS", ":")]
+    assert lines[0][2] == [12.5, 25.0, 37.5, 50.0]
+    assert (repository / "reports" / "fewshot" / "cas@pos.pdf").is_file()
 
 
 def test_kinds_of_predictions_and_names_of_their_classes():

@@ -54,7 +54,7 @@ def train(*arguments, cwd=REPO, repository=REPO):
 class FakeRepository:
     """A directory with a copy of the package and scripts that only record how they are started.
 
-    The package finds the recipes and `models.txt` from its own location: its copy uses the fake ones.
+    The package finds the recipes and `models.yaml` from its own location: its copy uses the fake ones.
     """
 
     def __init__(self, directory):
@@ -248,9 +248,9 @@ def test_failure_of_a_job_is_the_one_of_its_run(fake_repository):
 
 @pytest.mark.parametrize("script", ["run_all_slurm.sh", "run_all_jean_zay.sh"])
 def test_job_of_a_script_for_slurm_does_its_run(script, fake_repository, tmp_path):
-    """The scripts for SLURM run the command for real: each job does one run of a task for a model of `models.txt`."""
+    """The scripts for SLURM run the command for real: each job does one run of a task for a model of `models.yaml`."""
     fake_repository.create_scripts(dict.fromkeys(TASKS, 0))
-    (fake_repository.directory / "models.txt").write_text(MODELS_FILE)
+    (fake_repository.directory / "models.yaml").write_text(MODELS_FILE)
     nb_runs = int(re.search(r"^NBR_RUNS=(\d+)$", (REPO / script).read_text(), re.M).group(1))
     # Task by task, then model by model: the command does the tasks in the order of their names
     runs = [(task, model, run) for task in sorted(TASKS) for model in MODELS_OF_THE_FILE for run in range(nb_runs)]
@@ -400,18 +400,18 @@ def test_run_says_what_it_did_to_the_command(monkeypatch, tmp_path):
 
 
 def test_models_file_is_only_needed_without_models(fake_repository):
-    """the command does not warn about a missing `models.txt` when the models are given, and shows its messages in both cases."""
+    """the command does not warn about a missing `models.yaml` when the models are given, and shows its messages in both cases."""
     fake_repository.create_scripts({"cas-pos": 0})
-    assert not (fake_repository.directory / "models.txt").exists()
+    assert not (fake_repository.directory / "models.yaml").exists()
 
     completed = fake_repository.run("--tasks", "cas-pos", "--models", MODEL)
     assert completed.returncode == 0
-    assert "models.txt" not in completed.stderr
+    assert "models.yaml" not in completed.stderr
     assert f"INFO::Evaluating {MODEL} on cas-pos (run 0, seed 0)" in completed.stderr
 
     completed = fake_repository.run("--tasks", "cas-pos")
     assert completed.returncode == 0
-    assert "WARNING::`models.txt` not found. Please provide models in --models" in completed.stderr
+    assert "WARNING::`models.yaml` not found. Please provide models in --models" in completed.stderr
     assert "INFO::0 run(s): 0 computed, 0 already computed, 0 failed" in completed.stderr
     assert len(fake_repository.recorded_calls()) == 1
 
@@ -433,13 +433,13 @@ def test_runs_from_any_directory(fake_repository, elsewhere):
 
 
 def test_models_file_of_the_repository_is_read(fake_repository, elsewhere):
-    """Without `--models`, the models are the ones of the `models.txt` which is at the root of the repository of the command.
+    """Without `--models`, the models are the ones of the `models.yaml` which is at the root of the repository of the command.
 
     Neither its empty lines nor its comments are models.
     """
     fake_repository.create_scripts({"cas-pos": 0})
-    (fake_repository.directory / "models.txt").write_text(MODELS_FILE)
-    (elsewhere / "models.txt").write_text("another/model\n")
+    (fake_repository.directory / "models.yaml").write_text(MODELS_FILE)
+    (elsewhere / "models.yaml").write_text("another/model\n")
 
     for cwd in (None, elsewhere):
         fake_repository.calls.write_text("")

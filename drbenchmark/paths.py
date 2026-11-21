@@ -22,7 +22,7 @@ PRETRAINED_DIR = os.path.join(MODELS_DIR, "pretrained")
 FINE_TUNED_DIR = os.path.join(MODELS_DIR, "fine_tuned")
 # Where the tools write the scores, the tables and the figures
 REPORTS_DIR = os.path.join(REPO_DIR, "reports")
-# The models to evaluate, one per line
-MODELS_FILE = os.path.join(REPO_DIR, "models.txt")
+# The models to evaluate, with their short names
+MODELS_FILE = os.path.join(REPO_DIR, "models.yaml")
 # The values of the options that are the same for every task
 CONFIG_FILE = os.path.join(REPO_DIR, "config.yaml")

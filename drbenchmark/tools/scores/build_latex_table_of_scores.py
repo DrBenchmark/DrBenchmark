@@ -9,31 +9,14 @@ import os
 import json
 import argparse
 
-from ...model.store import models_to_evaluate
+from ...model.store import models_to_evaluate, short_name
 from ... import paths
-
-# Names of the models in the table
-mapping = {
-    "microsoft/BiomedNLP-PubMedBERT-base-uncased-abstract-fulltext": "PubMedBERT",
-    "microsoft/Biomednlp-PubmedBERT-base-uncased-abstract": "OLD-PubMedBERT",
-    "Dr-BERT/DrBERT-7GB": "DrBERT-FS",
-    "Dr-BERT/DrBERT-4GB-CP-PubMedBERT": "DrBERT-CP",
-    "almanach/camembert-base": "CamemBERT",
-    "almanach/camemberta-base": "CamemBERTa",
-    "almanach/camembert-bio-base": "CamemBERT-BIO",
-    "flaubert/flaubert_base_uncased": "FlauBERT",
-    "emilyalsentzer/Bio_ClinicalBERT": "ClinicalBERT",
-    "xlm-roberta-base": "XLM-RoBERTa",
-    "FacebookAI/xlm-roberta-base": "XLM-RoBERTa",
-    "distilbert-base-uncased": "DistilBERT",
-    "distilbert/distilbert-base-uncased": "DistilBERT",
-}
 
 
 def arguments():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--models", type=str, nargs='+', required=False, default=None,
-                        help="Models of the table, in the order of its columns (default: the models of models.txt).")
+                        help="Models of the table, in the order of its columns (default: the models of models.yaml).")
     parser.add_argument("--results", type=str, required=False, default=os.path.join(paths.REPORTS_DIR, "overall_averaged_metrics.json"),
                         help="Path to the averaged scores (default: reports/overall_averaged_metrics.json).")
     parser.add_argument("--std", type=str, nargs='?', required=False, default=None, metavar="PATH",
@@ -84,7 +67,7 @@ def main():
 """)
 
     # A model without a name for the table keeps its own
-    output.append("\\textbf{Dataset} & \\textbf{Task} & " + " & ".join(["\\textbf{" + mapping.get(m, m) + "}" for m in models]) + " \\\\ ")
+    output.append("\\textbf{Dataset} & \\textbf{Task} & " + " & ".join(["\\textbf{" + short_name(m) + "}" for m in models]) + " \\\\ ")
 
     latest_corpus = None
     # latest_corpus = tasks[0].split("|")[0]

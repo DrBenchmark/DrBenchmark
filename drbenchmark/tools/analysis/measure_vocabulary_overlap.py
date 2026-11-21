@@ -13,31 +13,14 @@ import matplotlib.pyplot as plt
 
 from transformers import AutoTokenizer
 
-from ...model.store import local_model, models_to_evaluate
+from ...model.store import local_model, models_to_evaluate, short_name
 from ... import paths
-
-# Names of the models in the figure
-mapping = {
-    "microsoft/BiomedNLP-PubMedBERT-base-uncased-abstract-fulltext": "PubMedBERT",
-    "Dr-BERT/DrBERT-7GB": "DrBERT-FS",
-    "Dr-BERT/DrBERT-4GB-CP-PubMedBERT": "DrBERT-CP",
-    "camembert-base": "CamemBERT",
-    "almanach/camembert-base": "CamemBERT",
-    "almanach/camemberta-base": "CamemBERTa",
-    "almanach/camembert-bio-base": "CamemBERT-BIO",
-    "flaubert/flaubert_base_uncased": "FlauBERT",
-    "emilyalsentzer/Bio_ClinicalBERT": "ClinicalBERT",
-    "xlm-roberta-base": "XLM-RoBERTa",
-    "FacebookAI/xlm-roberta-base": "XLM-RoBERTa",
-    "distilbert-base-uncased": "DistilBERT",
-    "distilbert/distilbert-base-uncased": "DistilBERT",
-}
 
 
 def arguments():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--models", type=str, nargs='+', required=False, default=None,
-                        help="Name or path of the models to compare (default: the models of models.txt).")
+                        help="Name or path of the models to compare (default: the models of models.yaml).")
     parser.add_argument("--offline", action="store_true",
                         help="Do not use the network: the models have to be saved already (`python -m drbenchmark.model.cli download`).")
     return parser.parse_args()
@@ -86,8 +69,8 @@ def main():
 
     heat_map = sb.heatmap(matrix, cmap=cmap, annot=True, cbar=False, fmt='g', cbar_kws={'label': 'Percentage of tokens in commons', 'orientation': 'horizontal'})
     # A model without a name for the figure keeps its own
-    heat_map.set_yticklabels([mapping.get(m, m) for m in models], rotation=0, fontsize=8)
-    heat_map.set_xticklabels([mapping.get(m, m) for m in models], rotation=rotation_angle, fontsize=8)
+    heat_map.set_yticklabels([short_name(m) for m in models], rotation=0, fontsize=8)
+    heat_map.set_xticklabels([short_name(m) for m in models], rotation=rotation_angle, fontsize=8)
 
     plt.savefig(os.path.join(paths.REPORTS_DIR, f"matrix_{cmap}.png"), bbox_inches='tight')
 

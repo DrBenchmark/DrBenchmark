@@ -38,7 +38,7 @@ def repository(tmp_path, monkeypatch):
     root.mkdir()
     shutil.copy(REPO / "config.yaml", root)
     shutil.copytree(REPO / "recipes", root / "recipes", ignore=shutil.ignore_patterns("__pycache__"))
-    (root / "models.txt").write_text(f"{MODEL}\n")
+    (root / "models.yaml").write_text(f"DrBERT-FS: {MODEL}\n")
     use_repository(monkeypatch, root)
     return root
 
@@ -237,18 +237,18 @@ def test_run_whose_model_is_not_known_is_left(repository, migrate, monkeypatch):
     assert migrate("--move") == [
         "left where they are:",
         "  recipes/cas/runs/DrBenchmark-unknown-model.json: its model, ../../../models/other-org_other-model, is the copy of a model whose name on "
-        "the HuggingFace Hub is not known: add this name to models.txt",
+        "the HuggingFace Hub is not known: add this name to models.yaml",
         "Nothing to move: no run, corpus or model of the earlier layout, but what is left where it is.",
     ]
     assert earlier.is_file() and not (repository / "runs").exists()
 
-    (repository / "models.txt").write_text(f"{MODEL}\nOther-Org/Other-Model\n")
+    (repository / "models.yaml").write_text(f"DrBERT-FS: {MODEL}\nOther: Other-Org/Other-Model\n")
     migrate("--move")
     assert tree(repository / "runs") == [f"cas-pos/{run_module.create_run_name(now)}.json"]
 
 
 def test_name_of_a_model_is_the_one_that_another_run_wrote(repository, migrate, monkeypatch):
-    (repository / "models.txt").unlink()
+    (repository / "models.yaml").unlink()
     now = arguments_now(monkeypatch, "cas-pos", "Other-Org/Other-Model", "--seed", "0")
     earlier_results(repository, now, "DrBenchmark-without-its-name", "../../../models/other-org_other-model", offline=True)
     other = arguments_now(monkeypatch, "cas-cls", "Other-Org/Other-Model", "--seed", "0")
@@ -377,7 +377,7 @@ def earlier_copy(repository, name, loaded_as=None):
 
 def test_copies_of_models_get_their_names_back(repository, migrate):
     earlier_copy(repository, "dr-bert_drbert-7gb")
-    # A model that is not in `models.txt`: its copy says the name that it was loaded with
+    # A model that is not in `models.yaml`: its copy says the name that it was loaded with
     earlier_copy(repository, "almanach_camembert-bio-base", "almanach/camembert-bio-base")
     # A name that is not the one of the copy says nothing
     unknown = earlier_copy(repository, "some-org_some-model", "/somewhere/a/directory")
@@ -390,7 +390,7 @@ def test_copies_of_models_get_their_names_back(repository, migrate):
         "  models/almanach_camembert-bio-base -> models/pretrained/almanach/camembert-bio-base (the copy of almanach/camembert-bio-base)",
         "  models/dr-bert_drbert-7gb -> models/pretrained/Dr-BERT/DrBERT-7GB (the copy of Dr-BERT/DrBERT-7GB)",
         "left where they are:",
-        "  models/some-org_some-model: the name of this model on the HuggingFace Hub is not known: add it to models.txt",
+        "  models/some-org_some-model: the name of this model on the HuggingFace Hub is not known: add it to models.yaml",
         "Moved: 0 runs, 0 corpora, 2 copies of models, 0 YAML files.",
     ]
     copy = repository / "models" / "pretrained" / "Dr-BERT" / "DrBERT-7GB"
@@ -408,6 +408,23 @@ def test_copy_that_is_already_saved_is_not_replaced(repository, migrate):
     (repository / "models" / "pretrained" / "Dr-BERT" / "DrBERT-7GB").mkdir(parents=True)
     assert migrate("--move")[:2] == ["left where they are:", "  models/dr-bert_drbert-7gb: models/pretrained/Dr-BERT/DrBERT-7GB is already saved"]
     assert earlier.is_dir()
+
+
+def test_file_of_the_models_of_the_earlier_layout_still_names_the_models(repository, migrate):
+    """`models.txt` had one model per line: it is not read to run the benchmark any more, but its names are the ones of the copies."""
+    (repository / "models.txt").write_text(f"# The models to evaluate\n{MODEL}\n\nOther-Org/Other-Model\n")
+    earlier_copy(repository, "other-org_other-model")
+    assert migrate("--move") == [
+        "copies of models:",
+        "  models/other-org_other-model -> models/pretrained/Other-Org/Other-Model (the copy of Other-Org/Other-Model)",
+        "left where they are:",
+        "  models.txt: it is not read any more: the models to evaluate are in models.yaml, with their short names. It does not have Other-Org/Other-Model",
+        "Moved: 0 runs, 0 corpora, 1 copies of models, 0 YAML files.",
+    ]
+    (repository / "models.yaml").write_text(f"DrBERT-FS: {MODEL}\nOther: Other-Org/Other-Model\n")
+    assert migrate()[:2] == [
+        "left where they are:", "  models.txt: it is not read any more: the models to evaluate are in models.yaml, with their short names, which has all of its models"]
+    assert (repository / "models.txt").is_file()
 
 
 # ---------------------------------------------------------------------------------------------

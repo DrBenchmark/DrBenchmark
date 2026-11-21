@@ -33,7 +33,7 @@ def assert_score(value):
 
 
 @pytest.mark.parametrize("task", ALL_TASKS, ids=task_ids)
-def test_recipe(task, run_recipe, tiny_bert):
+def test_recipe(task, run_recipe, tiny_bert, synthetic_data):
     run = run_recipe(task.name, tiny_bert)
     result = run.result
 
@@ -52,6 +52,14 @@ def test_recipe(task, run_recipe, tiny_bert):
     hyperparameters = result["hyperparameters"]
     assert (hyperparameters["model"], hyperparameters["model_name"], hyperparameters["hub_model_name"]) == (str(tiny_bert), str(tiny_bert), None)
     assert hyperparameters["config"] == f"recipes/{task.recipe}/yaml/{task.config_path.name}"
+
+    # What the run was computed from: a model that is a directory has no revision, and the corpus says where it comes from
+    manifest = read_json(synthetic.corpus_dir(synthetic_data, task.recipe, task.subset) / "corpus.json")
+    assert result["sources"] == {
+        "model": {"name": str(tiny_bert), "revision": None},
+        "corpus": {"corpus": task.recipe, "subset": task.subset, "source": {"type": "synthetic"}, "fingerprint": manifest["fingerprint"], "saved": manifest["saved"]},
+    }
+    assert manifest["fingerprint"].startswith("sha256:") and len(manifest["fingerprint"]) == 71
 
     # The versions that computed the run
     environment = result["environment"]
@@ -259,6 +267,7 @@ def test_kept_model_is_described(run_recipe, tiny_bert):
         "validation": {"metric": "accuracy", "score": result["trainer_state"]["best_metric"]},
         "metrics": result["metrics"],
         "environment": result["environment"],
+        "sources": result["sources"],
     }
     # The results say which score chose the checkpoint too
     assert result["validation"] == description["validation"]

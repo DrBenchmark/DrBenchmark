@@ -123,9 +123,9 @@ def test_slurm_script_does_the_runs_of_the_benchmark(script):
     runs = int(re.search(r"^NBR_RUNS=(\d+)$", source, re.M).group(1))
     assert runs == protocol.NB_RUNS
 
-    # The models of `models.txt`: its lines, but the empty ones and the comments
-    lines = [line.strip() for line in (REPO / "models.txt").read_text().splitlines()]
-    models = [line for line in lines if line and not line.startswith("#")]
+    # The models of `models.yaml`: a short name and a model on each line, but the comments
+    models = yaml.safe_load((REPO / "models.yaml").read_text())
+    assert len(models) == 8 and all(isinstance(short, str) and isinstance(model, str) for short, model in models.items())
     first, last = re.search(r"^#SBATCH --array=(\d+)-(\d+)%\d+", source, re.M).groups()
     assert (int(first), int(last)) == (0, len(ALL_TASKS) * len(models) * runs - 1)
 

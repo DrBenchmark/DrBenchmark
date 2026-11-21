@@ -217,7 +217,7 @@ class RunsRepository:
         self.elsewhere.mkdir()
         self.reports = self.repository / "reports"
 
-    def write_run(self, name, *, task="morfitt-cls", updates_per_epoch=None, scores=(0.5, 0.25), environment=None,
+    def write_run(self, name, *, task="morfitt-cls", updates_per_epoch=None, scores=(0.5, 0.25), environment=None, sources=None,
                   **hyperparameters):
         """Write the results of a run of a classification task, as its training script does.
 
@@ -239,6 +239,8 @@ class RunsRepository:
             run["trainer_state"] = {"epoch": float(epochs), "global_step": updates_per_epoch * epochs}
         if environment is not None:
             run["environment"] = environment
+        if sources is not None:
+            run["sources"] = sources
         runs_directory = self.repository / "runs" / task
         runs_directory.mkdir(parents=True, exist_ok=True)
         (runs_directory / f"{name}.json").write_text(json.dumps(run))
@@ -326,6 +328,43 @@ def test_standard_deviation_of_the_runs(runs):
     # No standard deviation for the task that has one run
     assert "& CLS & 25.0 \\\\" in with_deviations
     assert latex("--std", str(runs.reports / "overall_std_metrics.json")) == with_deviations
+
+
+def test_runs_computed_from_another_corpus_or_another_model_are_not_averaged(runs):
+    """The same arguments do not always read the same examples, nor the same model: the runs say what they were computed from."""
+    def sources(fingerprint, revision):
+        return {"corpus": {"corpus": "MORFITT", "fingerprint": fingerprint}, "model": {"name": "some/model", "revision": revision}}
+
+    runs.write_run("first", seed=0, sources=sources("sha256:aaa", "0123abc"))
+    runs.write_run("second", seed=1, sources=sources("sha256:aaa", "0123abc"))
+    # What a run does not say is not known to differ: a run of the earlier scripts, and a model that has no revision
+    runs.write_run("earlier", seed=2)
+    runs.write_run("directory", seed=3, sources=sources("sha256:aaa", None))
+    completed = runs.collect_and_average_scores()
+    assert completed.returncode == 0, completed.stderr[-3000:]
+    assert len(runs.results()["some/model"]["morfitt|cls|1.0"]["macro_f1"]) == 4
+
+    runs.write_run("other_corpus", seed=4, sources=sources("sha256:bbb", "0123abc"))
+    runs.write_run("other_model", seed=5, sources=sources("sha256:aaa", "4567def"))
+    completed = runs.collect_and_average_scores()
+    assert completed.returncode == 1
+    assert (
+        "    corpus_fingerprint (the examples of the corpus that the run read)\n"
+        "        sha256:aaa: 4 run(s)\n"
+        "            runs/morfitt-cls/directory.json\n            runs/morfitt-cls/first.json\n"
+        "            runs/morfitt-cls/other_model.json\n            runs/morfitt-cls/second.json\n"
+        "        sha256:bbb: 1 run(s)\n            runs/morfitt-cls/other_corpus.json\n"
+    ) in completed.stderr
+    assert (
+        "    model_revision (the commit, on the HuggingFace Hub, of the model that the run fine-tuned)\n"
+        "        0123abc: 3 run(s)\n"
+    ) in completed.stderr
+    assert "accept these differences with: --ignore corpus_fingerprint model_revision" in completed.stderr
+
+    assert runs.collect_and_average_scores("--ignore", "corpus_fingerprint").returncode == 1
+    completed = runs.collect_and_average_scores("--ignore", "corpus_fingerprint", "model_revision")
+    assert completed.returncode == 0, completed.stderr[-3000:]
+    assert len(runs.results()["some/model"]["morfitt|cls|1.0"]["macro_f1"]) == 6
 
 
 def test_versions_that_differ_between_the_runs_are_listed(runs):
@@ -466,8 +505,8 @@ def test_runs_of_a_model_are_gathered_under_its_name_on_the_hub(runs):
 
 def test_name_of_an_old_run_is_looked_for_in_the_models_file(runs):
     """An old offline run only has the directory of its model, in lower case."""
-    (runs.repository / "models.txt").write_text(
-        "# Models to evaluate\nFacebookAI/xlm-roberta-base\n\n   # Not/This-One\nflaubert/flaubert_base_uncased"
+    (runs.repository / "models.yaml").write_text(
+        "# Models to evaluate\nXLM-RoBERTa: FacebookAI/xlm-roberta-base\n\n   # Not: Not/This-One\nFlauBERT: flaubert/flaubert_base_uncased"
     )
     runs.write_run("in_the_file", model_name="../../../models/facebookai_xlm-roberta-base")
     runs.write_run("underscores_in_the_name", model_name="../../../models/flaubert_flaubert_base_uncased")
@@ -516,7 +555,7 @@ MODEL_OF_THE_FILE = "Dr-BERT/DrBERT-7GB"
 
 @pytest.fixture
 def write_slurm_script(tmp_path):
-    """Run `the tool write-slurm-script-for-missing-runs` in a repository whose `models.txt` has one model.
+    """Run `the tool write-slurm-script-for-missing-runs` in a repository whose `models.yaml` has one model.
 
     `write_slurm_script(seeds, *arguments)` first writes the results of runs of this model: the
     seeds given for each task.
@@ -525,7 +564,7 @@ def write_slurm_script(tmp_path):
     repository = tmp_path / "repository"
     repository.mkdir()
     copy_package(repository)
-    (repository / "models.txt").write_text(f"# The models to evaluate\n{MODEL_OF_THE_FILE}\n")
+    (repository / "models.yaml").write_text(f"# The models to evaluate\nDrBERT-FS: {MODEL_OF_THE_FILE}\n")
     runs = Runs(repository)
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
@@ -612,17 +651,17 @@ def test_run_of_the_copy_of_a_model_is_one_of_the_model(write_slurm_script):
 
 
 def test_models_that_have_to_have_their_runs(write_slurm_script):
-    """The models of `models.txt`, or the ones of `--models`: a name is given to the command that trains as one argument."""
+    """The models of `models.yaml`, or the ones of `--models`: a name is given to the command that trains as one argument."""
     completed = write_slurm_script({"cas-cls": [0, 1, 2, 3]}, "--models", MODEL_OF_THE_FILE, "some org/a model")
     assert completed.returncode == 0, completed.stderr[-3000:]
     assert jobs_of(completed.stdout, "cas-cls") == [job("cas-cls", seed, "'some org/a model'") for seed in (0, 1, 2, 3)]
     assert jobs_of(completed.stdout, "cas-pos")[:5] == (
         [job("cas-pos", seed) for seed in (0, 1, 2, 3)] + [job("cas-pos", 0, "'some org/a model'")])
 
-    (write_slurm_script.repository / "models.txt").unlink()
+    (write_slurm_script.repository / "models.yaml").unlink()
     completed = write_slurm_script({})
     assert completed.returncode == 1
-    assert completed.stderr == f"`models.txt` is not in {write_slurm_script.repository}: give the models with --models.\n"
+    assert completed.stderr == f"`models.yaml` is not in {write_slurm_script.repository}: give the models with --models.\n"
     assert write_slurm_script({}, "--models", "another/model").returncode == 0
 
 

@@ -20,7 +20,7 @@ pip install -r requirements.txt
 
 # Run the benchmark for a specific task and model
 python -m drbenchmark.train.cli --tasks frenchmedmcqa-mcqa --models Dr-BERT/DrBERT-7GB --nb-run 1
-# or to run all tasks for all models in ./models.txt
+# or to run all tasks for all models in ./models.yaml
 python -m drbenchmark.train.cli --tasks all --nb-run 4
 ```
 
@@ -30,7 +30,7 @@ python -m drbenchmark.train.cli --tasks all --nb-run 4
 
 **Note**: The access to **DEFT-2019** data is restricted. Once data is acquired, `python -m drbenchmark.corpus.cli prepare DEFT2019 --from <directory of its files>` saves the corpus where the runs read it (see [its README](./recipes/deft2019/README.md) for the expected layout).
 
-**Note**: `offline` is set to `True` by default in `./config.yaml`: nothing is downloaded, and the corpora and the models have to be saved first, with `python -m drbenchmark.corpus.cli download` and `python -m drbenchmark.model.cli download`, in `corpora/` and `models/pretrained/`. The second one saves the models of `models.txt`, or the ones that are given, e.g. `python -m drbenchmark.model.cli download Dr-BERT/DrBERT-7GB`. This is the mode to use on an **offline machine / cluster**. With `offline` set to `False` in `./config.yaml`, or `--offline false` given to the command that trains, a corpus that is not saved yet is downloaded from the HuggingFace Hub and saved, and a model that has no copy is read from the Hub. A run is the same one in both modes: it has the same name, and is not computed twice.
+**Note**: `offline` is set to `True` by default in `./config.yaml`: nothing is downloaded, and the corpora and the models have to be saved first, with `python -m drbenchmark.corpus.cli download` and `python -m drbenchmark.model.cli download`, in `corpora/` and `models/pretrained/`. The second one saves the models of `models.yaml`, or the ones that are given, e.g. `python -m drbenchmark.model.cli download Dr-BERT/DrBERT-7GB`. This is the mode to use on an **offline machine / cluster**. With `offline` set to `False` in `./config.yaml`, or `--offline false` given to the command that trains, a corpus that is not saved yet is downloaded from the HuggingFace Hub and saved, and a model that has no copy is read from the Hub. A run is the same one in both modes: it has the same name, and is not computed twice.
 
 **Note**: `requirements.txt` bounds each dependency below the next major release after the one the tests were run with, and the tests are also run with the lowest versions it allows. To install exactly the versions of a tested environment, which are listed in `constraints.txt`, use `pip install -r requirements.txt -c constraints.txt` (Python >= 3.12 is needed).
 
@@ -50,7 +50,7 @@ More information on managing environments with Anaconda can be found in [the con
 
 The scripts for SLURM have to be submitted from the root of the repository: they run the command that trains in the directory they are submitted from, and SLURM writes their logs in `./logs/`.
 
-`run_all_slurm.sh` and `run_all_jean_zay.sh` submit a job array in which each job does one run, for every task and every model of `models.txt`: `python -m drbenchmark.train.cli --tasks all --nb-run 4 --job <number of the job>`. The size of the array (`--array`) has to be the number of runs: 27 tasks x the number of models x the number of runs (`NBR_RUNS`). When it is too small, the log of each job says so. As the command does not compute again a run whose results exist, submitting a script again only computes the runs that are missing.
+`run_all_slurm.sh` and `run_all_jean_zay.sh` submit a job array in which each job does one run, for every task and every model of `models.yaml`: `python -m drbenchmark.train.cli --tasks all --nb-run 4 --job <number of the job>`. The size of the array (`--array`) has to be the number of runs: 27 tasks x the number of models x the number of runs (`NBR_RUNS`). When it is too small, the log of each job says so. As the command does not compute again a run whose results exist, submitting a script again only computes the runs that are missing.
 
 1. `sbatch run_all_slurm.sh`
 
@@ -62,21 +62,25 @@ The scripts for SLURM have to be submitted from the root of the repository: they
 
 ## Evaluate other models
 
-1. Open the `./models.txt` file.
-2. Add HuggingFace repo name or local model path (_prefer absolute file path_) for the models you wish to evaluate, one per line. The empty lines and the lines that start with `#` are ignored.
+1. Open the `./models.yaml` file.
+2. Add a line for each model you wish to evaluate: a short name, then the name of its repository on the HuggingFace Hub, or the path of its directory (_prefer absolute file path_). The lines that start with `#` are ignored.
 
 For example, we chose the following models for the DrBenchmark paper:
 
-```plain
-almanach/camembert-base
-almanach/camemberta-base
-flaubert/flaubert_base_uncased
-FacebookAI/xlm-roberta-base
-microsoft/BiomedNLP-PubMedBERT-base-uncased-abstract-fulltext
-Dr-BERT/DrBERT-7GB
-Dr-BERT/DrBERT-4GB-CP-PubMedBERT
-almanach/camembert-bio-base
+```yaml
+CamemBERT: almanach/camembert-base
+CamemBERTa: almanach/camemberta-base
+FlauBERT: flaubert/flaubert_base_uncased
+XLM-RoBERTa: FacebookAI/xlm-roberta-base
+PubMedBERT: microsoft/BiomedNLP-PubMedBERT-base-uncased-abstract-fulltext
+DrBERT-FS: Dr-BERT/DrBERT-7GB
+DrBERT-CP: Dr-BERT/DrBERT-4GB-CP-PubMedBERT
+CamemBERT-BIO: almanach/camembert-bio-base
 ```
+
+The short name of a model is its name in the tables and the figures. It also names the model on a command line, whatever its case: `--models drbert-fs` is `--models Dr-BERT/DrBERT-7GB`. The results of a run have the name of its model, not its short name: renaming a model in the file renames no run.
+
+`python -m drbenchmark.model.cli` manages the models: `list` shows the ones of the file and the copies that are saved, `download` saves copies for a machine without network access, `info` and `remove` print and remove a copy. It also manages the models that the runs kept (`list --fine-tuned`, `remove --fine-tuned`), and sends one to the HuggingFace Hub (`publish`).
 
 ## Add a task
 
@@ -128,9 +132,9 @@ The predictions of `--input` are written on the standard output, or in the file 
 **Which models are kept**: a model of the size of BERT base takes about 440 MB, and every run keeps one.
 
 - `--keep_model false`, given to the command that trains or to a launcher, does not keep the model of a run: only its results stay. It is the same run, with the same name: to get its model later, remove its results file and run it again.
-- `python -m drbenchmark.tools.cli remove-kept-models` lists the kept models that are not taken to predict (for each task and each fine-tuned model, all but the one of the best run), and removes them with `--remove`: see [drbenchmark/tools/README.md](./drbenchmark/tools/README.md).
+- `python -m drbenchmark.model.cli remove --fine-tuned` lists the kept models that are not taken to predict (for each task and each fine-tuned model, all but the one of the best run), and removes them with `--yes`. `python -m drbenchmark.model.cli list --fine-tuned` shows every kept model, with its size.
 
-**What is kept with a model**: the names of its classes, in its `config.json`, a description for programs, `drbenchmark.json` (task, model that was fine-tuned, seed, hyper-parameters, scores, script that builds what the model reads), and the same as a model card, `README.md`. The directory is enough to predict (`--model-dir`), and can be published on the HuggingFace Hub as it is, e.g. with `huggingface-cli upload <your name>/<name of the model> <directory>`. Outside this repository a model is given the text as it is typed, without what the script of its task does to it (the stop words that DiaMED removes, the texts that other tasks join): `drbenchmark.predict` is what gives a model what it was trained on.
+**What is kept with a model**: the names of its classes, in its `config.json`, a description for programs, `drbenchmark.json` (task, model that was fine-tuned, seed, hyper-parameters, scores, script that builds what the model reads), and the same as a model card, `README.md`. The directory is enough to predict (`--model-dir`), and can be published on the HuggingFace Hub as it is: `python -m drbenchmark.model.cli publish --task <task> --model <model> --repository <your name>/<name of the model>` shows what it would send, and sends it with `--yes`. Outside this repository a model is given the text as it is typed, without what the script of its task does to it (the stop words that DiaMED removes, the texts that other tasks join): `drbenchmark.predict` is what gives a model what it was trained on.
 
 **Models kept before the command that predicts existed**: the ones of the tasks that label words, of the similarity tasks and of `frenchmedmcqa-mcqa` predict as the recent ones. The classification models were saved without the names of their classes: a class is shown as `LABEL_<number>`. A directory given with `--model-dir` needs its task (`--task`).
 

@@ -1,11 +1,14 @@
-"""The models that are fine-tuned: the ones of `models.txt`, their copies, and how a model is found.
+"""The models that are fine-tuned: the ones of `models.yaml`, their copies, and how a model is found.
 
-A model is given by its name on the HuggingFace Hub, or by the path of its directory. `resolve`
-is the one place that says what a model is and where it is read: the runs, the command that
-predicts and the tools call it.
+A model is given by its short name of `models.yaml`, by its name on the HuggingFace Hub, or by
+the path of its directory. `resolve` is the one place that says what a model is and where it is
+read: the runs, the command that predicts and the tools call it.
 
 The copy of a model of the Hub is in `models/pretrained/<name>/`, under its name: its directories
-are the organisation and the model, as on the Hub. It has a manifest, `model.json`.
+are the organisation and the model, as on the Hub. It has a manifest, `model.json`, which says
+which revision of the model it is.
+
+This module does not load the libraries that train: the script of a task reads it first.
 """
 
 import dataclasses
@@ -14,6 +17,8 @@ import json
 import logging
 import os
 import sys
+
+import yaml
 
 from .. import paths
 
@@ -34,16 +39,83 @@ class Model:
     hub_name: str = None
 
 
+class ModelsFileError(ValueError):
+    """`models.yaml` cannot be read: the message says what it should have."""
+
+
+def models_file():
+    """The models of `models.yaml`, in its order: {short name: name on the HuggingFace Hub, or path of a directory}.
+
+    `FileNotFoundError` when the file is not there.
+    """
+    with open(paths.MODELS_FILE, encoding="utf-8") as f:
+        try:
+            models = yaml.safe_load(f)
+        except yaml.YAMLError as error:
+            raise ModelsFileError(f"{paths.MODELS_FILE} is not a YAML file: {error}")
+    if models is None:
+        return {}
+    if not isinstance(models, dict) or not all(isinstance(short, str) and isinstance(model, str) and model.strip() for short, model in models.items()):
+        raise ModelsFileError(f"{paths.MODELS_FILE}: each line has a short name, then a model: `DrBERT-FS: Dr-BERT/DrBERT-7GB`")
+    return {short.strip(): model.strip() for short, model in models.items()}
+
+
 def models_to_evaluate():
-    """Models of `models.txt`: one per line, but the empty lines and the comments (`#`)."""
-    with open(paths.MODELS_FILE) as f_in:
-        lines = [line.strip() for line in f_in]
-    return [line for line in lines if line and not line.startswith('#')]
+    """The models of `models.yaml`, in its order: their names on the HuggingFace Hub, or the paths of their directories."""
+    return list(models_file().values())
+
+
+def model_of_short_name(reference):
+    """The model that a short name of `models.yaml` stands for, whatever its case: anything else is what it is."""
+    try:
+        models = models_file()
+    except FileNotFoundError:
+        return reference
+    return {short.lower(): model for short, model in models.items()}.get(reference.lower(), reference)
+
+
+def short_names():
+    """The short names of the models of `models.yaml`: {model: short name}. Nothing when the file is not there, or cannot be read."""
+    try:
+        return {model: short for short, model in reversed(models_file().items())}
+    except (FileNotFoundError, ModelsFileError):
+        return {}
+
+
+def short_name(model):
+    """The name of a model in the tables and the figures: its short name of `models.yaml`, or else its own name.
+
+    The model is the one of the file, or its short name in another case.
+    """
+    return short_names().get(model_of_short_name(model) if short_names() else model, model)
 
 
 def local_copy(name):
     """Directory of the copy of a model of the HuggingFace Hub: `models/pretrained/<organisation>/<model>/`."""
     return os.path.join(paths.PRETRAINED_DIR, *name.strip("/").split("/"))
+
+
+def saved_copies():
+    """The copies of models that are saved in `models/pretrained/`: [(name of the model, directory, manifest)].
+
+    A copy is a directory that has a model: the one of a model of an organisation is in the
+    directory of the organisation. Its manifest is None when `download` did not write one.
+    """
+    found = []
+
+    def look_in(directory, names):
+        for entry in sorted(os.listdir(directory)) if os.path.isdir(directory) else []:
+            path = os.path.join(directory, entry)
+            if entry.startswith(".") or not os.path.isdir(path):
+                continue
+            manifest = manifest_of(path)
+            if manifest is not None or os.path.isfile(os.path.join(path, "config.json")):
+                found.append(((manifest or {}).get("name") or "/".join(names + [entry]), path, manifest))
+            elif not names:
+                look_in(path, [entry])
+
+    look_in(paths.PRETRAINED_DIR, [])
+    return found
 
 
 def manifest_of(directory):
@@ -72,14 +144,16 @@ def in_repository(path):
 
 
 def resolve(reference, offline=False):
-    """The model that a reference names: a path that exists, or else a name of the HuggingFace Hub.
+    """The model that a reference names: a short name, a path that exists, or else a name of the HuggingFace Hub.
 
+    - A short name of `models.yaml`, whatever its case: the model that the file gives for it.
     - A directory, by its path from the current directory or from the root of the repository: the
       model is this directory. The copy of a model of the Hub is this model of the Hub.
     - A name of the Hub: its copy is read when there is one. Without a copy, the model is read
       from the Hub, or from where its copy should be when `offline` forbids the network:
       `missing` then says how to save it.
     """
+    reference = model_of_short_name(reference)
     location = None
     if os.path.exists(reference):
         location = os.path.abspath(reference)
@@ -147,28 +221,50 @@ def is_same(reference, names):
     return earlier_copy_name(reference) in {earlier_copy(name) for name in names}
 
 
-def save_locally(model_name):
-    """Download a model and its tokenizer from the HuggingFace Hub, and save them where they are read without the network."""
+def save_locally(model_name, revision=None):
+    """Download a model and its tokenizer from the HuggingFace Hub, and save them where they are read without the network.
+
+    `revision` is a branch, a tag or a commit of the repository of the model: the last commit of
+    its main branch without it. The manifest of the copy has the commit that was downloaded.
+    """
     from transformers import AutoTokenizer, AutoModel
 
-    logging.info(f">> Downloading {model_name}")
+    logging.info(f">> Downloading {model_name}" + (f" (revision {revision})" if revision else ""))
     local_path = local_copy(model_name)
+    asked = {} if revision is None else {"revision": revision}
 
-    model = AutoModel.from_pretrained(model_name)
+    model = AutoModel.from_pretrained(model_name, **asked)
     model.save_pretrained(local_path)
-    tokenizer = AutoTokenizer.from_pretrained(model_name)
+    tokenizer = AutoTokenizer.from_pretrained(model_name, **asked)
     tokenizer.save_pretrained(local_path)
     with open(os.path.join(local_path, MANIFEST), "w", encoding="utf-8") as f:
-        # The revision of the Hub that was downloaded, when the library says it
-        revision = getattr(getattr(model, "config", None), "_commit_hash", None)
-        json.dump({"name": model_name, "revision": revision, "saved": datetime.date.today().isoformat()}, f, ensure_ascii=False, indent=4)
+        # The commit of the Hub that was downloaded, when the library says it
+        commit = getattr(getattr(model, "config", None), "_commit_hash", None) or revision
+        json.dump({"name": model_name, "revision": commit, "saved": datetime.date.today().isoformat()}, f, ensure_ascii=False, indent=4)
         f.write("\n")
     return local_path
 
 
+def revision_of(model, loaded=None):
+    """The revision of a model that a run fine-tunes: the commit of its repository on the HuggingFace Hub, None when it is not known.
+
+    The copy of a model says it in its manifest. A model that is read from the Hub has it once
+    it is loaded: `loaded` is then the model that `from_pretrained` gave.
+    """
+    manifest = manifest_of(model.location) if os.path.isdir(model.location) else None
+    if manifest is not None:
+        return manifest.get("revision")
+    if model.hub_name is None:
+        return None
+    return getattr(getattr(loaded, "config", None), "_commit_hash", None)
+
+
 def local_model(name, offline):
     """What a tool gives to `from_pretrained` to load a model: it stops when `--offline` forbids the network and the copy is not there."""
-    model = resolve(name, offline)
+    try:
+        model = resolve(name, offline)
+    except ModelsFileError as error:
+        sys.exit(str(error))
     message = missing(model, offline)
     if message is not None:
         sys.exit(message.replace("in offline mode", "with --offline") + " Or do not give --offline.")

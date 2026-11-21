@@ -2,7 +2,7 @@
 
 The scores are read in `reports/results.json`, which `collect_and_average_scores.py` writes, and
 averaged over the runs. One figure per task is written in `reports/fewshot/`, with one
-line per model that has a name below. The proportions are 0.25, 0.5, 0.75 and 1.0.
+line per model of `models.yaml`, under its short name. The proportions are 0.25, 0.5, 0.75 and 1.0.
 """
 
 import os
@@ -12,25 +12,9 @@ import argparse
 import matplotlib.pyplot as plt
 
 from ... import paths
+from ...model.store import short_names
 
-# Names of the models in the figures: the other models are not drawn
-mapping = {
-    "microsoft/BiomedNLP-PubMedBERT-base-uncased-abstract-fulltext": "PubMedBERT",
-    "microsoft/Biomednlp-PubmedBERT-base-uncased-abstract": "OLD-PubMedBERT",
-    "Dr-BERT/DrBERT-7GB": "DrBERT-FS",
-    "Dr-BERT/DrBERT-4GB-CP-PubMedBERT": "DrBERT-CP",
-    "camembert-base": "CamemBERT",
-    "almanach/camembert-base": "CamemBERT",
-    "almanach/camemberta-base": "CamemBERTa",
-    "almanach/camembert-bio-base": "CamemBERT-BIO",
-    "flaubert/flaubert_base_uncased": "FlauBERT",
-    "emilyalsentzer/Bio_ClinicalBERT": "ClinicalBERT",
-    "xlm-roberta-base": "XLM-RoBERTa",
-    "FacebookAI/xlm-roberta-base": "XLM-RoBERTa",
-    "distilbert-base-uncased": "DistilBERT",
-    "distilbert/distilbert-base-uncased": "DistilBERT",
-}
-
+# The style of the line of a model, by its short name
 mapping_line = {
     "CamemBERTa": "-",
     "CamemBERT": "--",
@@ -55,6 +39,7 @@ def main():
 
     with open(args.results) as f:
         results = json.load(f)
+    drawn = short_names()
 
     avg_results = {}
 
@@ -131,10 +116,11 @@ def main():
         max_val = 0
 
         for model in results_fewshot[key]:
-            if model not in mapping:
+            # The models that are drawn are the ones of models.yaml, under their short names
+            if model not in drawn:
                 continue
             values = [float(v) for v in results_fewshot[key][model]]
-            model_name = mapping[model]
+            model_name = drawn[model]
             # A model without a style of line is drawn with a solid one
             model_linestyle = mapping_line.get(model_name, "-")
 

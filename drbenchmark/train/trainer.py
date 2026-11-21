@@ -83,8 +83,10 @@ def start(dataset_name, task=None):
         dataset = corpus_store.load(dataset_name, args.subset, args.data_dir, args.offline)
     except corpus_store.CorpusError as error:
         sys.exit(str(error))
+    manifest = corpus_store.manifest_of(corpus_store.directory(dataset_name, args.subset, args.data_dir)) or {}
+    corpus = {name: manifest.get(name) for name in ("corpus", "subset", "source", "fingerprint", "saved")}
 
-    return Run(args=args, dataset=dataset, name=name, path=path, model_path=model_path, task=task)
+    return Run(args=args, dataset=dataset, name=name, path=path, model_path=model_path, task=task, corpus=corpus)
 
 
 def prepare_splits(run, function, **map_kwargs):
@@ -183,6 +185,22 @@ def validation_score(trainer):
     return {"metric": trainer.args.metric_for_best_model, "score": trainer.state.best_metric}
 
 
+def sources(run, trainer):
+    """What the run was computed from: the revision of the model that it fine-tuned, and the corpus that it read.
+
+    Two runs that have the same arguments may not have read the same model, or the same
+    examples: a model and a corpus of the HuggingFace Hub change with their repositories. The
+    revision of the model is the commit of its repository, None for a model that is a directory;
+    the corpus has its source, with its revision, and the fingerprint of its examples.
+    """
+    args = run.args
+    model = model_store.Model(args.model, args.model_name, args.hub_model_name)
+    return {
+        "model": {"name": args.model, "revision": model_store.revision_of(model, getattr(trainer, "model", None))},
+        "corpus": run.corpus,
+    }
+
+
 def describe_model(run, trainer, metrics, directory):
     """Write, next to the model that the run keeps, what it is: for `drbenchmark.predict` and for the reader.
 
@@ -217,6 +235,7 @@ def describe_model(run, trainer, metrics, directory):
         "validation": validation,
         "metrics": metrics,
         "environment": environment(),
+        "sources": sources(run, trainer),
     }
     with open(os.path.join(directory, DESCRIPTION), "w", encoding="utf-8") as f:
         json.dump(description, f, ensure_ascii=False, indent=4, default=np_encoder)
@@ -307,6 +326,7 @@ def save_results(run, trainer, metrics, identifiers, real_labels, system_predict
             "hyperparameters": as_written(run.args),
             "validation": validation_score(trainer),
             "environment": environment(),
+            "sources": sources(run, trainer),
             "predictions": {
                 "identifiers": identifiers,
                 "real_labels": real_labels,

@@ -92,6 +92,8 @@ class Run:
     # The task that is trained, and the names of the outputs of its model
     task: object = None
     labels: object = None
+    # What the manifest of the corpus says of where it comes from: it is written in the results
+    corpus: object = None
 
     @property
     def checkpoints(self):

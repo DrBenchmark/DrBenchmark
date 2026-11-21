@@ -9,7 +9,7 @@ import argparse
 
 from transformers import AutoTokenizer
 
-from ...model.store import local_model
+from ...model.store import local_model, short_name
 
 words = [
     "asymptomatique",
@@ -31,26 +31,9 @@ words = [
 
 # The models of the table, when none is given
 default_models = [
-    "almanach/camemberta-base", "camembert-base", "flaubert/flaubert_base_uncased", "Dr-BERT/DrBERT-7GB",
-    "microsoft/BiomedNLP-PubMedBERT-base-uncased-abstract-fulltext", "xlm-roberta-base",
+    "almanach/camemberta-base", "almanach/camembert-base", "flaubert/flaubert_base_uncased", "Dr-BERT/DrBERT-7GB",
+    "microsoft/BiomedNLP-PubMedBERT-base-uncased-abstract-fulltext", "FacebookAI/xlm-roberta-base",
 ]
-
-# Names of the models in the table
-mapping = {
-    "microsoft/BiomedNLP-PubMedBERT-base-uncased-abstract-fulltext": "PubMedBERT",
-    "Dr-BERT/DrBERT-7GB": "DrBERT-FS",
-    "Dr-BERT/DrBERT-4GB-CP-PubMedBERT": "DrBERT-CP",
-    "camembert-base": "CamemBERT",
-    "almanach/camembert-base": "CamemBERT",
-    "almanach/camemberta-base": "CamemBERTa",
-    "almanach/camembert-bio-base": "CamemBERT-BIO",
-    "flaubert/flaubert_base_uncased": "FlauBERT",
-    "emilyalsentzer/Bio_ClinicalBERT": "ClinicalBERT",
-    "xlm-roberta-base": "XLM-RoBERTa",
-    "FacebookAI/xlm-roberta-base": "XLM-RoBERTa",
-    "distilbert-base-uncased": "DistilBERT",
-    "distilbert/distilbert-base-uncased": "DistilBERT",
-}
 
 
 def arguments():
@@ -65,8 +48,8 @@ def arguments():
 def main():
     args = arguments()
     models = args.models
-    # A model without a name for the table keeps its own
-    names = [mapping.get(model_name, model_name) for model_name in models]
+    # A model without a short name in models.yaml keeps its own
+    names = [short_name(model_name) for model_name in models]
 
     tokenizers = {}
     results = {}

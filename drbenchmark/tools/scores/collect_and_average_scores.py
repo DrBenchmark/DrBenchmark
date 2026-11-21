@@ -8,7 +8,7 @@ The runs of a task are averaged for each model: they have to be trained in the s
 way. When they are not, nothing is written and the runs that differ are listed.
 
 A model is named as on the HuggingFace Hub when this name is known: it is written in
-the recent runs, and looked for in `models.txt` for the other ones.
+the recent runs, and looked for in `models.yaml` for the other ones.
 
 The recent runs also say which versions of the code and of the libraries computed them:
 the versions that are not the same for every run are listed.
@@ -41,10 +41,16 @@ NOT_COMPARED = {
 }
 EFFECTIVE_BATCH_SIZE = "effective_batch_size"
 UPDATES_PER_EPOCH = "updates_per_epoch"
+CORPUS_FINGERPRINT = "corpus_fingerprint"
+MODEL_REVISION = "model_revision"
 DESCRIPTIONS = {
     EFFECTIVE_BATCH_SIZE: "batch_size x gradient_accumulation_steps",
     UPDATES_PER_EPOCH: "measured: updates of the weights during the training / epochs",
+    CORPUS_FINGERPRINT: "the examples of the corpus that the run read",
+    MODEL_REVISION: "the commit, on the HuggingFace Hub, of the model that the run fine-tuned",
 }
+# What only the recent runs say: a run that does not say it is not known to differ from the other ones
+NOT_ALWAYS_KNOWN = (UPDATES_PER_EPOCH, CORPUS_FINGERPRINT, MODEL_REVISION)
 # A version that a run did not write
 UNKNOWN = "unknown"
 
@@ -52,7 +58,7 @@ UNKNOWN = "unknown"
 def names_on_the_hub(all_hyperparameters):
     """{name of a model whatever its case, as the first scripts named its copy: name of the model on the HuggingFace Hub}
 
-    The names are the ones of `models.txt`, then the ones that are written in the runs. When
+    The names are the ones of `models.yaml`, then the ones that are written in the runs. When
     a model is written in several ways, with other upper case letters, the most frequent wins.
     """
     try:
@@ -114,6 +120,13 @@ def configuration(data):
     state = data.get("trainer_state") or {}
     if state.get("global_step") and state.get("epoch"):
         config[UPDATES_PER_EPOCH] = float(round(state["global_step"] / state["epoch"]))
+
+    # What the run was computed from, when it says it: the same arguments do not always read the same corpus, nor the same model
+    sources = data.get("sources") or {}
+    if (sources.get("corpus") or {}).get("fingerprint"):
+        config[CORPUS_FINGERPRINT] = sources["corpus"]["fingerprint"]
+    if (sources.get("model") or {}).get("revision"):
+        config[MODEL_REVISION] = sources["model"]["revision"]
     return config
 
 
@@ -127,8 +140,8 @@ def differences(runs, ignored=()):
     for name in sorted(names):
         runs_of_values = defaultdict(list)
         for path, config in runs:
-            # Not measured in the old runs: unknown, which is not a difference
-            if name == UPDATES_PER_EPOCH and name not in config:
+            # Not said by the old runs: unknown, which is not a difference
+            if name in NOT_ALWAYS_KNOWN and name not in config:
                 continue
             # A hyper-parameter that a run does not have did not exist yet: it had no value
             runs_of_values[config.get(name)].append(path)
@@ -209,8 +222,7 @@ def arguments():
     parser.add_argument(
         "--ignore", type=str, nargs='+', default=[], metavar="NAME",
         help="Hyper-parameters on which the runs of a task may differ. Besides the arguments of the "
-             f"training scripts: {EFFECTIVE_BATCH_SIZE} ({DESCRIPTIONS[EFFECTIVE_BATCH_SIZE]}) and "
-             f"{UPDATES_PER_EPOCH} ({DESCRIPTIONS[UPDATES_PER_EPOCH]}).")
+             "training scripts: " + ", ".join(f"{name} ({description})" for name, description in DESCRIPTIONS.items()) + ".")
     return parser.parse_args()
 
 

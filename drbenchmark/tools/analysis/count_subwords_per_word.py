@@ -11,7 +11,7 @@ import argparse
 from transformers import AutoTokenizer
 
 from ...corpus.store import load_for_tool
-from ...model.store import local_model, models_to_evaluate
+from ...model.store import local_model, models_to_evaluate, short_name
 from ... import paths
 
 # The datasets: "model" is their name on the HuggingFace Hub
@@ -46,28 +46,11 @@ tasks = [
     {"model": "DrBenchmark/CAS", "subset": "cls"},
 ]
 
-# Names of the models in the table
-mapping = {
-    "microsoft/BiomedNLP-PubMedBERT-base-uncased-abstract-fulltext": "PubMedBERT",
-    "Dr-BERT/DrBERT-7GB": "DrBERT 7GB",
-    "Dr-BERT/DrBERT-4GB-CP-PubMedBERT": "DrBERT CP PubMedBERT",
-    "camembert-base": "CamemBERT",
-    "almanach/camembert-base": "CamemBERT",
-    "almanach/camemberta-base": "CamemBERTa",
-    "almanach/camembert-bio-base": "CamemBERT-BIO",
-    "flaubert/flaubert_base_uncased": "FlauBERT",
-    "emilyalsentzer/Bio_ClinicalBERT": "ClinicalBERT",
-    "xlm-roberta-base": "XLM-RoBERTa",
-    "FacebookAI/xlm-roberta-base": "XLM-RoBERTa",
-    "distilbert-base-uncased": "DistilBERT",
-    "distilbert/distilbert-base-uncased": "DistilBERT",
-}
-
 
 def arguments():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--models", type=str, nargs='+', required=False, default=None,
-                        help="Name or path of the models to analyse (default: the models of models.txt).")
+                        help="Name or path of the models to analyse (default: the models of models.yaml).")
     parser.add_argument("--offline", action="store_true",
                         help="Do not use the network: the models and the corpora have to be saved already "
                              "(`python -m drbenchmark.model.cli download`, `python -m drbenchmark.corpus.cli download`).")
@@ -180,7 +163,7 @@ def main():
     print("JSON file saved!")
 
     # A model without a name for the table keeps its own
-    first_row = " & " + " & ".join([mapping.get(m, m) for m in models]) + "\\\\"
+    first_row = " & " + " & ".join([short_name(m) for m in models]) + "\\\\"
     print(first_row)
 
     for t in list(matrix_avg_tokens_per_word.keys()):

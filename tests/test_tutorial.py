@@ -31,10 +31,10 @@ RUNS = ["DrBenchmark-quaero-ner_medline-988fab3d3f682c77", "DrBenchmark-quaero-n
 # Where the tutorial says that the repository is, in the outputs that have its path
 REPOSITORY = "/path/to/DrBenchmark"
 # What is typed for each output that the tutorial shows: `python -m <module>`, and the tool for the command of the tools
-TRAIN, PREDICT, TOOLS = "drbenchmark.train.cli", "drbenchmark.predict.cli", "drbenchmark.tools.cli"
+TRAIN, PREDICT, TOOLS, MODELS = "drbenchmark.train.cli", "drbenchmark.predict.cli", "drbenchmark.tools.cli", "drbenchmark.model.cli"
 COMMANDS = [
     [TRAIN], [TRAIN], [TRAIN], [TOOLS, "collect-and-average-scores"], [TOOLS, "build-excel-table-of-scores"],
-    [PREDICT], [PREDICT], [TOOLS, "show-prediction-errors"], [TOOLS, "remove-kept-models"],
+    [PREDICT], [PREDICT], [TOOLS, "show-prediction-errors"], [MODELS, "remove", "--fine-tuned"],
 ]
 
 
@@ -148,7 +148,7 @@ def test_runs_of_the_tutorial_have_the_names_it_shows(monkeypatch, tmp_path):
     # The removal of the runs: the models that the tool finds from the results, then the results
     removal = blocks()[-1][1].splitlines()
     assert removal == [
-        f"python -m drbenchmark.tools.cli remove-kept-models --task {TASK} --model {MODEL} --all --remove",
+        f"python -m drbenchmark.model.cli remove --fine-tuned --task {TASK} --model {MODEL} --all --yes",
         "rm " + " ".join(f"runs/{TASK}/{run}.json" for run in RUNS),
     ]
 
@@ -159,7 +159,7 @@ def test_commands_of_the_tutorial_print_what_it_shows(tiny_bert, synthetic_data,
 
     The numbers and the names of the runs are not the ones of DrBERT: the lines are compared
     without them. The lines that depend on what a model predicts, the confusions and the examples
-    of `ShowPredictionErrors.py`, are not compared.
+    of `show-prediction-errors`, are not compared.
     """
     repository = tmp_path / "DrBenchmark"
     repository.mkdir()
@@ -223,8 +223,8 @@ def test_commands_of_the_tutorial_print_what_it_shows(tiny_bert, synthetic_data,
         == {task: {score: len(runs) for score, runs in scores.items()} for task, scores in of_the_tutorial[MODEL].items()} \
         == {"quaero|ner_medline|1.0": {"overall_f1": 2, "overall_accuracy": 2}}
 
-    # 6. `--remove` removes the model that is not taken to predict: the results stay
-    printed = type_command(["python", "-m", TOOLS, "remove-kept-models", "--remove"])
+    # 6. `--yes` removes the model that is not taken to predict: the results stay
+    printed = type_command(["python", "-m", MODELS, "remove", "--fine-tuned", "--yes"])
     assert len(kept_models()) == 1 and len(results()) == 2, printed
 
     # What next: the two runs are removed. Their names are not the ones of the runs of DrBERT

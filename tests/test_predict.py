@@ -18,7 +18,7 @@ import types
 import pytest
 
 import synthetic
-from helpers import ALL_TASKS, RECIPES, REPO, Runs, Task, close, copy_package, environ_of, named, python_m, read_json, run_tool, use_stores
+from helpers import ALL_TASKS, RECIPES, REPO, Runs, Task, close, copy_package, environ_of, named, python_m, read_json, use_stores
 
 from drbenchmark.train import run as run_module
 
@@ -1209,90 +1209,3 @@ def test_notebook_is_one(predict):
     assert used and all(hasattr(predict, name) for name in used)
     for name in re.findall(r"model\.(\w+)", "".join("".join(cell["source"]) for cell in code)):
         assert name == "task" or hasattr(predict.Model, name)
-
-
-# ---------------------------------------------------------------------------------------------
-# The models that are kept after the runs: the tool `remove-kept-models`
-# ---------------------------------------------------------------------------------------------
-
-@pytest.fixture
-def kept_models(tmp_path):
-    """A copy of the layout of the repository with the tools, and runs that kept their models."""
-    repository = tmp_path / "repository"
-    repository.mkdir()
-    copy_package(repository)
-    runs = Runs(repository)
-    paths = {
-        "first": runs.write(seed=0, validation=0.5),
-        "best": runs.write(seed=1, validation=0.75),
-        "few-shot": runs.write(seed=2, validation=0.875, fewshot=0.25),
-        "not kept": runs.write(seed=3, validation=0.9, kept=None),
-        "other task": runs.write(task="cas-cls", seed=0),
-        "other model": runs.write(seed=0, model="another/model"),
-    }
-    for path in paths.values():
-        if runs.model_dir(path).is_dir():
-            (runs.model_dir(path) / "model.safetensors").write_bytes(b"0" * 1500)
-    return repository, runs, paths
-
-
-def models_there(runs, paths):
-    return sorted(name for name, path in paths.items() if runs.model_dir(path).is_dir())
-
-
-def test_models_that_are_not_taken_to_predict_are_listed(kept_models, tmp_path):
-    repository, runs, paths = kept_models
-    completed = run_tool("remove-kept-models", repository, cwd=tmp_path)
-    assert completed.returncode == 0, completed.stderr[-3000:]
-    assert completed.stdout.splitlines() == [
-        f"{runs.model_dir(paths['first'])}  1.5 kB  (cas-pos, {MODEL}, seed 0)",
-        f"{runs.model_dir(paths['few-shot'])}  1.5 kB  (cas-pos, {MODEL}, seed 2, 0.25 of the training set)",
-        "2 models to remove, 3.0 kB: 3 models stay. Nothing was removed: give --remove to remove them.",
-    ]
-    # Nothing is removed without being asked
-    assert models_there(runs, paths) == ["best", "few-shot", "first", "other model", "other task"]
-
-
-def test_models_that_are_not_taken_to_predict_are_removed(kept_models, tmp_path, predict, monkeypatch):
-    repository, runs, paths = kept_models
-    completed = run_tool("remove-kept-models", repository, "--remove", cwd=tmp_path)
-    assert completed.returncode == 0, completed.stderr[-3000:]
-    assert completed.stdout.splitlines()[-1] == "2 models removed, 3.0 kB: 3 models stay."
-    assert models_there(runs, paths) == ["best", "other model", "other task"]
-    # The results of the runs are left
-    assert all(path.is_file() for path in paths.values())
-
-    # The model that `drbenchmark.predict` takes is the same one, and nothing else is to remove
-    use_stores(monkeypatch, repository)
-    assert predict.chosen_run("cas-pos", MODEL)[0].path == str(paths["best"])
-    again = run_tool("remove-kept-models", repository, "--remove", cwd=tmp_path)
-    assert again.stdout.splitlines() == ["No model to remove: 3 models stay."]
-
-
-def test_only_the_directories_that_the_runs_save_are_removed(kept_models, tmp_path):
-    """Results that give another directory for their model, e.g. the model that was fine-tuned: it is left."""
-    repository, runs, paths = kept_models
-    other = repository / "models" / "pretrained" / "Some-Org" / "Some-Model"
-    other.mkdir(parents=True)
-    (other / "config.json").write_text("{}")
-    results = read_json(paths["first"])
-    results["model_name"] = "../../models/pretrained/Some-Org/Some-Model"
-    paths["first"].write_text(json.dumps(results))
-
-    completed = run_tool("remove-kept-models", repository, "--all", "--remove", cwd=tmp_path)
-    assert completed.returncode == 0, completed.stderr[-3000:]
-    assert completed.stdout.splitlines()[-1] == "4 models removed, 6.0 kB: 0 models stay."
-    assert (other / "config.json").is_file()
-    # The model that the run really saved was not named by its results any more
-    assert models_there(runs, paths) == ["first"]
-
-
-def test_every_model_of_a_task_is_removed_when_it_is_asked(kept_models, tmp_path):
-    repository, runs, paths = kept_models
-    completed = run_tool("remove-kept-models", repository, "--task", "cas-pos", "--model", MODEL, "--all", "--remove", cwd=tmp_path)
-    assert completed.returncode == 0, completed.stderr[-3000:]
-    assert completed.stdout.splitlines()[-1] == "3 models removed, 4.5 kB: 0 models stay."
-    assert models_there(runs, paths) == ["other model", "other task"]
-
-    completed = run_tool("remove-kept-models", repository, "--task", "cas-cls", cwd=tmp_path)
-    assert completed.stdout.splitlines() == ["No model to remove: 1 model stays."]

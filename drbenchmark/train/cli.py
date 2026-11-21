@@ -17,7 +17,7 @@ import sys
 import tempfile
 
 from . import arguments as recipe_arguments
-from .. import paths
+from ..model.store import ModelsFileError, models_to_evaluate
 from ..task.registry import TASKS, command
 from .run import ALREADY_COMPUTED, STATUS_FILE
 
@@ -33,7 +33,8 @@ def arguments():
     parser.add_argument("--tasks", type=str, nargs='+', required=True, metavar="TASK",
                         help="Tasks to evaluate or 'all'. Choose from %(choices)s", choices=list(TASKS.keys()) + ['all'])
     parser.add_argument("--models", type=str, nargs='+', required=False,
-                        help="Name or path of models to evaluate (overrides models defined in models.txt)", default=None)
+                        help="Models to evaluate: their short names of models.yaml, their names on the HuggingFace Hub or the paths "
+                             "of their directories (default: the models of models.yaml)", default=None)
     parser.add_argument("--nb-run", type=int, required=False,
                         help="Number of runs of each task for each model (default: 1). A run which was already "
                              "computed with its seed is not computed again.", default=1)
@@ -80,12 +81,12 @@ def main():
 
     if args.models is None:
         try:
-            with open(paths.MODELS_FILE) as f:
-                # One model per line, but the empty lines and the comments
-                args.models = [line.strip() for line in f if line.strip() and not line.strip().startswith('#')]
+            args.models = models_to_evaluate()
         except FileNotFoundError:
-            logging.warning('`models.txt` not found. Please provide models in --models')
+            logging.warning('`models.yaml` not found. Please provide models in --models')
             args.models = []
+        except ModelsFileError as error:
+            sys.exit(str(error))
 
     if args.tasks == ['all']:
         args.tasks = sorted(list(TASKS.keys()))

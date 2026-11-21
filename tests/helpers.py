@@ -51,9 +51,9 @@ TEMPLATE = RECIPES / "template"
 # The recipes of the benchmark: the directories of `recipes/` with scripts, but the template
 RECIPE_NAMES = sorted(path.name for path in RECIPES.iterdir() if (path / "scripts").is_dir() and path != TEMPLATE)
 
-# A `models.txt` with what is not a model: empty lines and comments, some after spaces. Its
+# A `models.yaml` with what is not a model: empty lines and comments, some after spaces. Its
 # last line does not end with a new line. Whatever reads the file has to find the same models.
-MODELS_FILE = "# The models to evaluate\nfirst/model\n\n   # not/this-one\n\t\n#nor/this-one\n  second/model  "
+MODELS_FILE = "# The models to evaluate\nFirst: first/model\n\n   # Not: not/this-one\n   \n#Nor: nor/this-one\nSecond:   second/model  "
 MODELS_OF_THE_FILE = ["first/model", "second/model"]
 
 
@@ -140,7 +140,7 @@ def run_command(command, cwd, timeout=900):
 def copy_package(repository):
     """Make `repository` a directory where the commands of the package work as in the real one.
 
-    The package finds `recipes/`, `corpora/`, `runs/`, `models/`, `reports/` and `models.txt` from
+    The package finds `recipes/`, `corpora/`, `runs/`, `models/`, `reports/` and `models.yaml` from
     its own location: its copy uses the ones of `repository`.
     """
     shutil.copytree(PACKAGE, repository / "drbenchmark", ignore=shutil.ignore_patterns("__pycache__"))
@@ -186,7 +186,7 @@ def use_repository(monkeypatch, repository):
     """Make the package that is imported here read and write in `repository`, for the time of a test."""
     repository = str(repository)
     monkeypatch.setattr(paths, "REPO_DIR", repository)
-    for name, relative in (*STORES, ("RECIPES_DIR", "recipes"), ("REPORTS_DIR", "reports"), ("MODELS_FILE", "models.txt"), ("CONFIG_FILE", "config.yaml")):
+    for name, relative in (*STORES, ("RECIPES_DIR", "recipes"), ("REPORTS_DIR", "reports"), ("MODELS_FILE", "models.yaml"), ("CONFIG_FILE", "config.yaml")):
         monkeypatch.setattr(paths, name, os.path.join(repository, *relative.split("/")))
 
 

@@ -1,7 +1,7 @@
 """Write a script for SLURM that does the runs which are missing.
 
 The benchmark expects 4 runs (`--nb-run`) on the whole training set, for each task of the benchmark
-and each model of `models.txt` (`--models`). The runs are read in `runs/<task>/`,
+and each model of `models.yaml` (`--models`). The runs are read in `runs/<task>/`,
 and the script that is printed has one job for each run that is missing.
 
 A job is a run of `drbenchmark.train.cli` with a seed: one of the first seeds, from 0, that no run of the
@@ -74,7 +74,7 @@ def arguments():
     parser.add_argument("--nb-run", type=int, required=False, default=NB_RUNS,
                         help=f"Number of runs expected for each task and each model (default: {NB_RUNS}).")
     parser.add_argument("--models", type=str, nargs='+', required=False, default=None,
-                        help="Name or path of the models that have to have their runs (default: the models of models.txt).")
+                        help="Name or path of the models that have to have their runs (default: the models of models.yaml).")
     parser.add_argument("--jeanzay", action='store_true',
                         help="Use jean-zay's slurm variables.")
     parser.add_argument("--filter", type=str, nargs='+', required=False, default=[],
@@ -103,7 +103,7 @@ def main():
         try:
             args.models = models_to_evaluate()
         except FileNotFoundError:
-            sys.exit(f"`models.txt` is not in {paths.REPO_DIR}: give the models with --models.")
+            sys.exit(f"`models.yaml` is not in {paths.REPO_DIR}: give the models with --models.")
 
     # The tasks in the order `--tasks all` does them
     jobs = [

@@ -6,13 +6,14 @@ import what is slow to load (`torch`, `transformers`, `numpy`).
 """
 
 import os
+import sys
 import yaml
 import json
 import random
 import argparse
 
 from .. import paths
-from ..model.store import resolve
+from ..model.store import ModelsFileError, resolve
 from .run import ALREADY_COMPUTED, get_run_path, report_status
 
 
@@ -55,7 +56,7 @@ def add_arguments(parser, but=()):
     add("--config", type=str, required=True,
         help="Default YAML configuration file")
     add("--model_name", type=str, required=False,
-        help="HuggingFace Hub model name")
+        help="Model to fine-tune: its short name of models.yaml, its name on the HuggingFace Hub, or the path of its directory")
     add("--output_dir", type=str, required=False,
         help="Directory where the model of the run is kept (default: models/fine_tuned/<task>/, in the repository)")
     add("--run_dir", type=str, required=False,
@@ -178,7 +179,10 @@ def parse_args():
                 break
 
     # The model: what names it, where it is read and its name on the HuggingFace Hub. See `model.store.resolve`
-    model = resolve(args["model_name"], args["offline"])
+    try:
+        model = resolve(args["model_name"], args["offline"])
+    except ModelsFileError as error:
+        sys.exit(str(error))
     args['model'] = model.name
     args['model_name'] = model.location
     args['hub_model_name'] = model.hub_name

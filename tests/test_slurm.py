@@ -21,7 +21,7 @@ def root(tmp_path):
     root = tmp_path / "root"
     (root / "recipes" / "cas" / "scripts").mkdir(parents=True)
     (root / "logs").mkdir()
-    (root / "models.txt").write_text("\n".join(MODELS) + "\n")
+    (root / "models.yaml").write_text("".join(f"Model-{number}: {model}\n" for number, model in enumerate(MODELS)))
     (root / "drbenchmark").mkdir()
     return root
 
@@ -39,9 +39,9 @@ def test_script_refuses_to_run_out_of_the_repository(script, tmp_path):
 
 
 @pytest.mark.parametrize("script", ALL_TASKS_SCRIPTS)
-@pytest.mark.parametrize("missing", ["drbenchmark", "models.txt", "recipes"])
+@pytest.mark.parametrize("missing", ["drbenchmark", "models.yaml", "recipes"])
 def test_script_for_all_tasks_needs_the_files_of_the_repository(script, missing, root, tmp_path):
-    """The command is run in the directory the job is submitted from, where it reads `models.txt` and the recipes."""
+    """The command is run in the directory the job is submitted from, where it reads `models.yaml` and the recipes."""
     (root / missing).rename(tmp_path / missing)
 
     completed, commands = run_without_slurm(REPO / script, cwd=root, directory=tmp_path / "slurm")

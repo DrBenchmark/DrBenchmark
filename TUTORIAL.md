@@ -30,7 +30,7 @@ python -m drbenchmark.train.cli --tasks quaero-ner_medline --models Dr-BERT/DrBE
 ```
 
 - `--tasks`: the task, one of the 27 names that `python -m drbenchmark.train.cli --help` lists and that [recipes/README.md](./recipes/README.md) describes. Several names can be given, or `all`.
-- `--models`: the model to fine-tune, by its name on the HuggingFace Hub or by the path of its directory. Without `--models`, the models are the ones of `models.txt`.
+- `--models`: the model to fine-tune, by its name on the HuggingFace Hub, by its short name of `models.yaml` (`DrBERT-FS`) or by the path of its directory. Without `--models`, the models are the ones of `models.yaml`.
 - `--offline false`: the network is used. The corpus is downloaded from the HuggingFace Hub and saved in `corpora/quaero/medline/`, where the next runs read it, and the model is read from the Hub. Without it nothing is downloaded: the corpus and the model have to be saved first. This is the default mode of the repository, for a machine without network access (see [Running the benchmark](./README.md#running-the-benchmark)).
 - `--epochs 5`: 5 epochs instead of the 15 of the task, to make the tutorial short. The hyper-parameters of a task are in its YAML file, [recipes/quaero/yaml/ner.yaml](./recipes/quaero/yaml/ner.yaml): a run of the benchmark is given none on its command line.
 
@@ -207,29 +207,29 @@ The results of a run have its predictions on the test set. The tool takes the ru
 
 ## 6. Free the disk space
 
-The two runs kept 890 MB of models, and one of them is taken to predict. `remove-kept-models` lists the other ones:
+The two runs kept 890 MB of models, and one of them is taken to predict. The command of the models lists the other ones:
 
 ```bash
-python -m drbenchmark.tools.cli remove-kept-models
+python -m drbenchmark.model.cli remove --fine-tuned
 ```
 
 ```plain
 /path/to/DrBenchmark/models/fine_tuned/quaero-ner_medline/DrBenchmark-quaero-ner_medline-21c0011d339ba72a  445.3 MB  (quaero-ner_medline, Dr-BERT/DrBERT-7GB, seed 1)
-1 model to remove, 445.3 MB: 1 model stays. Nothing was removed: give --remove to remove them.
+1 model to remove, 445.3 MB: 1 model stays. Nothing was removed: give --yes to remove them.
 ```
 
-`--remove` removes them. The results of the runs stay: their scores are collected as before. With `--keep_model false`, the command that trains does not keep the model of a run at all.
+`--yes` removes them. The results of the runs stay: their scores are collected as before. With `--keep_model false`, the command that trains does not keep the model of a run at all.
 
 ## What next
 
 **The runs of the tutorial are not runs of the benchmark**: they were trained for 5 epochs. The scores of runs that were not trained in the same way are not averaged: `collect-and-average-scores` stops, and lists what differs. Before the benchmark is run for this task and this model, remove the two runs of the tutorial: the models that the runs of the task kept for the model, then their results.
 
 ```bash
-python -m drbenchmark.tools.cli remove-kept-models --task quaero-ner_medline --model Dr-BERT/DrBERT-7GB --all --remove
+python -m drbenchmark.model.cli remove --fine-tuned --task quaero-ner_medline --model Dr-BERT/DrBERT-7GB --all --yes
 rm runs/quaero-ner_medline/DrBenchmark-quaero-ner_medline-988fab3d3f682c77.json runs/quaero-ner_medline/DrBenchmark-quaero-ner_medline-21c0011d339ba72a.json
 ```
 
-- **The whole benchmark**: `python -m drbenchmark.train.cli --tasks all --nb-run 4` does 4 runs of every task for each model of `models.txt`, which is where [other models](./README.md#evaluate-other-models) are added. On a cluster, the scripts for SLURM do one run per job: see [Running with SLURM](./README.md#running-with-slurm).
+- **The whole benchmark**: `python -m drbenchmark.train.cli --tasks all --nb-run 4` does 4 runs of every task for each model of `models.yaml`, which is where [other models](./README.md#evaluate-other-models) are added. On a cluster, the scripts for SLURM do one run per job: see [Running with SLURM](./README.md#running-with-slurm).
 - **Without network access**: `python -m drbenchmark.corpus.cli download` and `python -m drbenchmark.model.cli download` save the corpora and the models where the runs read them, on a machine that has the network. The command that trains is then typed without `--offline false`: the offline mode is the default one, and a run has the same name in both modes.
 - **Your own data**: the command that predicts labels the sentences of a file, and scores a model on an annotated corpus: see [Using a trained model](./README.md#using-a-trained-model).
 - **A task of your own**: [recipes/ADDING_A_TASK.md](./recipes/ADDING_A_TASK.md) adds a task to the benchmark, from a template recipe.

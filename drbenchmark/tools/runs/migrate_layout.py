@@ -33,6 +33,8 @@ from ...corpus import registry as corpus_registry, store as corpus_store
 from ...model import store as model_store
 from ...train.run import create_run_name
 
+# The file that listed the models to evaluate, one per line
+EARLIER_MODELS_FILE = "models.txt"
 # The three directories of a recipe, as its YAML file gave them
 DIRECTORIES_OF_A_RECIPE = {"output_dir": "../save_models", "run_dir": "../runs", "data_dir": "../data"}
 # The values of the options that the first runs did not have
@@ -74,6 +76,16 @@ def earlier_results():
     return found
 
 
+def earlier_models_file():
+    """The models of the `models.txt` of the earlier layout, when it is still there: one per line, but the comments."""
+    path = os.path.join(paths.REPO_DIR, EARLIER_MODELS_FILE)
+    if not os.path.isfile(path):
+        return []
+    with open(path, encoding="utf-8") as f:
+        lines = [line.strip() for line in f]
+    return [line for line in lines if line and not line.startswith("#")]
+
+
 def earlier_copies():
     """The copies of models of the earlier layout: the directories of `models/` that have a model."""
     kept_apart = {os.path.basename(paths.PRETRAINED_DIR), os.path.basename(paths.FINE_TUNED_DIR)}
@@ -85,13 +97,15 @@ def earlier_copies():
 def names_on_the_hub(results):
     """{name of the copy of a model: its name on the HuggingFace Hub}.
 
-    The copies had their names in lower case: the names are the ones of `models.txt`, then the
-    ones that the runs wrote, then the ones that the copies were loaded with.
+    The copies had their names in lower case: the names are the ones of `models.yaml` and of the
+    `models.txt` that it replaces, then the ones that the runs wrote, then the ones that the
+    copies were loaded with.
     """
     try:
         names = model_store.models_to_evaluate()
     except FileNotFoundError:
         names = []
+    names += earlier_models_file()
     names += [written["hyperparameters"]["hub_model_name"] for _, written in results if written["hyperparameters"].get("hub_model_name")]
     for directory in earlier_copies():
         try:
@@ -323,6 +337,11 @@ def main():
             if args.move:
                 move.do()
     left = [(path, reason) for _, of_the_kind in kinds.values() for path, reason in of_the_kind]
+    if earlier_models_file():
+        missing = [model for model in earlier_models_file() if model not in model_store.short_names()]
+        left.append((os.path.join(paths.REPO_DIR, EARLIER_MODELS_FILE), (
+            f"it is not read any more: the models to evaluate are in {os.path.basename(paths.MODELS_FILE)}, with their short names"
+            + (f". It does not have {', '.join(missing)}" if missing else ", which has all of its models"))))
     if left:
         print("left where they are:")
         for path, reason in left:

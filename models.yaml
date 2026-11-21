@@ -1,0 +1,11 @@
+# The models to evaluate: a short name, then the name of the model on the HuggingFace Hub, or the path of its directory.
+# The short name is the one of the model in the tables and the figures. It also names the model on a command line,
+# whatever its case: `--models drbert-fs`.
+CamemBERT: almanach/camembert-base
+CamemBERTa: almanach/camemberta-base
+FlauBERT: flaubert/flaubert_base_uncased
+XLM-RoBERTa: FacebookAI/xlm-roberta-base
+PubMedBERT: microsoft/BiomedNLP-PubMedBERT-base-uncased-abstract-fulltext
+DrBERT-FS: Dr-BERT/DrBERT-7GB
+DrBERT-CP: Dr-BERT/DrBERT-4GB-CP-PubMedBERT
+CamemBERT-BIO: almanach/camembert-bio-base
