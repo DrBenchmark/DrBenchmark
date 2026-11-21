@@ -217,6 +217,10 @@ def read_arguments(argv=None):
     if args['gradient_accumulation_steps'] < 1:
         raise ValueError(f"`gradient_accumulation_steps` must be at least 1, got {args['gradient_accumulation_steps']}.")
 
+    # Without a proportion, a run uses the whole training set: the YAML file of a recipe of one's own may not have one
+    if args['fewshot'] is None:
+        args['fewshot'] = 1.0
+
     # The examples that a run uses: a proportion of the training set, or at most a number of examples of a split.
     # What no corpus makes right is refused here, before anything is loaded, started or submitted. How many
     # examples a split has is only known once the corpus is read: see `trainer.prepare_splits`.
@@ -224,7 +228,7 @@ def read_arguments(argv=None):
         # A YAML file also gives texts, which `"0.5"` and `1e3` are for it, and true or false, which Python takes for 1 and 0
         return isinstance(value, int if whole else (int, float)) and not isinstance(value, bool)
 
-    if args['fewshot'] is not None and not (is_number(args['fewshot'], whole=False) and 0 < args['fewshot'] <= 1):
+    if not (is_number(args['fewshot'], whole=False) and 0 < args['fewshot'] <= 1):
         raise ValueError(
             f"`fewshot` must be a number above 0 and at most 1, got {args['fewshot']!r}: "
             "it is the proportion of the training set that the run uses, 0.25 for a quarter of it.")
@@ -234,7 +238,7 @@ def read_arguments(argv=None):
                 f"`{name}` must be a whole number, at least 1, got {args[name]!r}: "
                 "it is the number of examples that the run keeps of a split. Every example is used without it.")
 
-    if args['max_train_samples'] is not None and (args['fewshot'] is not None and args['fewshot'] != 1.0):
+    if args['max_train_samples'] is not None and args['fewshot'] != 1.0:
         raise ValueError('Cannot use `max_train_samples` and `fewshot` at the same time. Please check local and global config files.')
 
     if args['subset'] in subset2task_detail:

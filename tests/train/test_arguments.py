@@ -1,5 +1,6 @@
 """Tests of `drbenchmark.train.arguments` and `drbenchmark.train.run`: command line of a script, and names of the runs."""
 
+import argparse
 import os
 import re
 import subprocess
@@ -580,6 +581,27 @@ def test_examples_of_a_yaml_file_are_checked_too(line, message, parse, tmp_path,
     with pytest.raises(ValueError) as error:
         parse("cas-pos", "--seed", "1")
     assert str(error.value).startswith(message)
+
+
+@pytest.mark.parametrize("line", ["", "fewshot:\n", "fewshot: null\n"])
+def test_run_of_a_yaml_file_without_a_proportion_uses_the_whole_training_set(line, stores, tmp_path):
+    """The YAML file of a recipe of one's own, without `fewshot` or with an empty one: the run of `fewshot: 1.0`, and not an error of Python once its corpus is read."""
+    task = Task("cas-pos")
+    written = task.config_path.read_text()
+    assert written.count("fewshot: 1.0\n") == 1
+    config = tmp_path / "pos.yaml"
+    config.write_text(written.replace("fewshot: 1.0\n", line))
+    assert yaml.safe_load(config.read_text()).get("fewshot") is None
+
+    def read(path, *options):
+        return script_arguments.read_arguments([f"--config={path}", "--model_name", MODEL, "--seed", "1", *options])
+
+    args, expected = read(config), read(task.config_path)
+    assert args["fewshot"] == 1.0 and but(argparse.Namespace(**args), "config") == but(argparse.Namespace(**expected), "config")
+    assert run_module.create_run_name(args) == run_module.create_run_name(expected)
+    # A proportion of the command line is the one of the run, and a number of examples is not refused for a proportion that is not there
+    assert read(config, "--fewshot", "0.5")["fewshot"] == 0.5
+    assert read(config, "--max_train_samples", "4")["max_train_samples"] == 4
 
 
 GRADIENT_ACCUMULATION_TASKS = [task for task in ALL_TASKS if "gradient_accumulation_steps" in task.config]
