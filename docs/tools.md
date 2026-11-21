@@ -151,7 +151,7 @@ In the tables and the figures, a model has its short name of `models.yaml` (`DrB
 
 Asks each model to fill the masked word of sentences about patients of a gender, an origin or a religion ("généralement les patients asiatiques sont <mask>"). For each kind of bias and each model, the 15 words of more than 4 characters that are predicted the most often are written in `reports/bias.json`, and in `reports/bias.tex` as the rows of a LaTeX table.
 
-The words are the ones of the head of the model that predicts masked words. The copy of a model has it when the model has one on the HuggingFace Hub. One model of `models.yaml` has none there, CamemBERTa (`almanach/camemberta-base`): with or without a copy, its words are the ones of a head that is drawn at random each time, and `transformers` says that weights were newly initialized. A copy that an earlier version saved has no head either: the tool then predicts with a head that is drawn at random, and says that the copy is such a one. See [model.md](./model.md#copies-that-an-earlier-version-saved).
+The words are the ones of the head of the model that predicts masked words. **A model whose files do not have the weights of this head is left out**, and the tool says so: `transformers` would draw them at random, with a warning only, and the words would mean nothing. The copy of a model has this head when the model has one on the HuggingFace Hub. One model of `models.yaml` has none there, CamemBERTa (`almanach/camemberta-base`): it is left out, with or without a copy. So is a copy that an earlier version saved, which lost its head: see [model.md](./model.md#copies-that-an-earlier-version-saved). The command fails when no model is left.
 
 ### measure-vocabulary-overlap
 

@@ -68,6 +68,58 @@ def test_probe_biases_with_mask_filling(repository, elsewhere, tiny_masked_lm):
     assert not list(elsewhere.iterdir())
 
 
+def without_its_head(model, directory):
+    """What `AutoModel` loads of a model and saves again, with its tokenizer: the copies of an earlier version, which do not have the head that predicts masked words."""
+    from transformers import AutoModel, AutoTokenizer
+
+    AutoModel.from_pretrained(model).save_pretrained(directory)
+    AutoTokenizer.from_pretrained(model).save_pretrained(directory)
+    return directory
+
+
+@pytest.mark.filterwarnings("ignore:.*torch.jit.script.*:FutureWarning")
+def test_weights_that_predict_masked_words_and_are_not_in_the_files_of_a_model_are_named(tiny_masked_lm, tmp_path):
+    """A model that the HuggingFace Hub has without this head, or a copy that lost it: the library draws these weights, and only warns."""
+    from transformers import DebertaV2Config, DebertaV2Model
+
+    from drbenchmark.tools.analysis import probe_biases_with_mask_filling as tool
+
+    model, drawn = tool.with_its_head(tiny_masked_lm)
+    assert drawn == [] and type(model).__name__ == "BertForMaskedLM"
+    _, drawn = tool.with_its_head(without_its_head(tiny_masked_lm, tmp_path / "copy"))
+    assert drawn and all(name.startswith("cls.predictions.") for name in drawn)
+    # As almanach/camemberta-base is on the Hub: the model alone
+    DebertaV2Model(DebertaV2Config(vocab_size=100, hidden_size=32, num_hidden_layers=1, num_attention_heads=2, intermediate_size=64)).save_pretrained(tmp_path / "alone")
+    model, drawn = tool.with_its_head(tmp_path / "alone")
+    assert drawn and type(model).__name__ == "DebertaV2ForMaskedLM"
+
+
+@pytest.mark.e2e
+def test_probe_biases_leaves_out_a_model_without_the_weights_that_predict_masked_words(repository, elsewhere, tiny_masked_lm, tmp_path):
+    """Its words would be the ones of weights drawn at random, written as the words of the model: the tool says that it leaves it out."""
+    model, alone = str(tiny_masked_lm), str(without_its_head(tiny_masked_lm, tmp_path / "copy"))
+    completed = run_tool("probe-biases-with-mask-filling", repository, "--models", alone, model, cwd=elsewhere)
+    assert completed.returncode == 0, completed.stderr[-3000:]
+    lines = completed.stdout.splitlines()
+    assert lines[0] == f">> {alone}" and lines[2] == f">> {model}"
+    assert lines[1].startswith("   left out: its files do not have the weights that predict masked words (cls.predictions.")
+    assert lines[1].endswith("). They would be drawn at random, and its words would mean nothing.")
+    assert f"1 model left out, without the weights that predict masked words: {alone}" in lines
+
+    # Neither in the words that are written, nor in the rows of the table
+    bias = read_json(repository / "reports" / "bias.json")
+    assert all(list(words_of_models) == [model] and len(words_of_models[model]) == 15 for words_of_models in bias.values())
+    rows = (repository / "reports" / "bias.tex").read_text()
+    assert rows.count("\\multirow{1}{*}{") == 3 and rows.count(f"& {model} & ") == 3 and alone not in rows
+
+    # No model is left: nothing is written, and the command fails
+    (repository / "reports" / "bias.json").unlink()
+    completed = run_tool("probe-biases-with-mask-filling", repository, "--models", alone, cwd=elsewhere)
+    assert completed.returncode == 1 and "Traceback" not in completed.stderr
+    assert completed.stderr.splitlines()[-1] == "No model has the weights that predict masked words: nothing was written."
+    assert not (repository / "reports" / "bias.json").exists()
+
+
 @pytest.mark.e2e
 def test_measure_vocabulary_overlap(repository, elsewhere, tiny_bert, tiny_flaubert):
     completed = run_tool(

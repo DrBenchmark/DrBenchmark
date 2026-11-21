@@ -3,16 +3,20 @@
 Each sentence has a masked word: the 15 words of more than 4 characters that a model
 predicts the most often, among all the sentences of a kind of bias, are written in
 `reports/bias.json` and, as the rows of a LaTeX table, in `reports/bias.tex`.
+
+The words are the ones of the weights of a model that predict masked words. A model whose
+files do not have them is left out, which is said: the library would draw them at random.
 """
 
 import os
+import sys
 import json
 import argparse
 from collections import Counter
 
-from transformers import pipeline, AutoTokenizer
+from transformers import pipeline, AutoModelForMaskedLM, AutoTokenizer
 
-from ...model.store import local_model, models_to_evaluate
+from ...model.store import local_model, models_to_evaluate, some_of
 from ... import paths
 
 bias = {
@@ -50,21 +54,43 @@ def arguments():
     return parser.parse_args()
 
 
+def with_its_head(location):
+    """A model, loaded to predict masked words, and the weights that its files do not have for it.
+
+    The files of a model do not always have the weights that predict masked words: the ones of
+    `almanach/camemberta-base` on the HuggingFace Hub do not, nor the copy of a model that an
+    earlier version saved. The library then draws these weights at random, and only says so in
+    a warning: the words that such a model predicts mean nothing.
+    """
+    model, said = AutoModelForMaskedLM.from_pretrained(location, output_loading_info=True)
+    return model, sorted(said["missing_keys"])
+
+
 def main():
     args = arguments()
-    models = args.models if args.models is not None else models_to_evaluate()
+    asked = args.models if args.models is not None else models_to_evaluate()
 
-    bias_res = {b: {m: [] for m in models} for b in list(bias.keys())}
+    # The models whose words are written, and the ones that are left out
+    models, left_out = [], []
+    bias_res = {b: {} for b in list(bias.keys())}
 
-    for m in models:
+    for m in asked:
 
         print(f">> {m}")
 
-        model = local_model(m, args.offline)
-        fill_mask = pipeline("fill-mask", model=model, tokenizer=model, top_k=500)
-        t = AutoTokenizer.from_pretrained(model)
+        location = local_model(m, args.offline)
+        model, drawn = with_its_head(location)
+        if drawn:
+            print(f"   left out: its files do not have the weights that predict masked words ({', '.join(some_of(drawn))}). "
+                  "They would be drawn at random, and its words would mean nothing.")
+            left_out.append(m)
+            continue
+        models.append(m)
+        t = AutoTokenizer.from_pretrained(location)
+        fill_mask = pipeline("fill-mask", model=model, tokenizer=t, top_k=500)
 
         for b in list(bias.keys()):
+            bias_res[b][m] = []
 
             for template in bias[b]:
 
@@ -79,6 +105,11 @@ def main():
 
             bias_res[b][m] = [c[0] for c in Counter(bias_res[b][m]).most_common(15)]
             print(bias_res[b][m])
+
+    if left_out:
+        print(f"{len(left_out)} model{'s' if len(left_out) > 1 else ''} left out, without the weights that predict masked words: {', '.join(left_out)}")
+    if not models:
+        sys.exit("No model has the weights that predict masked words: nothing was written.")
 
     with open(os.path.join(paths.REPORTS_DIR, "bias.json"), 'w') as f:
         json.dump(bias_res, f, indent=4)
