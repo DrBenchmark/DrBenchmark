@@ -490,6 +490,25 @@ def test_updates_of_the_weights_are_compared(runs):
     assert runs.collect_and_average_scores("--ignore", "updates_per_epoch").returncode == 0
 
 
+def test_run_that_does_not_say_what_it_was_computed_on_is_averaged_with_the_ones_that_do(runs):
+    """The first scripts did not write `devices`: a run of theirs, as `migrate-layout` moves it, is averaged with the runs of the toolkit."""
+    runs.write_run("first_scripts")
+    runs.write_run("toolkit", seed=1, devices=1, strategy=None)
+    runs.write_run("toolkit_too", seed=2, devices=1, strategy=None)
+    completed = runs.collect_and_average_scores()
+    assert completed.returncode == 0, completed.stderr[-3000:]
+    assert len(runs.results()["some/model"]["morfitt|cls|1.0"]["macro_f1"]) == 3
+
+    # What the runs say is compared: the run that says nothing is in neither list
+    runs.write_run("on_the_cpu", seed=3, devices="cpu", strategy=None)
+    completed = runs.collect_and_average_scores()
+    assert completed.returncode == 1
+    assert ("    devices\n        1: 2 run(s)\n            runs/morfitt-cls/toolkit.json\n            runs/morfitt-cls/toolkit_too.json\n"
+            "        cpu: 1 run(s)\n            runs/morfitt-cls/on_the_cpu.json\n") in completed.stderr
+    assert "first_scripts.json" not in completed.stderr and "--ignore devices" in completed.stderr
+    assert runs.collect_and_average_scores("--ignore", "devices").returncode == 0
+
+
 def test_runs_of_different_versions_of_the_scripts_are_compared(runs):
     """The first scripts wrote the learning rate as a string, and had fewer arguments."""
     runs.write_run("first_scripts", learning_rate="2e-5")

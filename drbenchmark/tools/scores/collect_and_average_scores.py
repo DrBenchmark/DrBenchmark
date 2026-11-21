@@ -50,8 +50,10 @@ DESCRIPTIONS = {
     CORPUS_FINGERPRINT: "the examples of the corpus that the run read",
     MODEL_REVISION: "the commit, on the HuggingFace Hub, of the model that the run fine-tuned",
 }
+# What a run was computed on, among its hyper-parameters. The first scripts did not write it: they gave a run every GPU of the machine
+DEVICES = "devices"
 # What only the recent runs say: a run that does not say it is not known to differ from the other ones
-NOT_ALWAYS_KNOWN = (UPDATES_PER_EPOCH, CORPUS_FINGERPRINT, MODEL_REVISION)
+NOT_ALWAYS_KNOWN = (UPDATES_PER_EPOCH, CORPUS_FINGERPRINT, MODEL_REVISION, DEVICES)
 # A version that a run did not write
 UNKNOWN = "unknown"
 
