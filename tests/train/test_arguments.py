@@ -205,6 +205,40 @@ def test_arguments_of_a_run_are_read_once(parse, monkeypatch):
     assert script_arguments.arguments_of_the_run() is read[1] and len(read) == 2
 
 
+def test_argument_that_is_refused_stops_a_script_with_its_message(parse):
+    """What reads the arguments for a script: the value that is refused is said, and the script stops. A program that reads them is given the error."""
+    with pytest.raises(script_arguments.Refused) as error:
+        parse("cas-pos", "--seed", "1", "--fewshot", "2")
+    message = str(error.value)
+    assert message.startswith("`fewshot` must be a number above 0 and at most 1, got 2.0: ") and isinstance(error.value, ValueError)
+    # The command line of the script is still the one that `parse` gave it
+    for read in (script_arguments.stop_if_already_computed, script_arguments.arguments_of_the_run):
+        with pytest.raises(SystemExit) as stopped:
+            read()
+        assert stopped.value.code == message
+
+
+@pytest.mark.parametrize("line, options, message", [
+    ('gradient_accumulation_steps: "2"', [], "`gradient_accumulation_steps` must be a number, got '2': a YAML file reads a number as a text when it is written "
+                                             "between quotes, or without a dot as 1e-5, which is written 1.0e-5."),
+    ("batch_size: 16.0", [], "`batch_size` must be a whole number, got 16.0: a YAML file writes a whole number without a dot."),
+    ("", ["--fewshot", "2"], "`fewshot` must be a number above 0 and at most 1, got 2.0: it is the proportion of the training set that the run uses, 0.25 for a quarter of it."),
+    ("", ["--devices", "2"], "`--devices 2`: a run uses several GPUs with `--strategy ddp`. Without it, the command that trains, `python -m drbenchmark.train.cli`, gives one GPU to each run."),
+])
+def test_script_of_a_task_says_what_is_refused_without_the_trace_of_an_error(line, options, message, tmp_path):
+    """The script, as the command that trains starts it: what it prints is what is wrong with the value, not the lines of Python that found it."""
+    task = Task("cas-pos")
+    config = tmp_path / "pos.yaml"
+    config.write_text(task.config_path.read_text() + f"\n{line}\n")
+    program, *arguments = task.command(MODEL)
+    arguments[arguments.index("--config") + 1] = str(config)
+    completed = subprocess.run(
+        [program, *arguments, "--seed", "0", "--run_dir", f"{tmp_path}/", *options], cwd=tmp_path, capture_output=True, text=True, timeout=120,
+    )
+    assert completed.returncode == 1 and "Traceback" not in completed.stderr
+    assert (completed.stdout, completed.stderr.splitlines()) == ("", [message])
+
+
 # ---------------------------------------------------------------------------------------------
 # The model of a run: what names it, where it is read, and its name on the HuggingFace Hub
 # ---------------------------------------------------------------------------------------------
@@ -604,6 +638,44 @@ def test_run_of_a_yaml_file_without_a_proportion_uses_the_whole_training_set(lin
     assert read(config, "--max_train_samples", "4")["max_train_samples"] == 4
 
 
+@pytest.mark.parametrize("name", ["task", "dataset", "model_name", "epochs", "batch_size", "learning_rate", "weight_decay"])
+def test_run_of_a_yaml_file_that_lacks_a_value_says_which_one(name, stores, tmp_path):
+    """The YAML file of a recipe of one's own, where a line was forgotten: the run says which value it needs, in place of the error of what first reads it."""
+    task = Task("cas-pos")
+    lines = task.config_path.read_text().splitlines()
+    assert sum(line.startswith(f"{name}:") for line in lines) == 1
+    config = tmp_path / "pos.yaml"
+    config.write_text("\n".join(line for line in lines if not line.startswith(f"{name}:")) + "\n")
+    arguments = [f"--config={config}", "--seed", "1"] + ([] if name == "model_name" else ["--model_name", MODEL])
+
+    with pytest.raises(script_arguments.Refused) as error:
+        script_arguments.read_arguments(arguments)
+    option = "" if name in ("task", "dataset") else f", or the command line with `--{name}`"
+    assert str(error.value) == f"`{name}` is not given, and a run needs it: the YAML file of the task, {config}, gives it{option}."
+    # The command line gives the values that it has an option for
+    if name == "model_name":
+        assert script_arguments.read_arguments([*arguments, "--model_name", MODEL])["model"] == MODEL
+    elif option:
+        assert script_arguments.read_arguments([*arguments, f"--{name}", "3"])[name] == 3
+
+
+def test_yaml_file_that_is_empty_gives_no_value(stores, tmp_path):
+    """A file that only has comments: the run asks for the first value that it needs, and `config.yaml` may be empty too."""
+    config = tmp_path / "pos.yaml"
+    config.write_text("# The hyper-parameters of the task\n")
+    with pytest.raises(script_arguments.Refused, match="^`task` is not given, and a run needs it: the YAML file of the task, "):
+        script_arguments.read_arguments([f"--config={config}", "--model_name", MODEL, "--seed", "1"])
+
+
+def test_file_of_the_values_of_every_task_may_be_empty(stores, tmp_path, monkeypatch):
+    """`config.yaml` without a value: a run has the ones of the YAML file of its task."""
+    empty = tmp_path / "config.yaml"
+    empty.write_text("# Nothing is changed for every task\n")
+    monkeypatch.setattr(paths, "CONFIG_FILE", str(empty))
+    args = script_arguments.read_arguments([f"--config={Task('cas-pos').config_path}", "--model_name", MODEL, "--seed", "1"])
+    assert (args["epochs"], args["offline"], args["max_position_embeddings"]) == (10, None, None)
+
+
 GRADIENT_ACCUMULATION_TASKS = [task for task in ALL_TASKS if "gradient_accumulation_steps" in task.config]
 
 
@@ -635,6 +707,62 @@ def test_no_gradient_accumulation_by_default(task, parse):
 def test_gradient_accumulation_needs_at_least_one_batch(value, parse):
     with pytest.raises(ValueError, match="gradient_accumulation_steps"):
         parse("cas-pos", "--gradient_accumulation_steps", value)
+
+
+@pytest.mark.parametrize("line, name, written", [
+    # Between quotes, without a dot, or a word: what a YAML file reads as a text
+    ('gradient_accumulation_steps: "2"', "gradient_accumulation_steps", "'2'"),
+    ("learning_rate: 1e-5", "learning_rate", "'1e-5'"),
+    ('epochs: "3"', "epochs", "'3'"),
+    ("batch_size: sixteen", "batch_size", "'sixteen'"),
+    ('weight_decay: "0.01"', "weight_decay", "'0.01'"),
+    ('max_position_embeddings: "512"', "max_position_embeddings", "'512'"),
+    ('seed: "1"', "seed", "'1'"),
+    # true and false, which Python takes for 1 and 0, and a list
+    ("gradient_accumulation_steps: true", "gradient_accumulation_steps", "True"),
+    ("epochs: [3]", "epochs", "[3]"),
+])
+def test_number_of_a_yaml_file_that_is_not_one_is_refused(line, name, written, parse, tmp_path, monkeypatch):
+    """When the arguments are read, with what a YAML file does of such a value: not by an error of the libraries, once the model is loaded."""
+    config = tmp_path / "config.yaml"
+    config.write_text((REPO / "config.yaml").read_text() + f"\n{line}\n")
+    monkeypatch.setattr(paths, "CONFIG_FILE", str(config))
+    with pytest.raises(ValueError) as error:
+        # The seed of the file is the one that is read: the command line would give a number
+        parse("cas-pos", *([] if name == "seed" else ["--seed", "1"]))
+    assert str(error.value) == (f"`{name}` must be a number, got {written}: a YAML file reads a number as a text when it is written "
+                                "between quotes, or without a dot as 1e-5, which is written 1.0e-5.")
+
+
+@pytest.mark.parametrize("line, name", [
+    ("batch_size: 16.0", "batch_size"),
+    ("seed: 1.0", "seed"),
+    ("gradient_accumulation_steps: 2.5", "gradient_accumulation_steps"),
+    # The line of `config.yaml` that its comment says to change
+    ("max_position_embeddings: 1024.0", "max_position_embeddings"),
+])
+def test_number_of_a_yaml_file_that_is_not_whole_is_refused(line, name, parse, tmp_path, monkeypatch):
+    """A seed, a size or a length that is written with a dot: the libraries that train stop on it, each with an error of its own, once the model is loaded."""
+    config = tmp_path / "config.yaml"
+    config.write_text((REPO / "config.yaml").read_text() + f"\n{line}\n")
+    monkeypatch.setattr(paths, "CONFIG_FILE", str(config))
+    with pytest.raises(ValueError) as error:
+        parse("cas-pos", *([] if name == "seed" else ["--seed", "1"]))
+    assert str(error.value) == f"`{name}` must be a whole number, got {line.split(': ')[1]}: a YAML file writes a whole number without a dot."
+    # The command line, which makes numbers of what it reads, gives the run its number
+    if name != "seed":
+        assert getattr(parse("cas-pos", "--seed", "1", f"--{name}", "3"), name) == 3
+
+
+def test_numbers_of_a_yaml_file_are_read_as_they_are_written(parse, tmp_path, monkeypatch):
+    """With a dot or without one, and none at all for the ones that have a default value: nothing is refused of what a run can use."""
+    config = tmp_path / "config.yaml"
+    config.write_text((REPO / "config.yaml").read_text() + "\nlearning_rate: 1.0e-5\nweight_decay: 0\nepochs: 2.0\ngradient_accumulation_steps: 2\nmax_position_embeddings:\n")
+    monkeypatch.setattr(paths, "CONFIG_FILE", str(config))
+    args = parse("cas-pos", "--seed", "1")
+    assert (args.learning_rate, args.weight_decay, args.epochs, args.gradient_accumulation_steps, args.max_position_embeddings) == (1e-5, 0, 2.0, 2, None)
+    assert script_arguments.is_number(3) and script_arguments.is_number(0.5) and script_arguments.is_number(3, whole=True)
+    assert not script_arguments.is_number(0.5, whole=True) and not script_arguments.is_number("3") and not script_arguments.is_number(True)
 
 
 @pytest.mark.parametrize("value, expected", [(None, True), ("true", True), ("false", False)])

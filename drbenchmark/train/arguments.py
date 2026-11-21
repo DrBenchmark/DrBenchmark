@@ -24,6 +24,14 @@ subset2task_detail = {
 }
 
 
+class Refused(ValueError):
+    """An argument of a run that cannot be used: the message says what is wrong with it, and what to give.
+
+    The script of a task stops with this message alone, as it does for a corpus or a model that
+    is not saved: the trace of an error of Python says nothing more to who gave the value.
+    """
+
+
 def str2bool(value):
     """Parse a boolean given on the command line, e.g. `--offline False`.
 
@@ -47,6 +55,23 @@ def devices(value):
     if number < 1 or isinstance(value, bool):
         raise argparse.ArgumentTypeError(f"expected cpu or a number of GPUs, got '{value}'")
     return number
+
+
+# The arguments of a run that are numbers: the command line makes numbers of them, and a YAML file gives what it reads.
+# The first ones are whole numbers: the libraries that train stop on a seed, a size or a length that is written with a dot
+WHOLE_NUMBERS = ("seed", "batch_size", "gradient_accumulation_steps", "max_position_embeddings")
+NUMBERS = WHOLE_NUMBERS + ("epochs", "weight_decay", "learning_rate")
+# The arguments that a run cannot do without. The YAML file of its task gives them; the command line has no option for the first two
+REQUIRED = ("task", "dataset", "model_name", "epochs", "batch_size", "learning_rate", "weight_decay")
+
+
+def is_number(value, whole=False):
+    """Whether a value is a number, and a whole one when it is asked: neither a text, nor true or false.
+
+    A YAML file gives a text for a number that is written between quotes, or without a dot as
+    `1e-5`, and Python takes true and false for 1 and 0.
+    """
+    return isinstance(value, int if whole else (int, float)) and not isinstance(value, bool)
 
 
 # What says that a process is one of the processes of a distributed training: see `distributed`
@@ -167,14 +192,22 @@ def stop_if_already_computed():
     `arguments_of_the_run`, which the training calls.
     """
     global _ARGUMENTS
-    _ARGUMENTS = parse_args()
+    _ARGUMENTS = read_or_stop()
 
 
 def arguments_of_the_run():
     """The arguments of the run: the ones that `stop_if_already_computed` read, or else the command line."""
     global _ARGUMENTS
     args, _ARGUMENTS = _ARGUMENTS, None
-    return parse_args() if args is None else args
+    return read_or_stop() if args is None else args
+
+
+def read_or_stop():
+    """The arguments of the run of a script: an argument that is refused stops the script with what is wrong, see `Refused`."""
+    try:
+        return parse_args()
+    except Refused as error:
+        sys.exit(str(error))
 
 
 def read_arguments(argv=None):
@@ -195,9 +228,10 @@ def read_arguments(argv=None):
     # Load local config arguments is any
     args_local = {}
     if args_cli["config"]:
-        args_local = yaml.safe_load(open(args_cli["config"]))
+        # A file that is empty gives no value
+        args_local = yaml.safe_load(open(args_cli["config"])) or {}
     # Load global config arguments
-    args_global = yaml.safe_load(open(paths.CONFIG_FILE))
+    args_global = yaml.safe_load(open(paths.CONFIG_FILE)) or {}
 
     # Update args with local arguments (which contains great default for each task)
     args.update(args_local)
@@ -207,6 +241,13 @@ def read_arguments(argv=None):
     #  and fills missing arguments with default values
     args.update({k: v for k, v in args_cli.items() if v is not None or k not in args})
 
+    # What a run cannot do without is asked for here: this function, then the libraries that train, would stop on a value
+    # that is not there, each with an error of its own. The YAML file of a recipe of one's own may lack a line
+    for name in REQUIRED:
+        if args.get(name) is None:
+            option = "" if name in ("task", "dataset") else f", or the command line with `--{name}`"
+            raise Refused(f"`{name}` is not given, and a run needs it: the YAML file of the task, {args_cli['config']}, gives it{option}.")
+
     # The best model of a run is kept unless it is said not to be
     if args['keep_model'] is None:
         args['keep_model'] = True
@@ -214,8 +255,18 @@ def read_arguments(argv=None):
     # Without gradient accumulation, the weights are updated after each batch
     if args['gradient_accumulation_steps'] is None:
         args['gradient_accumulation_steps'] = 1
+
+    # What is not a number is refused here, with what a YAML file does: the libraries that train would stop
+    # on it later, once the model is loaded, with an error of their own
+    for name in NUMBERS:
+        if args.get(name) is not None and not is_number(args[name]):
+            raise Refused(
+                f"`{name}` must be a number, got {args[name]!r}: a YAML file reads a number as a text when it is written "
+                "between quotes, or without a dot as 1e-5, which is written 1.0e-5.")
+        if name in WHOLE_NUMBERS and args.get(name) is not None and not is_number(args[name], whole=True):
+            raise Refused(f"`{name}` must be a whole number, got {args[name]!r}: a YAML file writes a whole number without a dot.")
     if args['gradient_accumulation_steps'] < 1:
-        raise ValueError(f"`gradient_accumulation_steps` must be at least 1, got {args['gradient_accumulation_steps']}.")
+        raise Refused(f"`gradient_accumulation_steps` must be at least 1, got {args['gradient_accumulation_steps']}.")
 
     # Without a proportion, a run uses the whole training set: the YAML file of a recipe of one's own may not have one
     if args['fewshot'] is None:
@@ -224,22 +275,18 @@ def read_arguments(argv=None):
     # The examples that a run uses: a proportion of the training set, or at most a number of examples of a split.
     # What no corpus makes right is refused here, before anything is loaded, started or submitted. How many
     # examples a split has is only known once the corpus is read: see `trainer.prepare_splits`.
-    def is_number(value, whole):
-        # A YAML file also gives texts, which `"0.5"` and `1e3` are for it, and true or false, which Python takes for 1 and 0
-        return isinstance(value, int if whole else (int, float)) and not isinstance(value, bool)
-
-    if not (is_number(args['fewshot'], whole=False) and 0 < args['fewshot'] <= 1):
-        raise ValueError(
+    if not (is_number(args['fewshot']) and 0 < args['fewshot'] <= 1):
+        raise Refused(
             f"`fewshot` must be a number above 0 and at most 1, got {args['fewshot']!r}: "
             "it is the proportion of the training set that the run uses, 0.25 for a quarter of it.")
     for name in ('max_train_samples', 'max_val_samples', 'max_test_samples'):
         if args[name] is not None and not (is_number(args[name], whole=True) and args[name] >= 1):
-            raise ValueError(
+            raise Refused(
                 f"`{name}` must be a whole number, at least 1, got {args[name]!r}: "
                 "it is the number of examples that the run keeps of a split. Every example is used without it.")
 
     if args['max_train_samples'] is not None and args['fewshot'] != 1.0:
-        raise ValueError('Cannot use `max_train_samples` and `fewshot` at the same time. Please check local and global config files.')
+        raise Refused('Cannot use `max_train_samples` and `fewshot` at the same time. Please check local and global config files.')
 
     if args['subset'] in subset2task_detail:
         args['task'] += '_' + subset2task_detail[args['subset']]
@@ -275,16 +322,16 @@ def read_arguments(argv=None):
     try:
         args['devices'] = 1 if args['devices'] is None else devices(args['devices'])
     except argparse.ArgumentTypeError as error:
-        raise ValueError(f"`devices`: {error}")
+        raise Refused(f"`devices`: {error}")
     if args['strategy'] is not None and args['devices'] in ("cpu", 1):
-        raise ValueError(f"`--strategy {args['strategy']}` shares a run between several GPUs: give their number, `--devices 2` for instance.")
+        raise Refused(f"`--strategy {args['strategy']}` shares a run between several GPUs: give their number, `--devices 2` for instance.")
     if args['devices'] not in ("cpu", 1):
         if args['strategy'] is None:
-            raise ValueError(
+            raise Refused(
                 f"`--devices {args['devices']}`: a run uses several GPUs with `--strategy ddp`. Without it, the command that trains, "
                 "`python -m drbenchmark.train.cli`, gives one GPU to each run.")
         if args['batch_size'] % args['devices']:
-            raise ValueError(
+            raise Refused(
                 f"The batch size of the run, {args['batch_size']}, cannot be divided between {args['devices']} GPUs: "
                 "each of them reads the same number of examples of a batch.")
 
