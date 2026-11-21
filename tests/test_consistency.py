@@ -10,9 +10,7 @@ import re
 import pytest
 import yaml
 
-from helpers import ALL_TASKS, PACKAGE, RECIPE_NAMES, RECIPES, REPO, TASKS, load_module
-
-from drbenchmark import protocol
+from helpers import ALL_TASKS, PACKAGE, RECIPE_NAMES, RECIPES, REPO, load_module
 
 
 def task_ids(task):
@@ -101,44 +99,6 @@ def test_what_the_commands_write_is_not_in_the_repository_of_git(directory):
     assert (REPO / directory / ".gitignore").read_text().splitlines()[0] == "*"
 
 
-def names_of_tasks(text):
-    """The names of tasks of the benchmark that are written in a text."""
-    return re.findall("|".join(sorted(TASKS, key=len, reverse=True)), text)
-
-
-@pytest.mark.parametrize("script", ["run_all_slurm.sh", "run_all_jean_zay.sh"])
-def test_slurm_script_asks_the_command_for_every_task(script):
-    """The tasks are only listed in the table of the tasks: the scripts for SLURM ask the command for a run of all of them."""
-    source = (REPO / script).read_text()
-    assert 'srun python -m drbenchmark.train.cli --tasks all --nb-run "$NBR_RUNS" --job "$SLURM_ARRAY_TASK_ID"' in source.splitlines()
-    # Neither a task nor a launcher is written in the script
-    assert names_of_tasks(source) == []
-    assert not re.search(r"run_\w+\.sh", source)
-
-
-@pytest.mark.parametrize("script", ["run_all_slurm.sh", "run_all_jean_zay.sh"])
-def test_slurm_script_does_the_runs_of_the_benchmark(script):
-    """One job per run of each task for each model: when the job array is too small, runs are silently skipped."""
-    source = (REPO / script).read_text()
-    runs = int(re.search(r"^NBR_RUNS=(\d+)$", source, re.M).group(1))
-    assert runs == protocol.NB_RUNS
-
-    # The models of `models.yaml`: a short name and a model on each line, but the comments
-    models = yaml.safe_load((REPO / "models.yaml").read_text())
-    assert len(models) == 8 and all(isinstance(short, str) and isinstance(model, str) for short, model in models.items())
-    first, last = re.search(r"^#SBATCH --array=(\d+)-(\d+)%\d+", source, re.M).groups()
-    assert (int(first), int(last)) == (0, len(ALL_TASKS) * len(models) * runs - 1)
-
-
-def test_task_of_run_one_jean_zay_is_one_of_the_benchmark():
-    """`run_one_jean_zay.sh` does one task, which has a name that the command accepts."""
-    script = (REPO / "run_one_jean_zay.sh").read_text()
-    (task,) = re.findall(r"^TASK='([^']+)'$", script, re.M)
-    assert task in TASKS
-    # The other tasks are not listed: their names are the ones of `python -m drbenchmark.train.cli --help`
-    assert names_of_tasks(script) == [task]
-
-
 def test_recipes_readme_lists_every_task():
     """The table of `recipes/README.md` gives the name of each task of the benchmark and the command of its launcher."""
     rows = re.findall(r"\| `([a-z0-9]+-[a-z_]+)`\s*\| `(\./run[^`]*)`\s*\|$", (RECIPES / "README.md").read_text(), re.M)
@@ -173,11 +133,6 @@ def test_text_files_have_unix_line_endings():
     # The README file of each recipe, among other ones
     assert len(files) > 100
     assert [str(path.relative_to(REPO)) for path in files if b"\r" in path.read_bytes()] == []
-
-
-@pytest.mark.parametrize("script", ["run_all_slurm.sh", "run_all_jean_zay.sh", "run_one_jean_zay.sh"])
-def test_script_for_slurm_is_executable(script):
-    assert os.access(REPO / script, os.X_OK), f"{script} is not executable"
 
 
 def test_conda_environment_installs_the_requirements():

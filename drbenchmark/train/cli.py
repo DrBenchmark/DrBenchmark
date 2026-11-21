@@ -1,29 +1,48 @@
 """Train and evaluate models on tasks of the benchmark.
 
-    python -m drbenchmark.train.cli --tasks cas-pos --models Dr-BERT/DrBERT-7GB
+    python -m drbenchmark.train.cli --tasks cas-pos --models DrBERT-FS
     python -m drbenchmark.train.cli --tasks all --nb-run 4
+    python -m drbenchmark.train.cli --tasks all --nb-run 4 --devices 4
+    python -m drbenchmark.train.cli --tasks all --nb-run 4 --devices 2 --strategy ddp
+    python -m drbenchmark.train.cli --tasks all --nb-run 4 --slurm jean-zay --submit
 
 A run is a task, a model and a seed. The script of the task is started for each run, with
 the Python that runs this command: `recipes/<recipe>/scripts/<script>`. A run whose results
 exist is not computed again.
+
+What the runs are computed on:
+- by default, one GPU: the first one that is visible, even when the machine has several, or
+  the CPU when it has none. The runs are done one after the other;
+- `--devices cpu`: the CPU, whatever the machine has;
+- `--devices N`: N runs at the same time, each of them on one of N GPUs. What each run prints
+  is then written in a file of `logs/`;
+- `--devices N --strategy ddp`: one run after the other, each of them trained on N GPUs that
+  share each batch (DistributedDataParallel);
+- `--slurm <profile>`: nothing is computed here. A job array for SLURM is written, with one
+  job for each run that is not computed yet: it is printed, or given to `sbatch` with
+  `--submit`. A profile is a file of `slurm/`, named after its cluster.
 """
 
 import argparse
+import concurrent.futures
 import json
 import logging
 import os
+import queue
+import re
 import subprocess
 import sys
 import tempfile
 
-from . import arguments as recipe_arguments
+from . import arguments as recipe_arguments, slurm
+from .. import paths
 from ..model.store import ModelsFileError, models_to_evaluate
 from ..task.registry import TASKS, command
-from .run import ALREADY_COMPUTED, STATUS_FILE
+from .run import ALREADY_COMPUTED, STATUS_FILE, get_run_path
 
-# Options of the recipes that are not options of the command: it sets the first four itself for
-# each run, and the directories of the runs are the ones of the repository
-NOT_OPTIONS_OF_THE_COMMAND = ('config', 'model_name', 'subset', 'seed', 'output_dir', 'run_dir', 'data_dir')
+# Options of the recipes that are not options of the command: it sets the first four itself for each run, the
+# directories of the runs are the ones of the repository, and it decides what each run is computed on
+NOT_OPTIONS_OF_THE_COMMAND = ('config', 'model_name', 'subset', 'seed', 'output_dir', 'run_dir', 'data_dir', 'devices', 'strategy')
 
 
 def arguments():
@@ -41,10 +60,22 @@ def arguments():
     parser.add_argument("--seed", type=int, required=False,
                         help="Seed of the first run of each task for each model: the next runs have the next "
                              "seeds (default: 0)", default=0)
+    parser.add_argument("--devices", type=recipe_arguments.devices, required=False, metavar="{cpu,N}", default=1,
+                        help="What the runs are computed on: cpu, or a number of GPUs (default: 1, the first GPU that is visible). "
+                             "With several GPUs, as many runs are done at the same time, each on its GPU: their output is written in logs/.")
+    parser.add_argument("--strategy", type=str, required=False, choices=["ddp"], default=None,
+                        help="With --devices N, give the N GPUs to each run instead of one GPU to each of N runs: its training is "
+                             "shared between them (ddp: DistributedDataParallel), and the runs are done one after the other.")
+    parser.add_argument("--slurm", type=str, required=False, metavar="PROFILE", default=None,
+                        help="Instead of doing the runs, write a job array for SLURM with one job for each run that is not computed "
+                             f"yet, with the profile of a cluster: one of the files of slurm/ ({', '.join(slurm.profiles()) or 'none'}). "
+                             "The job array is printed, or submitted with --submit.")
+    parser.add_argument("--submit", action="store_true",
+                        help="With --slurm: give the job array to sbatch instead of printing it.")
     parser.add_argument("--job", type=int, required=False,
                         help="Only do the run that has this number, from 0, among the runs that are asked for: they "
-                             "are numbered task by task, then model by model. A job of a job array of SLURM does "
-                             "the run that has its number this way: see run_all_slurm.sh.", default=None)
+                             "are numbered task by task, then model by model. For a job array of your own, whose jobs "
+                             "give their number: --job $SLURM_ARRAY_TASK_ID.", default=None)
     parser.add_argument("--log-level", type=str, required=False,
                         help="Level of logging (default: INFO)", default='INFO')
     recipes = parser.add_argument_group(
@@ -59,8 +90,151 @@ def arguments():
         parser.error(f'the seeds of the runs have to be between 0 and 2**32-1: --seed {args.seed} --nb-run {args.nb_run}')
     if args.job is not None and args.job < 0:
         parser.error(f'the runs are numbered from 0: --job {args.job}')
+    if args.strategy is not None and args.devices in ('cpu', 1):
+        parser.error(f'--strategy {args.strategy} shares each run between several GPUs: give their number, --devices 2 for instance')
+    if args.submit and args.slurm is None:
+        parser.error('--submit gives a job array to sbatch: it goes with --slurm')
+    if args.slurm is not None and args.job is not None:
+        parser.error('--slurm writes one job for each run: --job is for a job array of your own')
+    if args.slurm is not None and args.devices not in ('cpu', 1) and args.strategy is None:
+        parser.error(f'--slurm writes one job for each run: with --devices {args.devices}, give --strategy ddp for a job to use its GPUs')
 
     return args, given_to_the_recipes
+
+
+def devices_of_the_runs(args):
+    """The options that say to each run what it is computed on: nothing for one GPU, which a run takes by itself."""
+    if args.devices == 'cpu':
+        return ['--devices', 'cpu']
+    if args.strategy is not None:
+        return ['--devices', str(args.devices), '--strategy', args.strategy]
+    return []
+
+
+def visible_gpus(number):
+    """The GPUs that are given to the runs that are done at the same time: one for each of them."""
+    visible = os.environ.get('CUDA_VISIBLE_DEVICES')
+    if visible is not None:
+        gpus = [gpu.strip() for gpu in visible.split(',') if gpu.strip()]
+    else:
+        # The library is only loaded to count them: the command starts faster without it
+        import torch
+
+        gpus = [str(index) for index in range(torch.cuda.device_count())]
+    if len(gpus) < number:
+        sys.exit(f'--devices {number}: {len(gpus)} GPU(s) are visible on this machine' + (f' (CUDA_VISIBLE_DEVICES={visible})' if visible is not None else ''))
+    return gpus[:number]
+
+
+def log_of(task, model, seed):
+    """The file where the output of a run is written, when several runs are done at the same time."""
+    return os.path.join(paths.LOGS_DIR, f"{task}_{re.sub(r'[^A-Za-z0-9.-]+', '_', model).strip('_')}_seed{seed}.log")
+
+
+def do_run(task, model, seed, options, gpu=None, log=None):
+    """Start the script of a run and wait for it: its exit code, and whether its results existed already.
+
+    The script is started in the current directory: a model that is given by a relative path is looked for there.
+    `gpu` is the GPU that the run is given, and `log` the file that gets what it prints.
+    """
+    with tempfile.TemporaryDirectory(prefix='drbenchmark_') as directory:
+        # Where the run writes what it did: see `report_status` in drbenchmark/train/run.py
+        status_file = os.path.join(directory, 'status.json')
+        environ = dict(os.environ, **{STATUS_FILE: status_file})
+        if gpu is not None:
+            environ['CUDA_VISIBLE_DEVICES'] = gpu
+        run = command(task, model, ['--seed', str(seed), *options])
+        if log is None:
+            returncode = subprocess.call(run, env=environ)
+        else:
+            with open(log, 'w', encoding='utf-8') as output:
+                returncode = subprocess.call(run, env=environ, stdout=output, stderr=subprocess.STDOUT)
+        already_computed = False
+        if returncode == 0 and os.path.exists(status_file):
+            with open(status_file, encoding='utf-8') as f:
+                already_computed = json.load(f)['status'] == ALREADY_COMPUTED
+    return returncode, already_computed
+
+
+def one_after_the_other(runs, args, options):
+    """Do the runs in turn: [(exit code, already computed)]."""
+    done = []
+    for task, model, iteration in runs:
+        # Each run has its own seed, always the same: the recipe names its results after its
+        # arguments, and does not compute again a run whose results exist
+        seed = args.seed + iteration
+        logging.info('=============================')
+        logging.info(f'Evaluating {model} on {task} (run {iteration}, seed {seed})')
+        logging.info('=============================')
+        logging.info('')
+        try:
+            done.append(do_run(task, model, seed, options))
+        except KeyboardInterrupt:
+            logging.info('KeyboardInterrupt Exiting...')
+            sys.exit(130)
+        if done[-1][0] != 0:
+            logging.error(f'Evaluation of {model} on {task} (run {iteration}) failed with exit code {done[-1][0]}')
+    return done
+
+
+def at_the_same_time(runs, args, options):
+    """Do the runs on the GPUs, one run on each GPU at a time: [(exit code, already computed)], in the order of the runs."""
+    free = queue.Queue()
+    for gpu in visible_gpus(args.devices):
+        free.put(gpu)
+    os.makedirs(paths.LOGS_DIR, exist_ok=True)
+
+    def on_a_gpu(run):
+        task, model, iteration = run
+        seed = args.seed + iteration
+        gpu = free.get()
+        try:
+            log = log_of(task, model, seed)
+            logging.info(f'Evaluating {model} on {task} (run {iteration}, seed {seed}) on the GPU {gpu}: {log}')
+            returncode, already_computed = do_run(task, model, seed, options, gpu, log)
+            if returncode != 0:
+                logging.error(f'Evaluation of {model} on {task} (run {iteration}) failed with exit code {returncode}: see {log}')
+            else:
+                logging.info(f'{model} on {task} (run {iteration}): {"already computed" if already_computed else "computed"}')
+            return returncode, already_computed
+        finally:
+            free.put(gpu)
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=args.devices) as workers:
+        try:
+            return list(workers.map(on_a_gpu, runs))
+        except KeyboardInterrupt:
+            logging.info('KeyboardInterrupt Exiting...')
+            workers.shutdown(wait=False, cancel_futures=True)
+            sys.exit(130)
+
+
+def write_job_array(runs, args, options):
+    """Write the job array of the runs that are not computed yet, and submit it when it is asked."""
+    jobs = []
+    for task, model, iteration in runs:
+        seed = args.seed + iteration
+        # The arguments of the run, as its script reads them: its results are looked for where it writes them
+        try:
+            run = recipe_arguments.read_arguments(command(task, model, ['--seed', str(seed), *options])[2:])
+        except ValueError as error:
+            sys.exit(f'{task}, {model}: {error}')
+        if os.path.exists(get_run_path(run)):
+            continue
+        # A job goes to the repository first: a model that is given from the current directory is given whole
+        model = os.path.abspath(model) if os.path.exists(model) else model
+        level = [] if args.log_level == 'INFO' else ['--log-level', args.log_level]
+        jobs.append(['python', '-m', 'drbenchmark.train.cli', '--tasks', task, '--models', model, '--nb-run', '1', '--seed', str(seed), *options, *level])
+
+    logging.info(f'{len(runs)} run(s): {len(jobs)} to compute, {len(runs) - len(jobs)} already computed')
+    try:
+        script = slurm.job_array(args.slurm, jobs)
+        if args.submit:
+            print(slurm.submit(script))
+        else:
+            print(script, end='')
+    except slurm.SlurmError as error:
+        sys.exit(str(error))
 
 
 def main():
@@ -71,6 +245,7 @@ def main():
         for name in given_to_the_recipes if getattr(args, name) is not None
         for argument in (f'--{name}', str(getattr(args, name)))
     ]
+    recipe_options += devices_of_the_runs(args)
 
     # Before the first message: a message sets the default format and level up otherwise, and hides the next ones
     logging.basicConfig(
@@ -93,6 +268,9 @@ def main():
 
     # The runs that are asked for, in the order they are done: (task, model, number of the run)
     runs = [(task, model, iteration) for task in args.tasks for model in args.models for iteration in range(args.nb_run)]
+    if args.slurm is not None:
+        write_job_array(runs, args, recipe_options)
+        return
     if args.job is not None:
         # The last job of the job array of SLURM, when the command is run by one
         last_job = os.environ.get('SLURM_ARRAY_TASK_MAX', '')
@@ -104,42 +282,13 @@ def main():
             logging.warning(f'There is no run {args.job}: {len(runs)} runs are asked for, numbered from 0')
         runs = runs[args.job:args.job + 1]
 
+    several_at_once = args.devices not in ('cpu', 1) and args.strategy is None
+    done = at_the_same_time(runs, args, recipe_options) if several_at_once else one_after_the_other(runs, args, recipe_options)
+
     # Runs that did not end properly: (task, model, iteration, exit code)
-    failures = []
+    failures = [(task, model, iteration, returncode) for (task, model, iteration), (returncode, _) in zip(runs, done) if returncode != 0]
     # Runs whose results existed: the recipe did not compute them again
-    already_computed = 0
-
-    with tempfile.TemporaryDirectory(prefix='drbenchmark_') as directory:
-        # Where each run writes what it did: see `report_status` in drbenchmark/train/run.py
-        status_file = os.path.join(directory, 'status.json')
-        environ = dict(os.environ, **{STATUS_FILE: status_file})
-
-        for task, model, iteration in runs:
-            corpus, subset = task.split('-')
-            # Each run has its own seed, always the same: the recipe names its results after its
-            # arguments, and does not compute again a run whose results exist
-            seed = args.seed + iteration
-            logging.info('=============================')
-            logging.info(f'Evaluating {model} on {corpus}-{subset} (run {iteration}, seed {seed})')
-            logging.info('=============================')
-            logging.info('')
-
-            if os.path.exists(status_file):
-                os.remove(status_file)
-            try:
-                # In the current directory: a model that is given by a relative path is looked for there
-                returncode = subprocess.call(command(task, model, ['--seed', str(seed), *recipe_options]), env=environ)
-            except KeyboardInterrupt:
-                logging.info('KeyboardInterrupt Exiting...')
-                sys.exit(130)
-
-            if returncode != 0:
-                logging.error(f'Evaluation of {model} on {corpus}-{subset} (run {iteration}) failed with exit code {returncode}')
-                failures.append((task, model, iteration, returncode))
-            elif os.path.exists(status_file):
-                with open(status_file, encoding='utf-8') as f:
-                    already_computed += json.load(f)['status'] == ALREADY_COMPUTED
-
+    already_computed = sum(already for _, already in done)
     computed = len(runs) - already_computed - len(failures)
     logging.info(f'{len(runs)} run(s): {computed} computed, {already_computed} already computed, {len(failures)} failed')
 

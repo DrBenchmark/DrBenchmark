@@ -10,8 +10,9 @@ way. When they are not, nothing is written and the runs that differ are listed.
 A model is named as on the HuggingFace Hub when this name is known: it is written in
 the recent runs, and looked for in `models.yaml` for the other ones.
 
-The recent runs also say which versions of the code and of the libraries computed them:
-the versions that are not the same for every run are listed.
+The recent runs also say which versions of the code and of the libraries computed them, and
+what they were trained on: the versions and the hardware that are not the same for every run
+are listed.
 """
 
 import os
@@ -212,6 +213,27 @@ def different_versions(environments):
     return "\n".join(["The runs were not all computed with the same versions:", *lines])
 
 
+def hardware_of(data):
+    """What a run was trained on, as it is displayed: the device, or its GPUs, and the processes that shared the training."""
+    hardware = data.get("hardware")
+    if not hardware:
+        return UNKNOWN
+    gpus = Counter(hardware.get("gpus") or [])
+    described = ", ".join(f"{count} x {name}" for name, count in gpus.items()) if gpus else str(hardware.get("device") or UNKNOWN)
+    if (hardware.get("processes") or 1) > 1:
+        described += f", shared between {hardware['processes']} processes ({hardware.get('strategy')})"
+    return described
+
+
+def different_hardware(described):
+    """What the runs were trained on, when it is not the same for every run, as a text: empty when it is."""
+    counts = Counter(described)
+    if len(counts) < 2:
+        return ""
+    values = sorted(counts.items(), key=lambda item: (-item[1], item[0]))
+    return "The runs were not all trained on the same hardware: " + ", ".join(f"{value} ({count} run{'s' if count > 1 else ''})" for value, count in values)
+
+
 def standard_deviation(values):
     """Standard deviation of the scores of the runs of a task: the one of a sample (n - 1), None for one run."""
     return statistics.stdev(values) if len(values) > 1 else None
@@ -239,8 +261,8 @@ def main():
     print("Reading run results...")
     # What is kept of each run: (path, hyper-parameters, scores, configuration)
     read = []
-    # What each run says about the versions that computed it
-    environments = []
+    # What each run says about the versions that computed it, and about what it was trained on
+    environments, hardware = [], []
     for file_path in tqdm(file_paths):
 
         with open(file_path) as f_json:
@@ -250,10 +272,11 @@ def main():
         scores = registry.scores_of(hyperparameters['task'], data["metrics"])
         read.append((file_path, hyperparameters, scores, configuration(data)))
         environments.append(data.get("environment") or {})
+        hardware.append(hardware_of(data))
 
-    versions = different_versions(environments)
-    if versions:
-        print(versions)
+    for differences_between_the_runs in (different_versions(environments), different_hardware(hardware)):
+        if differences_between_the_runs:
+            print(differences_between_the_runs)
 
     # The name of a model may be written in other runs than the one that is read
     hub_names = names_on_the_hub(hyperparameters for _, hyperparameters, _, _ in read)

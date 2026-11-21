@@ -303,7 +303,8 @@ def test_only_what_a_run_computes_is_in_its_name(parse):
     for argument in vars(args):
         changed = dict(vars(args), **{argument: "something else"})
         assert (run_module.create_run_name(changed) == name) == (argument in run_module.NOT_IN_RUN_NAME), argument
-    assert sorted(run_module.NOT_IN_RUN_NAME) == ["config", "data_dir", "hub_model_name", "keep_model", "model_name", "offline", "output_dir", "run_dir"]
+    assert sorted(run_module.NOT_IN_RUN_NAME) == [
+        "config", "data_dir", "devices", "hub_model_name", "keep_model", "model_name", "offline", "output_dir", "run_dir", "strategy"]
 
 
 @pytest.mark.parametrize("task", ALL_TASKS, ids=task_ids)
@@ -409,6 +410,107 @@ def test_model_of_the_repository_reached_through_a_link_keeps_its_name(parse, tm
     args = parse("cas-pos", "--seed", "1", model=str(link / "assets"))
     assert (args.model, args.hub_model_name) == ("assets", None)
     assert run_module.create_run_name(args) == run_module.create_run_name(parse("cas-pos", "--seed", "1", model="assets"))
+
+
+# ---------------------------------------------------------------------------------------------
+# What a run is computed on
+# ---------------------------------------------------------------------------------------------
+
+def test_run_uses_one_gpu_unless_it_is_said_otherwise(parse):
+    args = parse("cas-pos", "--seed", "1")
+    assert (args.devices, args.strategy) == (1, None)
+    assert parse("cas-pos", "--seed", "1", "--devices", "CPU").devices == "cpu"
+    shared = parse("cas-pos", "--seed", "1", "--devices", "2", "--strategy", "ddp")
+    assert (shared.devices, shared.strategy) == (2, "ddp")
+    # The same run on every machine: what it is computed on is not part of its name
+    assert run_module.create_run_name(shared) == run_module.create_run_name(args) == run_module.create_run_name(parse("cas-pos", "--seed", "1", "--devices", "cpu"))
+
+
+@pytest.mark.parametrize("options, expected", [
+    (["--devices", "2"], "`--devices 2`: a run uses several GPUs with `--strategy ddp`. Without it, the command that trains, "
+                         "`python -m drbenchmark.train.cli`, gives one GPU to each run."),
+    (["--strategy", "ddp"], "`--strategy ddp` shares a run between several GPUs: give their number, `--devices 2` for instance."),
+    (["--devices", "cpu", "--strategy", "ddp"], "`--strategy ddp` shares a run between several GPUs: give their number, `--devices 2` for instance."),
+    (["--devices", "3", "--strategy", "ddp"], "The batch size of the run, 16, cannot be divided between 3 GPUs: each of them reads the same number of examples of a batch."),
+])
+def test_devices_that_a_run_cannot_use_are_refused(options, expected, parse):
+    with pytest.raises(ValueError) as error:
+        parse("cas-pos", "--seed", "1", *options)
+    assert str(error.value) == expected
+    # The batch size that is given is the one that is shared
+    assert parse("cas-pos", "--seed", "1", "--devices", "3", "--strategy", "ddp", "--batch_size", "12").devices == 3
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "gpu", "1.5", "true"])
+def test_devices_are_the_cpu_or_a_number_of_gpus(value, parse, capsys):
+    with pytest.raises(SystemExit) as stopped:
+        parse("cas-pos", "--devices", value)
+    assert stopped.value.code == 2 and f"expected cpu or a number of GPUs, got '{value}'" in capsys.readouterr().err
+
+
+def test_devices_of_a_yaml_file(parse, tmp_path, monkeypatch):
+    """`devices: cpu` in `config.yaml`: every run of a machine that must not use its GPU."""
+    config = tmp_path / "config.yaml"
+    config.write_text((REPO / "config.yaml").read_text() + "\ndevices: cpu\n")
+    monkeypatch.setattr(paths, "CONFIG_FILE", str(config))
+    assert parse("cas-pos", "--seed", "1").devices == "cpu"
+    config.write_text((REPO / "config.yaml").read_text() + "\ndevices: 0\n")
+    with pytest.raises(ValueError, match="`devices`: expected cpu or a number of GPUs, got '0'"):
+        parse("cas-pos", "--seed", "1")
+
+
+@pytest.mark.parametrize("visible, devices, expected", [
+    # One GPU for a run, the first one that is visible: without this, several GPUs share each batch and make it bigger
+    (None, [], "0"), ("0,1,2", [], "0"), ("2, 3", [], "2"), ("GPU-8d3f,GPU-91aa", ["--devices", "1"], "GPU-8d3f"), ("", [], ""),
+    # No GPU at all
+    (None, ["--devices", "cpu"], ""), ("0,1", ["--devices", "cpu"], ""),
+    # A run that is shared between several GPUs evaluates and writes on one of them: its processes get the other ones
+    ("4,5", ["--devices", "2", "--strategy", "ddp"], "4"),
+])
+def test_run_chooses_its_devices_before_the_libraries_look_for_them(visible, devices, expected, parse, monkeypatch):
+    monkeypatch.delenv(script_arguments.DISTRIBUTED_WORKER, raising=False)
+    if visible is None:
+        monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)
+    else:
+        monkeypatch.setenv("CUDA_VISIBLE_DEVICES", visible)
+    parse("cas-pos", "--seed", "1", *devices)
+    assert os.environ["CUDA_VISIBLE_DEVICES"] == expected
+    # What was visible is kept for the processes of a distributed training
+    assert script_arguments.visible_devices() == visible
+
+
+def test_process_of_a_distributed_training_keeps_its_gpus(parse, monkeypatch, tmp_path):
+    """It is started with the GPUs of the training, and its run is the one that started it: computed or not."""
+    monkeypatch.setenv(script_arguments.DISTRIBUTED_WORKER, "1")
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "4,5")
+    options = ("--seed", "1", "--devices", "2", "--strategy", "ddp", "--run_dir", str(tmp_path))
+    args = parse("cas-pos", *options)
+    assert os.environ["CUDA_VISIBLE_DEVICES"] == "4,5"
+    # The results of an earlier run do not stop it: the run that starts the processes looked for them
+    open(run_module.get_run_path(args), "w").close()
+    assert parse("cas-pos", *options).seed == 1
+    monkeypatch.delenv(script_arguments.DISTRIBUTED_WORKER)
+    with pytest.raises(SystemExit):
+        parse("cas-pos", *options)
+
+
+def test_arguments_of_a_run_are_read_without_doing_anything(parse, monkeypatch, tmp_path):
+    """The command that writes the jobs of a cluster reads the arguments of each run: nothing is drawn, set or looked for."""
+    task = Task("cas-pos")
+    monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)
+    monkeypatch.delenv("HF_HUB_OFFLINE", raising=False)
+    argv = [f"--config={task.config_path}", f"--model={MODEL}", "--offline", "true", "--run_dir", str(tmp_path)]
+    args = script_arguments.read_arguments(argv)
+    assert isinstance(args, dict) and args["seed"] is None and args["task"] == "cas-pos"
+    assert "CUDA_VISIBLE_DEVICES" not in os.environ and "HF_HUB_OFFLINE" not in os.environ
+
+    # The results of a run that is computed are where the script of the run looks for them
+    with_seed = script_arguments.read_arguments(argv + ["--seed", "1"])
+    open(run_module.get_run_path(with_seed), "w").close()
+    assert script_arguments.read_arguments(argv + ["--seed", "1"]) == with_seed
+    monkeypatch.setattr(sys, "argv", [task.script, *argv, "--seed", "1"])
+    with pytest.raises(SystemExit):
+        script_arguments.parse_args()
 
 
 def test_fewshot_and_max_train_samples_are_exclusive(parse):

@@ -61,6 +61,10 @@ def test_recipe(task, run_recipe, tiny_bert, synthetic_data):
     }
     assert manifest["fingerprint"].startswith("sha256:") and len(manifest["fingerprint"]) == 71
 
+    # What the run was trained on: one device, the one that the libraries choose on this machine
+    assert result["hardware"] == {"device": device_of_the_machine(), "gpus": result["hardware"]["gpus"], "processes": 1, "strategy": None}
+    assert (hyperparameters["devices"], hyperparameters["strategy"]) == (1, None)
+
     # The versions that computed the run
     environment = result["environment"]
     assert environment["python"] == platform.python_version()
@@ -94,6 +98,15 @@ def test_recipe(task, run_recipe, tiny_bert, synthetic_data):
         assert isinstance(metrics["spearman_correlation_coef"], float)
     else:
         pytest.fail(f"Unknown kind of task: {task.kind}")
+
+
+def device_of_the_machine():
+    """The device that a run uses when it is not told which one: a GPU, the one of a Mac, or the CPU."""
+    import torch
+
+    if torch.cuda.is_available():
+        return "cuda"
+    return "mps" if torch.backends.mps.is_available() else "cpu"
 
 
 def names(directory):
@@ -157,6 +170,65 @@ def test_results_and_kept_model_are_moved_together(run_recipe, tiny_bert, tmp_pa
     read = runs.read_run(str(copied))
     assert read.model_dir == str(tmp_path / "copy" / "models" / copied.stem) and read.missing is None
     assert (read.task, read.model, read.seed) == ("cas-pos", str(tiny_bert), 0)
+
+
+def test_run_on_the_cpu(run_recipe, tiny_bert):
+    """`--devices cpu`: neither a GPU nor the one of a Mac. It is the same run: it has the same name."""
+    on_cpu = run_recipe("cas-pos", tiny_bert, "--devices", "cpu")
+    result = on_cpu.result
+    assert result["hardware"] == {"device": "cpu", "gpus": [], "processes": 1, "strategy": None}
+    assert result["hyperparameters"]["devices"] == "cpu"
+    reference = run_recipe("cas-pos", tiny_bert)
+    assert on_cpu.run_files[0].name == reference.run_files[0].name
+    assert result["predictions"]["identifiers"] == reference.result["predictions"]["identifiers"]
+
+
+# A label for each word, a class, a score and labels: the kinds of tasks
+@pytest.mark.parametrize("task_name", ["cas-pos", "cas-cls", "clister-regr", "morfitt-cls"])
+def test_training_is_shared_between_processes(task_name, run_recipe, tiny_bert, monkeypatch):
+    """`--devices 2 --strategy ddp`: two processes train together, here on the CPU, and the run evaluates and writes alone."""
+    monkeypatch.setenv("DRBENCHMARK_DISTRIBUTED_ON_CPU", "1")
+    shared = run_recipe(task_name, tiny_bert, "--epochs", "2", "--batch_size", "4", "--devices", "2", "--strategy", "ddp")
+    result = shared.result
+    alone = run_recipe(task_name, tiny_bert, "--epochs", "2", "--batch_size", "4")
+
+    assert result["hardware"] == {"device": "cpu", "gpus": [], "processes": 2, "strategy": "ddp"}
+    assert (result["hyperparameters"]["devices"], result["hyperparameters"]["strategy"], result["hyperparameters"]["batch_size"]) == (2, "ddp", 4)
+    # It is the same run, which is not computed twice
+    assert shared.run_files[0].name == alone.run_files[0].name
+
+    # Each process reads half of a batch: the batch is the one of the task, and the weights are updated as often as by one process
+    state, reference = result["trainer_state"], alone.result["trainer_state"]
+    assert (state["train_batch_size"], reference["train_batch_size"]) == (2, 4)
+    accumulated = Task(task_name).config.get("gradient_accumulation_steps", 1)
+    assert state["global_step"] == reference["global_step"] == 2 * math.ceil(synthetic.SPLIT_SIZES["train"] / (4 * accumulated))
+    assert (state["epoch"], state["num_train_epochs"]) == (2, 2)
+    # The validation set after each epoch, then once more with the model that is kept: its score is the one that chose it
+    evaluations = [entry for entry in state["log_history"] if "eval_loss" in entry]
+    assert [entry["epoch"] for entry in evaluations] == [1.0, 2.0, 2.0]
+    assert result["validation"]["score"] == state["best_metric"] and result["validation"]["score"] is not None
+
+    # One process evaluated on the test set and wrote: every example once, in the order of the test set
+    assert result["predictions"]["identifiers"] == alone.result["predictions"]["identifiers"]
+    assert result["predictions"]["real_labels"] == alone.result["predictions"]["real_labels"]
+    assert len(result["predictions"]["system_predictions"]) == N_TEST and set(result["metrics"]) == set(alone.result["metrics"])
+    # The model that the processes kept is the one of the run, and nothing else is left of the training
+    assert names(shared.directory / "models") == [shared.run_files[0].stem]
+    assert sorted(path.name for path in shared.model_dir.iterdir()) == sorted(path.name for path in alone.model_dir.iterdir())
+    assert read_json(shared.model_dir / "drbenchmark.json")["hardware"] == result["hardware"]
+
+
+def test_gpus_that_a_shared_training_does_not_have_are_said(run_recipe, tiny_bert, monkeypatch):
+    """Without GPUs, the processes stop with what to do: no result is written, and the run fails."""
+    monkeypatch.delenv("DRBENCHMARK_DISTRIBUTED_ON_CPU", raising=False)
+    import torch
+
+    if torch.cuda.device_count() >= 2:
+        pytest.skip("this machine has the GPUs")
+    run = run_recipe("cas-pos", tiny_bert, "--devices", "2", "--strategy", "ddp", "--max_train_samples", "4")
+    assert run.returncode != 0 and run.run_files == []
+    assert "`--devices 2 --strategy ddp`: 0 GPU(s) are visible on this machine. To try the training with processes that share the CPU, set DRBENCHMARK_DISTRIBUTED_ON_CPU=1." in run.log
+    assert "The training on 2 GPUs failed: its processes stopped with the exit code " in run.log
 
 
 def test_flaubert_sequence_classification(run_recipe, tiny_flaubert):
@@ -267,6 +339,7 @@ def test_kept_model_is_described(run_recipe, tiny_bert):
         "validation": {"metric": "accuracy", "score": result["trainer_state"]["best_metric"]},
         "metrics": result["metrics"],
         "environment": result["environment"],
+        "hardware": result["hardware"],
         "sources": result["sources"],
     }
     # The results say which score chose the checkpoint too

@@ -3,14 +3,13 @@
 import ast
 import json
 import os
-import re
 import shutil
 import statistics
 
 import pandas
 import pytest
 
-from helpers import ALL_TASKS, PACKAGE, REPO, Runs, copy_package, python_m, read_json, run_tool, run_without_slurm
+from helpers import ALL_TASKS, PACKAGE, REPO, copy_package, python_m, read_json, run_tool
 
 from drbenchmark import protocol
 from drbenchmark.tools import cli as tools_cli
@@ -217,7 +216,7 @@ class RunsRepository:
         self.elsewhere.mkdir()
         self.reports = self.repository / "reports"
 
-    def write_run(self, name, *, task="morfitt-cls", updates_per_epoch=None, scores=(0.5, 0.25), environment=None, sources=None,
+    def write_run(self, name, *, task="morfitt-cls", updates_per_epoch=None, scores=(0.5, 0.25), environment=None, sources=None, hardware=None,
                   **hyperparameters):
         """Write the results of a run of a classification task, as its training script does.
 
@@ -241,6 +240,8 @@ class RunsRepository:
             run["environment"] = environment
         if sources is not None:
             run["sources"] = sources
+        if hardware is not None:
+            run["hardware"] = hardware
         runs_directory = self.repository / "runs" / task
         runs_directory.mkdir(parents=True, exist_ok=True)
         (runs_directory / f"{name}.json").write_text(json.dumps(run))
@@ -365,6 +366,27 @@ def test_runs_computed_from_another_corpus_or_another_model_are_not_averaged(run
     completed = runs.collect_and_average_scores("--ignore", "corpus_fingerprint", "model_revision")
     assert completed.returncode == 0, completed.stderr[-3000:]
     assert len(runs.results()["some/model"]["morfitt|cls|1.0"]["macro_f1"]) == 6
+
+
+def test_hardware_that_differs_between_the_runs_is_listed(runs):
+    """A training does not give the same numbers on a CPU, on a GPU and on several of them: the runs are averaged, and it is said."""
+    gpu = {"device": "cuda", "gpus": ["NVIDIA A100"], "processes": 1, "strategy": None}
+    runs.write_run("first", seed=0, hardware=gpu)
+    runs.write_run("second", seed=1, hardware=gpu)
+    completed = runs.collect_and_average_scores()
+    assert completed.returncode == 0 and "hardware" not in completed.stdout
+
+    runs.write_run("on_two_gpus", seed=2, hardware={"device": "cuda", "gpus": ["NVIDIA A100", "NVIDIA A100"], "processes": 2, "strategy": "ddp"})
+    runs.write_run("on_a_mac", seed=3, hardware={"device": "mps", "gpus": [], "processes": 1, "strategy": None})
+    # A run of the earlier scripts, which did not say it
+    runs.write_run("earlier", seed=4)
+    completed = runs.collect_and_average_scores()
+    assert completed.returncode == 0, completed.stderr[-3000:]
+    assert (
+        "The runs were not all trained on the same hardware: 1 x NVIDIA A100 (2 runs), "
+        "2 x NVIDIA A100, shared between 2 processes (ddp) (1 run), mps (1 run), unknown (1 run)\n"
+    ) in completed.stdout
+    assert len(runs.results()["some/model"]["morfitt|cls|1.0"]["macro_f1"]) == 5
 
 
 def test_versions_that_differ_between_the_runs_are_listed(runs):
@@ -550,128 +572,6 @@ def test_only_the_runs_that_are_averaged_together_are_compared(runs):
     assert set(results["some/model"]) == {"morfitt|cls|1.0", "diamed|cls|1.0", "morfitt|cls|0.5"}
 
 
-MODEL_OF_THE_FILE = "Dr-BERT/DrBERT-7GB"
-
-
-@pytest.fixture
-def write_slurm_script(tmp_path):
-    """Run `the tool write-slurm-script-for-missing-runs` in a repository whose `models.yaml` has one model.
-
-    `write_slurm_script(seeds, *arguments)` first writes the results of runs of this model: the
-    seeds given for each task.
-    """
-    pytest.importorskip("liquid", reason="python-liquid is needed by the tool write-slurm-script-for-missing-runs")
-    repository = tmp_path / "repository"
-    repository.mkdir()
-    copy_package(repository)
-    (repository / "models.yaml").write_text(f"# The models to evaluate\nDrBERT-FS: {MODEL_OF_THE_FILE}\n")
-    runs = Runs(repository)
-    elsewhere = tmp_path / "elsewhere"
-    elsewhere.mkdir()
-
-    def run(seeds_of_tasks, *arguments, **how_they_are_written):
-        for task_name, seeds in seeds_of_tasks.items():
-            for seed in seeds:
-                runs.write(task=task_name, seed=seed, model=MODEL_OF_THE_FILE, **how_they_are_written)
-        return run_tool("write-slurm-script-for-missing-runs", repository, *arguments, cwd=elsewhere)
-
-    run.repository, run.runs = repository, runs
-    return run
-
-
-def job(task_name, seed, model=MODEL_OF_THE_FILE):
-    """The job of a missing run: a run of the command that trains, with the seed of the run."""
-    return f"python -m drbenchmark.train.cli --tasks {task_name} --models {model} --nb-run 1 --seed {seed}"
-
-
-def jobs_of(script, task_name=None):
-    """The jobs of a generated script, or its jobs for a task."""
-    jobs = re.findall(r'^    "(python -m drbenchmark\.train\.cli .+)"$', script, re.M)
-    return jobs if task_name is None else [command for command in jobs if f" --tasks {task_name} " in command]
-
-
-def test_write_slurm_script_for_missing_runs(write_slurm_script):
-    """The generated job array has one job per missing run, for 4 runs per task: the command that trains with the seed that has no run."""
-    completed = write_slurm_script({"cas-pos": [0, 1, 2, 3], "cas-cls": [0, 2]})
-    assert completed.returncode == 0, completed.stderr[-3000:]
-    script = completed.stdout
-
-    jobs = jobs_of(script)
-    # Nothing for cas-pos, 2 runs for cas-cls and 4 runs for each of the other tasks
-    assert len(jobs) == 2 + 4 * (len(ALL_TASKS) - 2)
-    assert jobs_of(script, "cas-pos") == []
-    assert jobs_of(script, "cas-cls") == [job("cas-cls", 1), job("cas-cls", 3)]
-    assert jobs_of(script, "quaero-ner_emea") == [job("quaero-ner_emea", seed) for seed in (0, 1, 2, 3)]
-    # The tasks are in the order `--tasks all` does them
-    tasks = [command.split()[command.split().index("--tasks") + 1] for command in jobs]
-    assert tasks == sorted(tasks) and set(tasks) == {task.name for task in ALL_TASKS} - {"cas-pos"}
-
-    first, last = re.search(r"^#SBATCH --array=(\d+)-(\d+)%\d+", script, re.M).groups()
-    assert (int(first), int(last)) == (0, len(jobs) - 1)
-
-
-def test_runs_whose_seed_was_drawn_are_counted(write_slurm_script):
-    """A launcher draws the seed of a run: the run is one of its task, and the missing ones get the first seeds."""
-    completed = write_slurm_script({"cas-cls": [123456, 1], "cas-pos": [5, 6, 7, 8, 9]})
-    assert completed.returncode == 0, completed.stderr[-3000:]
-    assert jobs_of(completed.stdout, "cas-cls") == [job("cas-cls", 0), job("cas-cls", 2)]
-    assert jobs_of(completed.stdout, "cas-pos") == []
-
-
-def test_write_slurm_script_with_another_number_of_runs(write_slurm_script):
-    """`--nb-run` is the number of runs that each task must have."""
-    completed = write_slurm_script({"cas-pos": [0, 1, 2, 3], "cas-cls": [0], "clister-regr": [0, 1]}, "--nb-run", "2")
-    assert completed.returncode == 0, completed.stderr[-3000:]
-
-    # Nothing for cas-pos and clister-regr, 1 run for cas-cls and 2 runs for each of the other tasks
-    assert len(jobs_of(completed.stdout)) == 1 + 2 * (len(ALL_TASKS) - 3)
-    assert jobs_of(completed.stdout, "cas-cls") == [job("cas-cls", 1)]
-    assert jobs_of(completed.stdout, "cas-pos") == jobs_of(completed.stdout, "clister-regr") == []
-
-
-def test_write_slurm_script_without_missing_run(write_slurm_script):
-    completed = write_slurm_script({task.name: [0, 1, 2, 3] for task in ALL_TASKS})
-    assert completed.returncode != 0
-    assert completed.stdout == ""
-    assert "No missing run" in completed.stderr
-
-
-def test_runs_that_are_not_the_ones_of_the_benchmark_are_not_counted(write_slurm_script):
-    """A run on a part of the training set, and a run of a model that is not asked for."""
-    write_slurm_script.runs.write(task="cas-cls", seed=0, model=MODEL_OF_THE_FILE, fewshot=0.5)
-    write_slurm_script.runs.write(task="cas-cls", seed=1, model="another/model")
-    completed = write_slurm_script({"cas-cls": [2]})
-    assert jobs_of(completed.stdout, "cas-cls") == [job("cas-cls", 0), job("cas-cls", 1), job("cas-cls", 3)]
-
-
-def test_run_of_the_copy_of_a_model_is_one_of_the_model(write_slurm_script):
-    """In offline mode a run has the copy of its model, `models/dr-bert_drbert-7gb`: the first scripts did not write its name."""
-    completed = write_slurm_script({"cas-cls": [0, 1, 2]}, recent=False, offline=True)
-    assert jobs_of(completed.stdout, "cas-cls") == [job("cas-cls", 3)]
-
-
-def test_models_that_have_to_have_their_runs(write_slurm_script):
-    """The models of `models.yaml`, or the ones of `--models`: a name is given to the command that trains as one argument."""
-    completed = write_slurm_script({"cas-cls": [0, 1, 2, 3]}, "--models", MODEL_OF_THE_FILE, "some org/a model")
-    assert completed.returncode == 0, completed.stderr[-3000:]
-    assert jobs_of(completed.stdout, "cas-cls") == [job("cas-cls", seed, "'some org/a model'") for seed in (0, 1, 2, 3)]
-    assert jobs_of(completed.stdout, "cas-pos")[:5] == (
-        [job("cas-pos", seed) for seed in (0, 1, 2, 3)] + [job("cas-pos", 0, "'some org/a model'")])
-
-    (write_slurm_script.repository / "models.yaml").unlink()
-    completed = write_slurm_script({})
-    assert completed.returncode == 1
-    assert completed.stderr == f"`models.yaml` is not in {write_slurm_script.repository}: give the models with --models.\n"
-    assert write_slurm_script({}, "--models", "another/model").returncode == 0
-
-
-def test_jobs_can_be_left_out_of_the_slurm_script(write_slurm_script):
-    completed = write_slurm_script({}, "--filter", "cas-", "quaero", "--seed 3")
-    jobs = jobs_of(completed.stdout)
-    assert len(jobs) == 3 * (len(ALL_TASKS) - 6)
-    assert not any(text in command for command in jobs for text in ("cas-", "quaero", "--seed 3"))
-
-
 def test_number_of_runs_is_checked(tmp_path):
     """`check-number-of-runs` lists the scores that do not come from the expected number of runs: 4, or `--nb-run`."""
     repository = tmp_path / "repository"
@@ -705,39 +605,10 @@ def test_number_of_runs_is_checked(tmp_path):
     ]
 
 
-@pytest.mark.parametrize("tool", ["check-number-of-runs", "write-slurm-script-for-missing-runs", "build-excel-table-of-scores"])
+@pytest.mark.parametrize("tool", ["check-number-of-runs", "build-excel-table-of-scores", "report"])
 def test_tools_expect_the_same_number_of_runs(tool):
     """The number of runs of the benchmark is written once, in `drbenchmark.protocol`."""
-    if tool == "write-slurm-script-for-missing-runs":
-        pytest.importorskip("liquid", reason="python-liquid is needed by the tool write-slurm-script-for-missing-runs")
     nb_runs = protocol.NB_RUNS
     usage = run_tool(tool, REPO, "--help", cwd=REPO)
     assert usage.returncode == 0, usage.stderr[-3000:]
     assert f"(default: {nb_runs})" in " ".join(usage.stdout.split())
-
-
-@pytest.mark.parametrize("arguments", [[], ["--jeanzay"]], ids=["slurm", "jean-zay"])
-def test_generated_slurm_script_is_submitted_from_the_root_of_the_repository(arguments, write_slurm_script, tmp_path):
-    """The jobs of the generated script run the command that trains in the directory it is submitted from: it refuses to run elsewhere."""
-    script = tmp_path / "missing_runs.sh"
-    script.write_text(write_slurm_script({"cas-pos": [0, 1, 2, 3], "cas-cls": [0]}, *arguments).stdout)
-    root = tmp_path / "root"
-    (root / "recipes").mkdir(parents=True)
-    # A directory that has a directory named `drbenchmark`, without the recipes
-    not_the_repository = tmp_path / "not_the_repository"
-    (not_the_repository / "drbenchmark").mkdir(parents=True)
-
-    # Without `drbenchmark/` or without `recipes/`, or elsewhere: nothing is run, neither the set up of the environment nor a job
-    for directory in (tmp_path / "elsewhere", root, not_the_repository):
-        refused, commands = run_without_slurm(script, cwd=directory, directory=tmp_path / "slurm")
-        assert refused.returncode == 1
-        assert f"has to be submitted from the root of the DrBenchmark repository, not from {directory}" in refused.stderr
-        assert commands == []
-
-    # From the root of the repository, the environment is set up and the job does its run
-    (root / "drbenchmark").mkdir()
-    for task_id, command in ((0, job("cas-cls", 1)), (3, job("cas-ner_neg", 0))):
-        accepted, commands = run_without_slurm(script, cwd=root, directory=tmp_path / "slurm", task_id=task_id)
-        assert accepted.returncode == 0 and "has to be submitted" not in accepted.stderr
-        assert commands[-2:] == ["conda activate DrBenchmark", command]
-        assert f"index: {task_id}, value: {command}" in accepted.stdout

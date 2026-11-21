@@ -21,4 +21,3 @@ sacremoses<1  # for flaubert
 sentencepiece<1  # for flaubert
 openpyxl<4  # for the tools
 seaborn<1  # for the tools
-python-liquid>=2,<4  # for the tool write-slurm-script-for-missing-runs

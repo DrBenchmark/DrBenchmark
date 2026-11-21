@@ -19,7 +19,7 @@ from packaging.version import parse as parse_version
 from transformers import Trainer, TrainingArguments
 from transformers import __version__ as transformers_version
 
-from . import arguments
+from . import arguments, distributed
 from .. import paths
 from ..corpus import registry as corpus_registry, sources as corpus_sources, store as corpus_store
 from ..model import store as model_store
@@ -115,16 +115,27 @@ def prepare_splits(run, function, **map_kwargs):
 
 
 def training_arguments(run, metric_for_best_model, **kwargs):
-    """Arguments of the Trainer: one evaluation per epoch, and the best checkpoint is kept."""
+    """Arguments of the Trainer: one evaluation per epoch, and the best checkpoint is kept.
+
+    The batch size is the one of the task on one device. The processes of a distributed
+    training share each batch: each of them reads its part of it.
+    """
     args = run.args
     os.makedirs(args.output_dir, exist_ok=True)
+    train_batch_size = args.batch_size
+    if distributed.is_worker():
+        distributed.check_devices(args)
+        train_batch_size = args.batch_size // distributed.processes(args)
+    if args.devices == "cpu" or (distributed.is_worker() and distributed.on_cpu()):
+        # Neither a GPU nor the one of a Mac, which hiding the GPUs does not hide
+        kwargs = {"use_cpu": True, **kwargs}
 
     return TrainingArguments(
         run.checkpoints,
         **{'eval_strategy' if transformers_version >= parse_version('4.41') else 'evaluation_strategy': 'epoch'},
         save_strategy="epoch",
         learning_rate=args.learning_rate,
-        per_device_train_batch_size=args.batch_size,
+        per_device_train_batch_size=train_batch_size,
         per_device_eval_batch_size=args.batch_size,
         # The weights are updated every `gradient_accumulation_steps` batches:
         # the effective batch size is `batch_size * gradient_accumulation_steps`
@@ -153,14 +164,50 @@ def create_trainer(model, training_args, train_dataset, eval_dataset, tokenizer,
     )
 
 
-def train(run, trainer):
-    """Train, then replace the checkpoints by the best model."""
-    logging.info("***** Starting Training *****")
-    trainer.train()
-    trainer.evaluate()
+def hardware(run, trainer):
+    """What a run is trained on: the device, its GPUs and how many processes share the training.
 
-    logging.info("***** Save the best model *****")
-    trainer.save_model(run.model_path)
+    Two runs that have the same arguments are not computed in the same way on every machine: a
+    training does not give the same numbers on a CPU, on a GPU and on several of them.
+    """
+    import torch
+
+    device = trainer.args.device.type
+    gpus = torch.cuda.device_count() if device == "cuda" else 0
+    return {
+        "device": device,
+        "gpus": [torch.cuda.get_device_name(index) for index in range(gpus)],
+        "processes": distributed.processes(run.args),
+        "strategy": run.args.strategy,
+    }
+
+
+def train(run, trainer):
+    """Train, then replace the checkpoints by the best model.
+
+    A run that is shared between several GPUs is trained by processes that it starts: see
+    `distributed`. This function is then what each of them does, and what the run does with
+    what they leave.
+    """
+    logging.info("***** Starting Training *****")
+    if distributed.processes(run.args) > 1 and not distributed.is_worker():
+        # The GPU of the run is left to the processes while they train
+        device = trainer.model.device
+        trainer.model.to("cpu")
+        distributed.train(run)
+        trainer.model.to(device)
+        run.hardware = distributed.take(run, trainer)
+    else:
+        trainer.train()
+        trainer.evaluate()
+
+        logging.info("***** Save the best model *****")
+        trainer.save_model(run.model_path)
+        run.hardware = hardware(run, trainer)
+        if distributed.is_worker():
+            # The processes of a distributed training only train: the run that started them evaluates and writes
+            distributed.leave(run, trainer, run.hardware)
+            sys.exit(0)
     shutil.rmtree(run.checkpoints)
 
 
@@ -235,6 +282,7 @@ def describe_model(run, trainer, metrics, directory):
         "validation": validation,
         "metrics": metrics,
         "environment": environment(),
+        "hardware": run.hardware,
         "sources": sources(run, trainer),
     }
     with open(os.path.join(directory, DESCRIPTION), "w", encoding="utf-8") as f:
@@ -326,6 +374,7 @@ def save_results(run, trainer, metrics, identifiers, real_labels, system_predict
             "hyperparameters": as_written(run.args),
             "validation": validation_score(trainer),
             "environment": environment(),
+            "hardware": run.hardware,
             "sources": sources(run, trainer),
             "predictions": {
                 "identifiers": identifiers,

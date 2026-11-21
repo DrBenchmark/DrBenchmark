@@ -5,4 +5,5 @@
 - `run`: the name of a run, the files that it writes and what it is computed with
 - `runs`: the runs that were computed, read from their results
 - `trainer`: the steps that the kinds of tasks share
+- `distributed`: the training of a run on several GPUs
 """

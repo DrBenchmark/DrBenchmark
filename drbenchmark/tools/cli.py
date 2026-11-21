@@ -19,7 +19,6 @@ TOOLS = {
     "build-latex-table-of-scores": "scores.build_latex_table_of_scores",
     "plot-few-shot-scores": "scores.plot_few_shot_scores",
     "show-prediction-errors": "runs.show_prediction_errors",
-    "write-slurm-script-for-missing-runs": "runs.write_slurm_script_for_missing_runs",
     "migrate-layout": "runs.migrate_layout",
     "probe-biases-with-mask-filling": "analysis.probe_biases_with_mask_filling",
     "measure-vocabulary-overlap": "analysis.measure_vocabulary_overlap",

@@ -36,6 +36,54 @@ def str2bool(value):
     raise argparse.ArgumentTypeError(f"expected true or false, got '{value}'")
 
 
+def devices(value):
+    """What `--devices` gives: `cpu`, or a number of GPUs."""
+    if str(value).lower() == "cpu":
+        return "cpu"
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        number = 0
+    if number < 1 or isinstance(value, bool):
+        raise argparse.ArgumentTypeError(f"expected cpu or a number of GPUs, got '{value}'")
+    return number
+
+
+# What says that a process is one of the processes of a distributed training: see `distributed`
+DISTRIBUTED_WORKER = "DRBENCHMARK_DISTRIBUTED_WORKER"
+# The GPUs that were visible before the run chose its own, for the processes of a distributed training: None when nothing said it
+_VISIBLE_DEVICES = None
+
+
+def is_distributed_worker():
+    return os.environ.get(DISTRIBUTED_WORKER) == "1"
+
+
+def visible_devices():
+    """What `CUDA_VISIBLE_DEVICES` was when the run started: the processes of a distributed training get it back."""
+    return _VISIBLE_DEVICES
+
+
+def use_devices(asked):
+    """Give the run the devices that it is asked to use, before the libraries that train look for them.
+
+    A run uses one GPU, the first one that is visible, or none with `cpu`. Without this, a
+    machine that has several GPUs gives all of them to the run: each of them reads a batch
+    (`DataParallel`), and the run does not train with the batch size of its task any more.
+    The processes of a distributed training keep the GPUs that they are started with.
+    """
+    global _VISIBLE_DEVICES
+    if is_distributed_worker():
+        return
+    _VISIBLE_DEVICES = os.environ.get("CUDA_VISIBLE_DEVICES")
+    if asked == "cpu":
+        os.environ["CUDA_VISIBLE_DEVICES"] = ""
+    elif _VISIBLE_DEVICES is None:
+        os.environ["CUDA_VISIBLE_DEVICES"] = "0"
+    else:
+        os.environ["CUDA_VISIBLE_DEVICES"] = _VISIBLE_DEVICES.split(",")[0].strip()
+
+
 def is_in_repository(path):
     return os.path.commonpath([os.path.realpath(path), os.path.realpath(paths.REPO_DIR)]) == os.path.realpath(paths.REPO_DIR)
 
@@ -93,6 +141,12 @@ def add_arguments(parser, but=()):
     add("--keep_model", type=str2bool, required=False, metavar="{true,false}",
         help="Keep the best model of the run, to predict with it later (default: true). With false, only "
              "the results of the run are kept: its scores and its predictions on the test set.")
+    add("--devices", type=devices, required=False, metavar="{cpu,N}",
+        help="What the run is computed on: cpu, or a number of GPUs (default: 1, the first GPU that is visible, even "
+             "when several are). Several GPUs are used by one run with --strategy ddp.")
+    add("--strategy", type=str, required=False, choices=["ddp"],
+        help="How a run uses several GPUs. ddp: one process per GPU, which share each batch (DistributedDataParallel): "
+             "the batch size of the task is divided between them.")
 
     return names
 
@@ -120,12 +174,18 @@ def arguments_of_the_run():
     return parse_args() if args is None else args
 
 
-def parse_args():
+def read_arguments(argv=None):
+    """The arguments of the run that a command line asks for: the one of the script, or `argv`.
+
+    The values of the YAML file of the task, then the ones of `config.yaml`, then the ones of
+    the command line. Nothing else is done: neither the seed of a run that has none is drawn,
+    nor the results of the run are looked for.
+    """
     parser = argparse.ArgumentParser(formatter_class=argparse.RawDescriptionHelpFormatter)
     add_arguments(parser)
 
     # Load command line arguments
-    args_cli = parser.parse_args()
+    args_cli = parser.parse_args(argv)
     args_cli = vars(args_cli)
 
     args = {}
@@ -187,6 +247,31 @@ def parse_args():
     args['model_name'] = model.location
     args['hub_model_name'] = model.hub_name
 
+    # What the run is computed on: one GPU, unless it is said otherwise
+    try:
+        args['devices'] = 1 if args['devices'] is None else devices(args['devices'])
+    except argparse.ArgumentTypeError as error:
+        raise ValueError(f"`devices`: {error}")
+    if args['strategy'] is not None and args['devices'] in ("cpu", 1):
+        raise ValueError(f"`--strategy {args['strategy']}` shares a run between several GPUs: give their number, `--devices 2` for instance.")
+    if args['devices'] not in ("cpu", 1):
+        if args['strategy'] is None:
+            raise ValueError(
+                f"`--devices {args['devices']}`: a run uses several GPUs with `--strategy ddp`. Without it, the command that trains, "
+                "`python -m drbenchmark.train.cli`, gives one GPU to each run.")
+        if args['batch_size'] % args['devices']:
+            raise ValueError(
+                f"The batch size of the run, {args['batch_size']}, cannot be divided between {args['devices']} GPUs: "
+                "each of them reads the same number of examples of a batch.")
+
+    return args
+
+
+def parse_args():
+    """The arguments of the run that the script is started for: its seed is drawn when it has none, and the script stops when its results exist."""
+    args = read_arguments()
+    use_devices(args['devices'])
+
     if args["offline"]:
         os.environ["WANDB_DISABLED"] = "true"
         os.environ['TRANSFORMERS_OFFLINE'] = '1'  # transformers<4.42
@@ -199,7 +284,7 @@ def parse_args():
         while os.path.exists(get_run_path(args)):
             # If yes pick another seed
             args['seed'] = (args['seed'] + 1) % (2**32)
-    else:
+    elif not is_distributed_worker():
         # If a seed was provided: checl whether it was already computed
         if os.path.exists(get_run_path(args)):
             # If yes do nothing

@@ -18,9 +18,10 @@ from .. import paths
 
 # Arguments that do not take part in the name of a run. The name is built from what the run computes:
 # its task, its model, its seed and its hyper-parameters. Where its files are, whether the network is
-# used and what is kept of it do not change what it computes: a run has the same name wherever the
-# repository is, with or without the network. The model is named by `model`: see `model.store.resolve`.
-NOT_IN_RUN_NAME = ("config", "model_name", "hub_model_name", "output_dir", "run_dir", "data_dir", "offline", "keep_model")
+# used, what is kept of it and what it is computed on do not change what it computes: a run has the
+# same name wherever the repository is, with or without the network, on every machine. The model is
+# named by `model`: see `model.store.resolve`.
+NOT_IN_RUN_NAME = ("config", "model_name", "hub_model_name", "output_dir", "run_dir", "data_dir", "offline", "keep_model", "devices", "strategy")
 
 # What follows the name of a run in the name of the directory of its checkpoints, which is removed at its end
 CHECKPOINTS = ".checkpoints"
@@ -94,6 +95,8 @@ class Run:
     labels: object = None
     # What the manifest of the corpus says of where it comes from: it is written in the results
     corpus: object = None
+    # What the run was trained on, once it is trained: it is written in the results too
+    hardware: object = None
 
     @property
     def checkpoints(self):

@@ -36,7 +36,7 @@ python -m drbenchmark.train.cli --tasks all --nb-run 4
 
 **Note**: The commands of the package `drbenchmark` are run with `python -m`, from the root of the repository. Once the package is installed (`pip install -e .`, from the root of the repository), they can be run from any directory: they find the files of the repository from the location of the package. A relative path given on their command line, such as the one of a local model, is relative to the current directory. The launchers of the recipes find their files from their own location.
 
-**Note**: `python -m drbenchmark.train.cli` starts the Python script of each task itself, with the Python that runs it: it needs neither bash nor the launchers of the recipes (`run*.sh`), which are shortcuts for a shell. Bash is only needed by these launchers and by the scripts for SLURM. The benchmark has not been tested on Windows.
+**Note**: `python -m drbenchmark.train.cli` starts the Python script of each task itself, with the Python that runs it: it needs neither bash nor the launchers of the recipes (`run*.sh`), which are shortcuts for a shell. Bash is only needed by these launchers and by the jobs for SLURM. The benchmark has not been tested on Windows.
 
 **Note**: The command gives each run its seed: 0 for the first run of a task for a model, 1 for the second one, and so on (`--seed` gives another seed to the first run). A run whose results already are in `runs/<task>/` is not computed again: the same command resumes a benchmark that was interrupted, and `--nb-run 4` after `--nb-run 2` only computes the two runs that are missing. Such a run is skipped at once: its script stops before it loads the libraries that train. Its last message says how many runs were computed, were already computed and failed. A launcher that is not given a seed draws one: the command does not take such a run for one of its own.
 
@@ -46,19 +46,39 @@ The tasks, their names and the way to run each of them separately are described 
 
 More information on managing environments with Anaconda can be found in [the conda cheat sheet](https://docs.conda.io/projects/conda/en/4.6.0/_downloads/52a95608c49671267e40c689e0bc00ca/conda-cheatsheet.pdf).
 
+### What the runs are computed on
+
+| Option                          | What it does                                                                                                         |
+|:--------------------------------|:---------------------------------------------------------------------------------------------------------------------|
+| nothing                         | One run after the other, each on one GPU: the first one that is visible, even on a machine that has several. Without a GPU, the one of a Mac, or the CPU |
+| `--devices cpu`                 | One run after the other, on the CPU, whatever the machine has                                                         |
+| `--devices N`                   | N runs at the same time, each on one of N GPUs. What each run prints is written in a file of `logs/`                  |
+| `--devices N --strategy ddp`    | One run after the other, each trained on N GPUs that share each batch (DistributedDataParallel)                       |
+| `--slurm <profile>`             | Nothing is computed: a job array for SLURM is written, with one job for each run that is not computed yet             |
+
+- **One GPU for a run, unless it is asked otherwise.** Without this, a machine with several GPUs gives all of them to a run, and each of them reads a batch: the run does not train with the batch size of its task any more.
+- **A shared training keeps the batch size of the task.** With `--strategy ddp`, N processes train a run together, and each of them reads `batch_size / N` examples: the weights are updated as often as on one GPU. The processes only train: the run then evaluates the model that they kept on the test set and writes its results, alone. `DRBENCHMARK_DISTRIBUTED_ON_CPU=1`, in the environment, makes the processes share the CPU, to try it on a machine without GPUs.
+- **A run is the same one on every machine**: what it is computed on is not part of its name. Its results say what it was trained on (`hardware`: the device, its GPUs and the number of processes), and `collect-and-average-scores` says when the runs that it averages were not trained on the same hardware.
+
 ### Running with SLURM
 
-The scripts for SLURM have to be submitted from the root of the repository: they run the command that trains in the directory they are submitted from, and SLURM writes their logs in `./logs/`.
+`--slurm <profile>` writes a job array instead of doing the runs: one job for each run that is asked for and whose results do not exist yet. It is printed, or given to `sbatch` with `--submit`:
 
-`run_all_slurm.sh` and `run_all_jean_zay.sh` submit a job array in which each job does one run, for every task and every model of `models.yaml`: `python -m drbenchmark.train.cli --tasks all --nb-run 4 --job <number of the job>`. The size of the array (`--array`) has to be the number of runs: 27 tasks x the number of models x the number of runs (`NBR_RUNS`). When it is too small, the log of each job says so. As the command does not compute again a run whose results exist, submitting a script again only computes the runs that are missing.
+```bash
+python -m drbenchmark.train.cli --tasks all --nb-run 4 --slurm default > jobs.sh    # look at it, then: sbatch jobs.sh
+python -m drbenchmark.train.cli --tasks all --nb-run 4 --slurm default --submit
+```
 
-1. `sbatch run_all_slurm.sh`
+- A job is the command for one run, `python -m drbenchmark.train.cli --tasks <task> --models <model> --nb-run 1 --seed <seed>`, with the options of the recipes that were given. It goes to the repository first: the job array can be submitted from any directory, and SLURM writes the logs of the jobs in `logs/`.
+- As a run whose results exist has no job, the same command, once the jobs are done, only writes the jobs of the runs that failed or were not done.
+- A profile is a YAML file of [slurm/](./slurm/), named after its cluster: what each job asks SLURM for (`options`, the `#SBATCH` lines), how many jobs run at the same time (`max_running_jobs`), and what a job runs before the command (`setup`: the modules to load, the environment to activate). Copy [slurm/default.yaml](./slurm/default.yaml) to make the one of your cluster.
+- With `--devices N --strategy ddp`, each job trains its run on N GPUs: the profile has to ask for them (`gpus-per-node: N`).
 
 ### Running with SLURM on Jean-Zay
 
 1. Find your account identifier with `idr_compuse` command
-2. Edit `run_all_jean_zay.sh` to replace `<ACCOUNT>` by your account identifier
-3. Run `sbatch run_all_jean_zay.sh`
+2. Edit [slurm/jean-zay.yaml](./slurm/jean-zay.yaml) to replace `<ACCOUNT>` by your account identifier
+3. Run `python -m drbenchmark.train.cli --tasks all --nb-run 4 --slurm jean-zay --submit`
 
 ## Evaluate other models
 

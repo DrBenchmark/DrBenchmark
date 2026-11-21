@@ -1,4 +1,4 @@
-"""Where the files of the repository are: the recipes, the models and the reports.
+"""Where the files of the repository are: the recipes, the corpora, the runs, the models and the reports.
 
 They are found from the location of this file: the commands can be run from any directory.
 """
@@ -22,6 +22,9 @@ PRETRAINED_DIR = os.path.join(MODELS_DIR, "pretrained")
 FINE_TUNED_DIR = os.path.join(MODELS_DIR, "fine_tuned")
 # Where the tools write the scores, the tables and the figures
 REPORTS_DIR = os.path.join(REPO_DIR, "reports")
+# The profiles of the SLURM clusters, and the logs of the jobs and of the runs that are done at the same time
+SLURM_DIR = os.path.join(REPO_DIR, "slurm")
+LOGS_DIR = os.path.join(REPO_DIR, "logs")
 # The models to evaluate, with their short names
 MODELS_FILE = os.path.join(REPO_DIR, "models.yaml")
 # The values of the options that are the same for every task

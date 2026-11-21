@@ -1,6 +1,6 @@
 # Tools
 
-Commands that work on what the benchmark produces and uses: the results of the runs, the models and the datasets. They are not needed to run the benchmark itself (see the [main README](../../README.md)). The models that the runs kept are listed, removed and published by the command of the models: `python -m drbenchmark.model.cli list --fine-tuned`, `remove --fine-tuned` and `publish`.
+Commands that work on what the benchmark produces and uses: the results of the runs, the models and the datasets. They are not needed to run the benchmark itself (see the [main README](../../README.md)). The models that the runs kept are listed, removed and published by the command of the models: `python -m drbenchmark.model.cli list --fine-tuned`, `remove --fine-tuned` and `publish`. The jobs of a SLURM cluster for the runs that are missing are written by the command that trains: `python -m drbenchmark.train.cli ... --slurm <profile>`.
 
 ```bash
 python -m drbenchmark.tools.cli                                    # lists the tools
@@ -11,14 +11,13 @@ python -m drbenchmark.tools.cli collect-and-average-scores --help
 - They read and write in the repository, whose files they find from the location of the package (`runs/`, `models/`, `corpora/`, `reports/`, `models.yaml`): from the root of the repository, or from any directory once the package is installed (`pip install -e .`).
 - A tool has the name of what it does. The tools are in three families: `scores/`, `runs/` and `analysis/`.
 - Every tool describes itself and its options with `--help`.
-- Their dependencies are in `requirements.txt` (`openpyxl`, `seaborn` and `python-liquid` are only used here).
+- Their dependencies are in `requirements.txt` (`openpyxl` and `seaborn` are only used here).
 
 | Tool                                                                     | What it does                                                              | Writes                                                                                        |
 |:-------------------------------------------------------------------------|:--------------------------------------------------------------------------|:----------------------------------------------------------------------------------------------|
 | [report](./scores/report.py)                                                       | Collects the scores, counts the runs and builds the table, in one command | what these three tools write                                                                        |
 | [collect-and-average-scores](./scores/collect_and_average_scores.py)               | Collects and averages the scores of the runs                              | `reports/results.json`, `reports/overall_averaged_metrics.json`, `reports/overall_std_metrics.json` |
 | [check-number-of-runs](./scores/check_number_of_runs.py)                           | Lists the tasks that do not have the expected number of runs              | printed                                                                                       |
-| [write-slurm-script-for-missing-runs](./runs/write_slurm_script_for_missing_runs.py) | Writes a script for SLURM that does the missing runs                      | printed                                                                                       |
 | [build-excel-table-of-scores](./scores/build_excel_table_of_scores.py)               | Builds the table of the benchmark                                         | `reports/overall_results_<n>runs.xlsx`, or CSV printed                                          |
 | [build-latex-table-of-scores](./scores/build_latex_table_of_scores.py)               | Builds the LaTeX table of the scores                                      | printed                                                                                       |
 | [plot-few-shot-scores](./scores/plot_few_shot_scores.py)                           | Draws the scores for each proportion of the training set                  | `reports/fewshot/<corpus>@<task>.pdf`                                                           |
@@ -76,24 +75,11 @@ The seed, the paths and the names of the model and of the task are not compared.
 
 **A model has one name.** A run names the model that it fine-tuned, `model`: its name on the HuggingFace Hub, with or without the network, or the path of its directory. The first scripts did not: in offline mode their runs only have the copy of the model, whose name was in lower case, `../../../models/dr-bert_drbert-7gb`. Its name is then looked for in `models.yaml`, then in the other runs; when it is not found, it is rebuilt from the directory, in lower case.
 
-**The versions that computed the runs.** A run writes the versions of Python and of the libraries it was computed with, the commit of the repository, and whether the scripts were changed since that commit. The versions that are not the same for every run are listed, with the number of runs of each one: the runs are averaged all the same. The first runs did not write them: their versions are `unknown`.
+**The versions that computed the runs, and what they were trained on.** A run writes the versions of Python and of the libraries it was computed with, the commit of the repository, and whether the scripts were changed since that commit. It also writes what it was trained on: the CPU, the GPU of a Mac or the GPUs of a machine, and the processes that shared the training. The versions and the hardware that are not the same for every run are listed, with the number of runs of each one: the runs are averaged all the same. The first runs did not write them: they are `unknown`.
 
 ### check-number-of-runs
 
 Prints the scores of `reports/results.json` that do not come from the expected number of runs: one line per model, task and metric, with the number of runs it has. Nothing is printed when every task has its runs. The number of runs is 4, or `--nb-run`.
-
-### write-slurm-script-for-missing-runs
-
-Prints a script for SLURM with one job per missing run, for each task of the benchmark and each model of `models.yaml` (`--models`), so that all of them have 4 runs (`--nb-run`) on the whole training set. The runs are read in `runs/<task>/`: `collect-and-average-scores` does not have to be run first. The script has to be submitted from the root of the repository.
-
-A job is a run of the command that trains with its seed, e.g. `python -m drbenchmark.train.cli --tasks cas-cls --models Dr-BERT/DrBERT-7GB --nb-run 1 --seed 2`. The seeds are the first ones, from 0, that no run of the task for the model has: a run that this command computed is not asked for again, and a run whose seed was drawn by a launcher is counted as one of the runs. After `run_all_slurm.sh` or `run_all_jean_zay.sh`, submitting the same script again also computes the runs that are missing, but with one job for every run: this tool only writes the jobs of the missing ones.
-
-```bash
-python -m drbenchmark.tools.cli write-slurm-script-for-missing-runs > missing_runs.sh
-sbatch missing_runs.sh
-```
-
-`--jeanzay` writes the header for Jean Zay, and `--filter` leaves out the jobs whose command contains one of the given texts (a recipe, a model). The jobs give the command no option of the recipes: their runs are the ones of the YAML files and of `config.yaml`.
 
 ### build-excel-table-of-scores
 

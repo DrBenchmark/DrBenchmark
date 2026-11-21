@@ -106,7 +106,6 @@ The tests run every task of the benchmark with a tiny model, on synthetic datase
 - the table of [README.md](./README.md) has a row for the task, with the command of its launcher;
 - every script, launcher and YAML file of the recipe belongs to a task;
 - its corpus is in the list `CORPORA`, with the subset of the task;
-- the job arrays of `run_all_slurm.sh` and `run_all_jean_zay.sh` have one job per run: `--array` is the number of tasks x the number of models x the number of runs.
 
 ## 7. Add it to the tables
 

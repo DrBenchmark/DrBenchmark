@@ -8,12 +8,11 @@ import re
 import shutil
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
-from helpers import (
-    MODELS_FILE, MODELS_OF_THE_FILE, RECIPES, REPO, TASKS, Task, copy_package, python_m, read_json, run_without_slurm,
-)
+from helpers import MODELS_FILE, MODELS_OF_THE_FILE, RECIPES, REPO, TASKS, Task, copy_package, python_m, read_json
 
 from drbenchmark.train import arguments as script_arguments, cli, run as run_module
 
@@ -26,8 +25,9 @@ Call = collections.namedtuple("Call", "task arguments directory")
 # A script that only records how it is started. It finds what it has to do for its task in a file:
 # several tasks of a recipe have the same script, with another YAML file or another subset.
 FAKE_SCRIPT = """
-import json, os, sys
+import json, os, sys, time
 
+started = time.time()
 arguments = sys.argv[1:]
 given = {name: arguments[arguments.index(name) + 1] if name in arguments else None for name in ("--config", "--subset")}
 # The script is given by its path: the directory of its recipe names its corpus
@@ -42,13 +42,18 @@ if task["already_computed"]:
     # As a recipe does when the results of its run exist
     with open(os.environ["DRBENCHMARK_RUN_STATUS"], "w") as f:
         json.dump({"status": "already computed"}, f)
+# A run takes some time, and says something: the GPU that it is given, when it started and when it ended
+print("Training", task["name"], "with the seed", arguments[arguments.index("--seed") + 1], flush=True)
+time.sleep(float(os.environ.get("FAKE_RUN_SECONDS", "0")))
+with open(%(calls)r + ".runs", "a") as f:
+    f.write(json.dumps({"task": task["name"], "gpu": os.environ.get("CUDA_VISIBLE_DEVICES"), "started": started, "ended": time.time()}) + "\\n")
 sys.exit(task["exit_code"])
 """
 
 
-def train(*arguments, cwd=REPO, repository=REPO):
-    """Run the command that trains, the one of the package of `repository`, from the directory `cwd`."""
-    return python_m("drbenchmark.train.cli", *arguments, repository=repository, cwd=cwd, timeout=120)
+def train(*arguments, cwd=REPO, repository=REPO, **variables):
+    """Run the command that trains, the one of the package of `repository`, from the directory `cwd`, with variables of the environment."""
+    return python_m("drbenchmark.train.cli", *arguments, repository=repository, cwd=cwd, timeout=120, **variables)
 
 
 class FakeRepository:
@@ -86,9 +91,13 @@ class FakeRepository:
             }
         self.tasks.write_text(json.dumps(tasks))
 
-    def run(self, *arguments, cwd=None):
+    def run(self, *arguments, cwd=None, **variables):
         """Run the command of the copy of the package, from the root of the fake repository or from `cwd`."""
-        return train(*arguments, cwd=self.directory if cwd is None else cwd, repository=self.directory)
+        return train(*arguments, cwd=self.directory if cwd is None else cwd, repository=self.directory, **variables)
+
+    def timed(self):
+        """What each run said of itself, in the order the runs ended: [{"task", "gpu", "started", "ended"}]."""
+        return [json.loads(line) for line in Path(str(self.calls) + ".runs").read_text().splitlines()]
 
     def config_of(self, task_name):
         """The YAML file of a task, as the command gives it to the script: by its path."""
@@ -244,43 +253,6 @@ def test_failure_of_a_job_is_the_one_of_its_run(fake_repository):
     asked = ("--tasks", "cas-pos", "cas-cls", "--models", MODEL)
     assert fake_repository.run(*asked, "--job", "0").returncode == 0
     assert fake_repository.run(*asked, "--job", "1").returncode == 1
-
-
-@pytest.mark.parametrize("script", ["run_all_slurm.sh", "run_all_jean_zay.sh"])
-def test_job_of_a_script_for_slurm_does_its_run(script, fake_repository, tmp_path):
-    """The scripts for SLURM run the command for real: each job does one run of a task for a model of `models.yaml`."""
-    fake_repository.create_scripts(dict.fromkeys(TASKS, 0))
-    (fake_repository.directory / "models.yaml").write_text(MODELS_FILE)
-    nb_runs = int(re.search(r"^NBR_RUNS=(\d+)$", (REPO / script).read_text(), re.M).group(1))
-    # Task by task, then model by model: the command does the tasks in the order of their names
-    runs = [(task, model, run) for task in sorted(TASKS) for model in MODELS_OF_THE_FILE for run in range(nb_runs)]
-
-    def done(job, last_job=len(runs) - 1):
-        fake_repository.calls.write_text("")
-        completed, _ = run_without_slurm(
-            REPO / script, cwd=fake_repository.directory, directory=tmp_path / "slurm",
-            task_id=job, last_task_id=last_job, run_python=True,
-        )
-        assert completed.returncode == 0, completed.stderr
-        calls = [(call.task, call.arguments[0], int(call.arguments[-1])) for call in fake_repository.recorded_calls()]
-        return calls, completed.stderr
-
-    for job in (0, 1, nb_runs, 2 * nb_runs, len(runs) - 1):
-        calls, messages = done(job)
-        # The seed of the run is its number for the task and the model
-        assert calls == [runs[job]], job
-        assert "job array" not in messages
-    calls, messages = done(len(runs))
-    assert calls == []
-    assert f"There is no run {len(runs)}: {len(runs)} runs are asked for, numbered from 0" in messages
-
-    # A job array that is too small does not do the last runs: each of its jobs says so
-    calls, messages = done(0, last_job=len(runs) - 3)
-    assert calls == [runs[0]]
-    assert (
-        f"The job array stops at the job {len(runs) - 3}: the runs {len(runs) - 2} to {len(runs) - 1} have no job. "
-        f"There is one job per run with --array=0-{len(runs) - 1}"
-    ) in messages
 
 
 def test_options_of_the_recipes_are_given_to_every_run(fake_repository):
@@ -460,6 +432,108 @@ def test_models_are_given_as_they_are_typed(from_the_repository, fake_repository
     assert completed.returncode == 0, completed.stderr
     assert fake_repository.models() == typed
     assert {call.directory for call in fake_repository.recorded_calls()} == {os.path.realpath(cwd)}
+
+
+# ---------------------------------------------------------------------------------------------
+# What the runs are computed on
+# ---------------------------------------------------------------------------------------------
+
+def test_each_run_takes_one_gpu_by_itself(fake_repository):
+    """By default the command says nothing of the devices: a run uses one GPU, which it chooses when it starts."""
+    fake_repository.create_scripts({"cas-pos": 0})
+    completed = fake_repository.run("--tasks", "cas-pos", "--models", MODEL, "--nb-run", "2", CUDA_VISIBLE_DEVICES="4,5")
+    assert completed.returncode == 0, completed.stderr
+    assert [call.arguments for call in fake_repository.recorded_calls()] == [[MODEL, "--seed", "0"], [MODEL, "--seed", "1"]]
+    # The runs are done one after the other, with the GPUs that the command sees
+    first, second = fake_repository.timed()
+    assert first["ended"] <= second["started"] and (first["gpu"], second["gpu"]) == ("4,5", "4,5")
+    assert not (fake_repository.directory / "logs").exists()
+
+
+@pytest.mark.parametrize("options, given", [
+    (["--devices", "cpu"], ["--devices", "cpu"]),
+    (["--devices", "CPU"], ["--devices", "cpu"]),
+    (["--devices", "1"], []),
+    (["--devices", "2", "--strategy", "ddp"], ["--devices", "2", "--strategy", "ddp"]),
+])
+def test_runs_are_told_what_they_are_computed_on(options, given, fake_repository):
+    """The CPU, or several GPUs for each run: the runs are done one after the other, and each of them is told."""
+    fake_repository.create_scripts({"cas-pos": 0})
+    completed = fake_repository.run("--tasks", "cas-pos", "--models", MODEL, "--nb-run", "2", "--epochs", "3", *options, FAKE_RUN_SECONDS="0.2")
+    assert completed.returncode == 0, completed.stderr
+    assert [call.arguments for call in fake_repository.recorded_calls()] == [[MODEL, "--seed", str(seed), "--epochs", "3", *given] for seed in (0, 1)]
+    first, second = fake_repository.timed()
+    assert first["ended"] <= second["started"]
+    assert "INFO::2 run(s): 2 computed, 0 already computed, 0 failed" in completed.stderr
+
+
+def test_runs_are_done_at_the_same_time_on_several_gpus(fake_repository, elsewhere):
+    """`--devices 2`: two runs at a time, each on a GPU of its own, which it has until it ends."""
+    tasks = ["cas-pos", "cas-cls", "e3c-ner_clinical"]
+    fake_repository.create_scripts(dict.fromkeys(tasks, 0), already_computed=["cas-cls"])
+    completed = fake_repository.run(
+        "--tasks", *tasks, "--models", MODEL, "--nb-run", "2", "--devices", "2", cwd=elsewhere, CUDA_VISIBLE_DEVICES="3, 5,7", FAKE_RUN_SECONDS="0.6")
+    assert completed.returncode == 0, completed.stderr
+
+    # Every run is done, with its seed, and is not told anything of the devices: it uses the GPU that it sees
+    assert sorted((call.task, call.arguments) for call in fake_repository.recorded_calls()) == sorted(
+        (task, [MODEL, *(["French_clinical"] if task == "e3c-ner_clinical" else []), "--seed", str(seed)]) for task in tasks for seed in (0, 1))
+    runs = fake_repository.timed()
+    assert len(runs) == 6 and {run["gpu"] for run in runs} == {"3", "5"}
+    # Two runs at a time, never more, and never two on the same GPU
+    together = [(a, b) for index, a in enumerate(runs) for b in runs[index + 1:] if a["started"] < b["ended"] and b["started"] < a["ended"]]
+    assert together and all(a["gpu"] != b["gpu"] for a, b in together)
+    assert max(sum(other["started"] <= run["started"] < other["ended"] for other in runs) for run in runs) == 2
+
+    # What each run prints is in a file of its own, in the repository, which the command names
+    logs = fake_repository.directory / "logs"
+    name = "some_org_a_model"
+    assert sorted(path.name for path in logs.iterdir()) == sorted(f"{task}_{name}_seed{seed}.log" for task in tasks for seed in (0, 1))
+    assert (logs / f"cas-pos_{name}_seed1.log").read_text() == "Training cas-pos with the seed 1\n"
+    messages = completed.stderr
+    assert re.search(rf"INFO::Evaluating {MODEL} on cas-pos \(run 1, seed 1\) on the GPU [35]: {logs}/cas-pos_{name}_seed1.log\n", messages)
+    assert f"INFO::{MODEL} on cas-pos (run 1): computed\n" in messages and f"INFO::{MODEL} on cas-cls (run 0): already computed\n" in messages
+    assert "Training cas-pos" not in completed.stdout + messages
+    assert "INFO::6 run(s): 4 computed, 2 already computed, 0 failed" in messages
+    assert list(elsewhere.iterdir()) == []
+
+
+def test_failure_of_a_run_on_a_gpu_is_reported(fake_repository):
+    fake_repository.create_scripts({"cas-pos": 0, "cas-cls": 3})
+    completed = fake_repository.run("--tasks", "cas-pos", "cas-cls", "--models", MODEL, "--nb-run", "2", "--devices", "2", CUDA_VISIBLE_DEVICES="0,1")
+    assert completed.returncode == 1
+    logs = fake_repository.directory / "logs"
+    assert f"ERROR::Evaluation of {MODEL} on cas-cls (run 1) failed with exit code 3: see {logs}/cas-cls_some_org_a_model_seed1.log" in completed.stderr
+    assert "INFO::4 run(s): 2 computed, 0 already computed, 2 failed" in completed.stderr
+    # The runs that failed are listed at the end, in the order of the runs
+    assert [line.split("ERROR::")[1] for line in completed.stderr.splitlines()[-3:]] == [
+        "2 run(s) failed:", "  cas-cls | some org/a model | run 0 | exit code 3", "  cas-cls | some org/a model | run 1 | exit code 3"]
+
+
+def test_gpus_that_the_machine_does_not_have_are_refused(fake_repository):
+    """Before any run: the GPUs are the ones that are visible."""
+    fake_repository.create_scripts({"cas-pos": 0})
+    completed = fake_repository.run("--tasks", "cas-pos", "--models", MODEL, "--devices", "3", CUDA_VISIBLE_DEVICES="0,1")
+    assert completed.returncode == 1
+    assert completed.stderr.splitlines()[-1] == "--devices 3: 2 GPU(s) are visible on this machine (CUDA_VISIBLE_DEVICES=0,1)"
+    assert not fake_repository.calls.exists()
+    # No GPU at all, when the machine is told to hide them
+    completed = fake_repository.run("--tasks", "cas-pos", "--models", MODEL, "--devices", "2", CUDA_VISIBLE_DEVICES="")
+    assert completed.stderr.splitlines()[-1] == "--devices 2: 0 GPU(s) are visible on this machine (CUDA_VISIBLE_DEVICES=)"
+
+
+@pytest.mark.parametrize("options, message", [
+    (["--devices", "0"], "argument --devices: expected cpu or a number of GPUs, got '0'"),
+    (["--devices", "gpu"], "argument --devices: expected cpu or a number of GPUs, got 'gpu'"),
+    (["--strategy", "ddp"], "--strategy ddp shares each run between several GPUs: give their number, --devices 2 for instance"),
+    (["--devices", "cpu", "--strategy", "ddp"], "--strategy ddp shares each run between several GPUs"),
+    (["--devices", "2", "--strategy", "dp"], "argument --strategy: invalid choice: 'dp'"),
+])
+def test_devices_that_cannot_be_asked_for_are_refused(options, message, fake_repository):
+    fake_repository.create_scripts({"cas-pos": 0})
+    completed = fake_repository.run("--tasks", "cas-pos", "--models", MODEL, *options)
+    assert completed.returncode == 2 and message in completed.stderr
+    assert not fake_repository.calls.exists()
 
 
 @pytest.fixture
