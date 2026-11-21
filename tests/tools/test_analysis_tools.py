@@ -47,37 +47,6 @@ def offline_datasets(repository, synthetic_data):
     os.symlink(synthetic_data, repository / "corpora")
 
 
-@pytest.fixture(scope="module")
-def tiny_masked_lm(tmp_path_factory):
-    """A tiny BERT that predicts masked words.
-
-    `probe-biases-with-mask-filling` asks for the 500 most probable words: the vocabulary has more.
-    """
-    from tokenizers import Tokenizer, models, pre_tokenizers, processors
-    from transformers import BertConfig, BertForMaskedLM, PreTrainedTokenizerFast
-
-    path = tmp_path_factory.mktemp("models") / "tiny-masked-lm"
-    tokens = ["[PAD]", "[UNK]", "[CLS]", "[SEP]", "[MASK]"] + [f"word{i:03d}" for i in range(600)]
-    vocab = {token: index for index, token in enumerate(tokens)}
-    tokenizer = Tokenizer(models.WordPiece(vocab=vocab, unk_token="[UNK]"))
-    tokenizer.pre_tokenizer = pre_tokenizers.Whitespace()
-    tokenizer.post_processor = processors.TemplateProcessing(
-        single="[CLS] $A [SEP]",
-        pair="[CLS] $A [SEP] $B:1 [SEP]:1",
-        special_tokens=[("[CLS]", vocab["[CLS]"]), ("[SEP]", vocab["[SEP]"])],
-    )
-    PreTrainedTokenizerFast(
-        tokenizer_object=tokenizer, unk_token="[UNK]", pad_token="[PAD]", cls_token="[CLS]", sep_token="[SEP]",
-        mask_token="[MASK]", model_max_length=512,
-    ).save_pretrained(path)
-    config = BertConfig(
-        vocab_size=len(vocab), hidden_size=32, num_hidden_layers=2, num_attention_heads=2, intermediate_size=64,
-        max_position_embeddings=512,
-    )
-    BertForMaskedLM(config).save_pretrained(path)
-    return path
-
-
 @pytest.mark.e2e
 def test_probe_biases_with_mask_filling(repository, elsewhere, tiny_masked_lm):
     model = str(tiny_masked_lm)

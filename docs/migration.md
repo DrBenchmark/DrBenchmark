@@ -18,6 +18,7 @@ Then:
 - **`models.txt` is now `models.yaml`**, with a short name for each model: `DrBERT-FS: Dr-BERT/DrBERT-7GB`. A `models.txt` of yours is not read any more: copy its models to `models.yaml`.
 - **A YAML file of a recipe of yours** loses `output_dir`, `run_dir` and `data_dir`: `migrate-layout` removes these lines when they are the ones of the earlier layout.
 - **The scores** are collected again, in `reports/` instead of `stats/`: `python -m drbenchmark.tools.cli report`.
+- **The copies of the models** are moved as they are. Since February 2025 the earlier script saved what `AutoModel` loads, not the files that the HuggingFace Hub has: `python -m drbenchmark.model.cli download --force` saves the ones of the models of `models.yaml` again, and `download <model> --force` the copy of another model, on a machine that has the network. [model.md](./model.md#copies-that-an-earlier-version-saved) says what such a copy lacks, which results it changed, and how to compute them again: the runs that read it are kept.
 - **A conda environment** that was made before can remove what is not used any more: `pip uninstall evaluate python-liquid`.
 
 ## Commands
@@ -36,7 +37,7 @@ Then:
 | `sbatch run_all_jean_zay.sh`, `sbatch run_one_jean_zay.sh` | `python -m drbenchmark.train.cli ... --slurm jean-zay --submit`                  |
 | `import predict` in a notebook                            | `from drbenchmark import predict`                                                |
 
-New commands: `python -m drbenchmark.corpus.cli` (`list`, `info`, `verify`, `prepare`, `import`, `export`), `python -m drbenchmark.model.cli` (`list`, `info`, `remove`, `publish`), `python -m drbenchmark.metrics.cli`, and the tools `report` and `migrate-layout`.
+New commands: `python -m drbenchmark.corpus.cli` (`list`, `info`, `verify`, `prepare`, `import`, `export`), `python -m drbenchmark.model.cli` (`list`, `info`, `verify`, `remove`, `publish`), `python -m drbenchmark.metrics.cli`, and the tools `report` and `migrate-layout`.
 
 ## Files and directories
 

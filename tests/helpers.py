@@ -1,5 +1,6 @@
 """Helpers shared by the tests: paths of the repository and description of the tasks."""
 
+import hashlib
 import importlib.util
 import json
 import math
@@ -193,6 +194,21 @@ def use_repository(monkeypatch, repository):
 def read_json(path):
     with open(path, encoding="utf-8") as f:
         return json.load(f)
+
+
+def files_of(directory, but=()):
+    """The files of a directory, by their paths in it with `/`: {path: content}."""
+    directory = Path(directory)
+    files = {path.relative_to(directory).as_posix(): path.read_bytes() for path in sorted(directory.rglob("*")) if path.is_file()}
+    return {name: content for name, content in files.items() if name not in but}
+
+
+def write_manifest_of_a_copy(directory, name, revision="0123456789abcdef0123456789abcdef01234567", saved="2026-01-31", not_copied=()):
+    """Write the manifest of the copy of a model as `drbenchmark.model.cli download` writes it, for the files that the directory has."""
+    files = {file: {"size": len(content), "sha256": hashlib.sha256(content).hexdigest()} for file, content in files_of(directory, but=("model.json",)).items()}
+    manifest = {"format": 1, "name": name, "revision": revision, "saved": saved, "files": files, "not_copied": list(not_copied)}
+    (Path(directory) / "model.json").write_text(json.dumps(manifest, indent=4) + "\n", encoding="utf-8")
+    return manifest
 
 
 class Runs:

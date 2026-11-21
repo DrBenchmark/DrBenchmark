@@ -407,15 +407,63 @@ def test_copies_of_models_get_their_names_back(repository, migrate):
         "left where they are:",
         "  models/some-org_some-model: the name of this model on the HuggingFace Hub is not known: add it to models.yaml",
         "Moved: 0 runs, 0 corpora, 2 copies of models, 0 YAML files.",
+        # The command names the copies that were moved: without a name, it would only save the models of `models.yaml`
+        "The copies of models are the ones that the earlier scripts saved: they may not be the files that the HuggingFace Hub has for these models "
+        "(see docs/model.md). `python -m drbenchmark.model.cli download almanach/camembert-bio-base Dr-BERT/DrBERT-7GB --force` saves them again, "
+        "on a machine that has access to the HuggingFace Hub.",
     ]
     copy = repository / "models" / "pretrained" / "Dr-BERT" / "DrBERT-7GB"
     assert sorted(path.name for path in copy.iterdir()) == ["config.json", "model.json", "model.safetensors"]
     assert read_json(copy / "model.json") == {"name": MODEL, "revision": None, "saved": None}
     assert unknown.is_dir()
+    # Nothing says how the earlier scripts saved it: it is not a copy that is known to be the files of the Hub
+    assert model_store.state_of(str(copy)) == (model_store.EARLIER, None)
 
     # The runs read the copy, by the name of the model or by its path
     for reference in (MODEL, str(copy)):
         assert model_store.resolve(reference, offline=True) == model_store.Model(MODEL, str(copy), MODEL)
+
+
+def test_command_of_the_remark_saves_again_every_copy_that_was_moved(repository, migrate, monkeypatch):
+    """The copy of a model that `models.yaml` does not have too: the command is run as it is printed."""
+    from drbenchmark.model import cli as model_cli
+
+    earlier_copy(repository, "dr-bert_drbert-7gb")
+    earlier_copy(repository, "almanach_camembert-bio-base", "almanach/camembert-bio-base")
+    command = migrate("--move")[-1].split("`")[1]
+    assert command.startswith("python -m drbenchmark.model.cli download ") and command.endswith(" --force")
+
+    saved = []
+    monkeypatch.setattr(model_store, "save_locally", lambda name, revision=None: saved.append(name))
+    monkeypatch.setattr(sys, "argv", ["cli", *command.split()[3:]])
+    model_cli.main()
+    assert sorted(saved) == [MODEL, "almanach/camembert-bio-base"]
+    # Without `--move`, the command is the one of the copies that would be moved
+    earlier_copy(repository, "other-org_other-model", "Other-Org/Other-Model")
+    assert "`python -m drbenchmark.model.cli download Other-Org/Other-Model --force`" in migrate()[-1]
+
+
+def test_run_that_is_moved_still_names_the_copy_that_it_read(repository, migrate, monkeypatch):
+    """As the earlier scripts wrote it: the page of the models gives it, with what the toolkit writes, to find the runs that read an earlier copy."""
+    from drbenchmark import paths
+    from drbenchmark.tools.scores import collect_and_average_scores
+
+    now = arguments_now(monkeypatch, "cas-pos", MODEL, "--seed", "0")
+    earlier_results(repository, now, "DrBenchmark-earlier", COPY, MODEL, offline=True)
+    earlier_copy(repository, "dr-bert_drbert-7gb")
+    migrate("--move")
+    (moved,) = (repository / "runs" / "cas-pos").glob("*.json")
+    written = read_json(moved)
+    assert written["hyperparameters"]["model_name"] == COPY and COPY.startswith(model_store.EARLIER_COPIES) and "sources" not in written
+    # A run of the toolkit that reads the copy that was moved writes its place in the repository, and no revision
+    copy = model_store.resolve(MODEL, offline=True)
+    of_the_toolkit = model_store.in_repository(paths.PRETRAINED_DIR) + "/"
+    assert of_the_toolkit == "models/pretrained/" and model_store.in_repository(copy.location).startswith(of_the_toolkit) and model_store.revision_of(copy) is None
+
+    (kept,) = [line for line in (REPO / "docs" / "model.md").read_text(encoding="utf-8").splitlines() if line.startswith("**The runs that read the earlier copy are kept.**")]
+    assert f"`{of_the_toolkit}`" in kept and f"`{model_store.EARLIER_COPIES}`" in kept
+    # What may still tell these runs from the ones of the new copy, and what the tool that averages them compares
+    assert "`sources.model.revision`" in kept and f"`{collect_and_average_scores.MODEL_REVISION}`" in kept and "nothing tells them apart" not in kept
 
 
 def test_copy_that_is_already_saved_is_not_replaced(repository, migrate):
@@ -435,6 +483,9 @@ def test_file_of_the_models_of_the_earlier_layout_still_names_the_models(reposit
         "left where they are:",
         "  models.txt: it is not read any more: the models to evaluate are in models.yaml, with their short names. It does not have Other-Org/Other-Model",
         "Moved: 0 runs, 0 corpora, 1 copies of models, 0 YAML files.",
+        "The copies of models are the ones that the earlier scripts saved: they may not be the files that the HuggingFace Hub has for these models "
+        "(see docs/model.md). `python -m drbenchmark.model.cli download Other-Org/Other-Model --force` saves them again, "
+        "on a machine that has access to the HuggingFace Hub.",
     ]
     (repository / "models.yaml").write_text(f"DrBERT-FS: {MODEL}\nOther: Other-Org/Other-Model\n")
     assert migrate()[:2] == [

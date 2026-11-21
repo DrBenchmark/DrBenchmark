@@ -24,19 +24,61 @@ python -m drbenchmark.model.cli download DrBERT-FS almanach/camembert-base
 python -m drbenchmark.model.cli download DrBERT-FS --revision <commit>
 python -m drbenchmark.model.cli list                      # the models of the file, and the copies that are saved
 python -m drbenchmark.model.cli info DrBERT-FS
+python -m drbenchmark.model.cli verify                    # are the copies still what was saved?
 python -m drbenchmark.model.cli remove DrBERT-FS --yes
 ```
 
-The copy of a model is in `models/pretrained/<organisation>/<model>/`, under its name: `models/pretrained/Dr-BERT/DrBERT-7GB/`. Its manifest, `model.json`, says which model it is, the commit of its repository that was saved, and when:
+The copy of a model is in `models/pretrained/<organisation>/<model>/`, under its name: `models/pretrained/Dr-BERT/DrBERT-7GB/`. **It is the files that the HuggingFace Hub has for the model at one commit, as they are**: the weights with every head of the model, and the files of the tokenizer. Nothing is loaded and saved again: a run that reads the copy starts from what a run that reads the Hub starts from, and a tool that fills masks has the head that the Hub has for the model.
+
+Its manifest, `model.json`, says which model it is, the commit of its repository that was saved, when, and its files with their sizes and their digests:
 
 ```json
-{"name": "Dr-BERT/DrBERT-7GB", "revision": "<commit of the repository>", "saved": "2026-11-20"}
+{
+    "format": 1,
+    "name": "Dr-BERT/DrBERT-7GB",
+    "revision": "<commit of the repository>",
+    "saved": "2026-11-21",
+    "files": {
+        "config.json": {"size": 641, "sha256": "..."},
+        "pytorch_model.bin": {"size": 442693931, "sha256": "..."}
+    },
+    "not_copied": ["optimizer.pt", "scheduler.pt"]
+}
 ```
 
+- **What is not copied** is what no load of PyTorch reads: the weights of other libraries (`tf_model.h5`, `flax_model.msgpack`, ONNX and other exports), what a training left next to the model (`optimizer.pt`, the logs), code that a directory would run without asking (`custom_generate/`), the files and the directories whose names begin with a dot, as the files of Git itself (`.gitattributes`, `.gitignore`), and the pickle `pytorch_model.bin` when the model has `model.safetensors`, which is then the file that is read. The manifest lists them (`not_copied`). Every other file is copied: which files a tokenizer reads depends on its class. No file of a copy has a name that begins with a dot: a copy that is carried with `cp -r <copy>/* <there>/` is whole.
+- **The files are checked.** `download` asks the Hub for the sizes and the digests of the files of the commit, and compares each file with them: a file that a transfer cut or damaged is downloaded again, and nothing is saved when it stays wrong. The copy takes its place whole, at once: a download that fails leaves the copy that was there.
+- **The files are downloaded in the cache of the Hub first** (`~/.cache/huggingface/hub`, or where `HF_HOME` or `HF_HUB_CACHE` say), then copied: a model is twice on the disk of the machine that downloads it. The files that the cache has when a download is interrupted are not downloaded again by the next one. The copy does not need the cache: it is carried as it is to the machine that has no network.
 - A copy is read whenever it is there, with or without the network. With `offline: True`, the default value, a model of the Hub has to have its copy: a run says which command saves it when it does not.
-- A model that is saved is not downloaded again without `--force`.
-- The copy that is given by its path is the model whose copy it is: its runs are the ones of this model.
+- A model that is saved is not downloaded again without `--force`, whatever `--revision` asks for: `info` prints the revision of a copy. `--force` saves the last commit of the main branch, or the revision that `--revision` gives.
+- **A copy that lost a file**, or where a file was cut, is `damaged`: a run stops, with the command that saves it again, `download <model>`. It is then saved as the commit that its manifest says, not as the last one: the runs of the model read the same files before and after. The last commit is saved when the manifest names no commit, as when it was cut, since nothing says which commit the copy was, and with `--force`, which the command gives when the Hub does not have this commit any more. A run only looks at the sizes of the files.
+- `verify` reads every file of the copies and compares it with the manifest: after a copy was carried to another machine, for instance. It ends with the status 1 when a copy is not as it was saved. A copy without a list of its files cannot be compared: it says so, and does not count it as a copy that changed.
+- **A model that is put by hand** in `models/pretrained/<organisation>/<model>/`, without `download`, is read as the copy of this model. It has no manifest: `list` shows it as `by hand`, nothing says which revision it is, and `download <model> --force` replaces it by the files of the Hub. A directory that has neither `config.json` nor a manifest is not a copy: `download` does not replace what it has without `--force`.
+- The copy that is given by its path is the model whose copy it is: its runs are the ones of this model. `download` only writes the copy of a model in its place, `models/pretrained/<organisation>/<model>/`: it does not save again a copy that is in another directory.
+- A copy may be a link to a directory of another disk: `download` saves the copy where the link leads, and `remove` does not follow the link.
 - `remove` only removes copies: a directory that is given by its path is somebody's model. Nothing is removed without `--yes`.
+- **Weights that are a pickle.** Four of the eight models of `models.yaml` have no `model.safetensors` on the Hub, only `pytorch_model.bin` (FlauBERT, PubMedBERT, DrBERT-FS, DrBERT-CP): their copies have this file, which is what a run reads with the network too. Recent versions of `transformers` only load a pickle with `torch>=2.6`.
+
+### Copies that an earlier version saved
+
+`list` shows them as `earlier version`, and a run or a tool that reads one says so. Their manifest does not list their files: nothing says that they are the files of the Hub.
+
+Since February 2025, `download_models_locally.py`, then the first `download`, saved what `AutoModel` loads, not the files of the Hub. Such a copy:
+
+- **has no head that predicts masked words.** `probe-biases-with-mask-filling` then predicts with a head that is drawn at random: its words mean nothing, and change from one time to the next. For FlauBERT only the bias of the head was lost: its words do not change from one time to the next, but their scores are not the ones of the model. What the tool wrote while such copies were read (`reports/bias.json`, `reports/bias.tex`) is to be computed again.
+- **has a pooler that was drawn at random** when the model on the Hub has none. It changes what a run starts from for one model of `models.yaml`, DrBERT-CP (`Dr-BERT/DrBERT-4GB-CP-PubMedBERT`), on the tasks that classify or score texts (`cls`, `mcqa` and `regr`): a BERT model reads its pooler for these tasks. These runs are fine-tunings as valid as the other ones, but not the ones that the same seed gives from the Hub, and all the seeds of one copy share one pooler. The tasks that label words (`pos`, `ner`), and the other models, start from the same weights from such a copy as from the Hub.
+- **has the files of its tokenizer written again** by the version of `transformers` that saved it. A copy of FlauBERT that `transformers` 4.40 saved does not put its texts in lower case any more: its `tokenizer_config.json` has no `"do_lowercase": true`, and every run that read it read other tokens. A copy that a recent version saved may not be read by an older one.
+
+A run that read a copy names it in its results: `hyperparameters.model_name` starts with `models/pretrained/`, or with `../../../models/` for the earlier scripts.
+
+```bash
+python -m drbenchmark.model.cli download --force          # saves the models of models.yaml again, as the Hub has them
+python -m drbenchmark.model.cli download <model> --force  # the copy of a model that is not in models.yaml
+```
+
+A copy is not replaced without `--force`: for the model and the tasks above, the runs before and after are not the same experiment.
+
+**The runs that read the earlier copy are kept.** The command that trains does not compute again a run whose results are in `runs/<task>/`, and the name of a run does not depend on the copy that it read: these runs stay, and `collect-and-average-scores` averages them with the runs of the new copy, unless it finds a difference between their results: another revision of the model (`model_revision`), for instance. To compute them from the new copy, move their results out of `runs/<task>/` before any run reads the new copy: until then, they are the runs of the model whose `hyperparameters.model_name` starts with `models/pretrained/`, or with `../../../models/` for the runs of the earlier scripts. Afterwards the runs of the new copy start with `models/pretrained/` too, and only `sources.model.revision` may tell them from the runs of the toolkit that read the earlier copy: when this copy had no revision (`null`, as a copy that `migrate-layout` moved) or another commit.
 
 ## The models that the runs kept
 

@@ -4,6 +4,7 @@
     python -m drbenchmark.model.cli download
     python -m drbenchmark.model.cli download DrBERT-FS almanach/camembert-base
     python -m drbenchmark.model.cli info DrBERT-FS
+    python -m drbenchmark.model.cli verify
     python -m drbenchmark.model.cli remove DrBERT-FS --yes
     python -m drbenchmark.model.cli list --fine-tuned
     python -m drbenchmark.model.cli remove --fine-tuned --yes
@@ -15,10 +16,13 @@ the path of its directory.
 The models that are fine-tuned:
 - `download` saves models of the HuggingFace Hub in `models/pretrained/<organisation>/<model>/`,
   where the runs read them, with or without the network: the models that are given, or else the
-  ones of `models.yaml`. A model that is saved is not downloaded again without `--force`.
-  `--revision` saves another revision of one model than the last one.
+  ones of `models.yaml`. A copy is the files that the Hub has for a model at one commit, as they
+  are. A model that is saved is not downloaded again without `--force`: only a copy that lost
+  a file is, as the commit that its manifest says. `--revision` saves another revision of one
+  model than the last one.
 - `list` shows the models of `models.yaml` and the copies that are saved; `info` prints what the
-  copy of a model is; `remove` removes copies.
+  copy of a model is; `verify` compares the files of the copies with what was saved, and ends
+  with the status 1 when one of them changed; `remove` removes copies.
 
 The models that the runs kept, in `models/fine_tuned/<task>/`, with `--fine-tuned`:
 - `list --fine-tuned` shows them, with their size and whether the command that predicts takes them;
@@ -55,8 +59,10 @@ def arguments():
 
     download = commands.add_parser("download", help="Save models of the HuggingFace Hub where the runs read them.")
     download.add_argument("models", nargs="*", metavar="MODEL", help="Models to save (default: the models of models.yaml).")
-    download.add_argument("--revision", default=None, help="Branch, tag or commit to save of one model (default: the last commit of its main branch).")
-    download.add_argument("--force", action="store_true", help="Download again the models that are saved.")
+    download.add_argument("--revision", default=None,
+                          help="Branch, tag or commit to save of one model (default: the last commit of its main branch; for a copy that lost a file, the commit that it was).")
+    download.add_argument("--force", action="store_true",
+                          help="Save again the models that are saved, as the last commit of their main branch, and replace what is where a copy would be.")
 
     listed = commands.add_parser("list", help="List the models of models.yaml and their copies, or the models that the runs kept.")
     listed.add_argument("--fine-tuned", action="store_true", help="The models that the runs kept, instead of the models that are fine-tuned.")
@@ -64,6 +70,9 @@ def arguments():
 
     info = commands.add_parser("info", help="Print what the copy of a model is.")
     info.add_argument("model", metavar="MODEL")
+
+    verify = commands.add_parser("verify", help="Compare the files of the copies of models with the sizes and the digests that were saved with them.")
+    verify.add_argument("models", nargs="*", metavar="MODEL", help="Models whose copy is checked (default: every copy that is saved).")
 
     remove = commands.add_parser("remove", help="Remove copies of models, or models that the runs kept.")
     remove.add_argument("models", nargs="*", metavar="MODEL", help="Models whose copy is removed.")
@@ -121,35 +130,106 @@ def download(names, revision, force):
         names = list(models.values())
     if revision is not None and len(names) != 1:
         raise ModelError("--revision is the revision of one model: give this model")
+    not_saved = []
     for name in names:
         model = store.resolve(name)
-        if model.hub_name is None:
-            logging.info(f">> {name} is a directory: it is read where it is, {model.location}")
-        elif os.path.isdir(model.location) and not force:
+        if model.hub_name is None or store.is_elsewhere(model):
+            if store.damaged(model) is not None:
+                # Neither saved again, since it is not where the copies are, nor read where it is: a run stops with the same words
+                logging.warning(f">> {store.damaged(model)}")
+            else:
+                logging.info(f">> {name} is a directory: it is read where it is, {model.location}")
+            continue
+        place = store.local_copy(model.name)
+        # What a download of this model that was killed left next to its copy, whether the copy is there or not
+        for where in {place, store.place_of(place)}:
+            store.remove_leftovers(where)
+        state, problem = store.state_of(model.location)
+        if state in (store.WHOLE, store.BY_HAND) and not force:
             logging.info(f">> {model.name} is saved in {model.location}")
+            continue
+        if state == store.EARLIER and not force:
+            # It is not replaced without being asked: the runs of a model do not all start from the same weights before and after
+            logging.warning(f">> {store.earlier(model)}")
+            continue
+        of_the_copy = None
+        try:
+            if os.path.isfile(place) and not force:
+                # A file is not a copy either, and `is_filled` only looks at directories: it is not removed without being asked
+                raise store.CopyError(
+                    f"{place} is a file, not the copy of a model: "
+                    f"`python -m drbenchmark.model.cli download {model.name} --force` replaces it by the copy of {model.name}.")
+            if store.is_filled(place) and not force:
+                # What somebody put there is not removed without being asked
+                raise store.CopyError(
+                    f"{place} is not the copy of a model, it has neither config.json nor {store.MANIFEST}, and it is not empty: "
+                    f"`python -m drbenchmark.model.cli download {model.name} --force` replaces this directory, and what it has, by the copy of {model.name}.")
+            if state == store.DAMAGED:
+                # As the commit that it was, unless another one is asked: the runs of a model read the same files before and after
+                of_the_copy = None if force or revision else (store.manifest_of(model.location) or {}).get("revision")
+                # A manifest that somebody wrote may have anything there: only a text names a commit, the last one is saved without it
+                of_the_copy = of_the_copy if isinstance(of_the_copy, str) and of_the_copy else None
+                logging.info(f">> The copy of {model.name} in {model.location} is damaged, {problem}: it is saved again"
+                             + (f", as the commit that it was, {of_the_copy}" if of_the_copy else ""))
+            store.save_locally(model.name, revision or of_the_copy)
+        except store.CopyError as error:
+            said = str(error)
+            if of_the_copy and store.lacks_the_revision(error):
+                # The history of the repository was rewritten: the command that is given for a damaged copy cannot save its commit again
+                said += (f" It is the commit of the damaged copy: `python -m drbenchmark.model.cli download {model.name} --force` "
+                         "saves the last commit of the main branch instead.")
+            if len(names) == 1:
+                raise ModelError(said)
+            # The other models are still saved
+            logging.error(f">> {said}")
+            not_saved.append(model.name)
         else:
-            store.save_locally(model.name, revision)
+            if state == store.EARLIER:
+                # Their names do not depend on the copy: the command that trains finds them, and the tools read them with the next
+                # ones, which they average together unless their results differ, by the revision of the model for instance
+                logging.warning(f">> The runs of {model.name} that read its earlier copy are kept: the command that trains does not compute again "
+                                f"a run whose results are in {shown(paths.RUNS_DIR)}/. To compute them from the new copy, move their results away (see docs/model.md)")
+    if not_saved:
+        raise ModelError(f"{len(not_saved)} of the {len(names)} models were not saved: {', '.join(not_saved)}")
+
+
+COPY = {store.WHOLE: "yes", store.BY_HAND: "by hand", store.EARLIER: "earlier version", store.DAMAGED: "damaged"}
+REMARKS = {
+    store.BY_HAND: "by hand: a model that was put there without `download`. Nothing says which revision it is, nor lists its files. "
+                   "`download <model> --force` replaces it by the files of the HuggingFace Hub.",
+    store.EARLIER: "earlier version: a copy that may not be the files of the HuggingFace Hub, see docs/model.md. `download <model> --force` saves it again.",
+    store.DAMAGED: "damaged: a file of the copy is missing or was cut, `info <model>` says which one. `download <model>` saves the copy again.",
+}
 
 
 def copy_row(short, name, directory, manifest):
     revision = (manifest or {}).get("revision")
-    return [short, name, "yes", revision[:7] if revision else "unknown", (manifest or {}).get("saved") or "unknown", fine_tuned.as_size(fine_tuned.size_of(directory))]
+    state = store.state_of(directory)[0]
+    return [short, name, COPY[state], revision[:7] if revision else "unknown", (manifest or {}).get("saved") or "unknown", fine_tuned.as_size(fine_tuned.size_of(directory))], state
 
 
 def list_models():
-    """The models of `models.yaml`, then the other copies that are saved: a table."""
+    """The models of `models.yaml`, then the other copies that are saved: a table, and a word about the copies that are not whole."""
     rows = [["short name", "model", "copy", "revision", "saved", "size"]]
     copies = {name: (directory, manifest) for name, directory, manifest in store.saved_copies()}
+    states = set()
+
+    def add(short, name):
+        row, state = copy_row(short, name, *copies.pop(name))
+        rows.append(row)
+        states.add(state)
+
     for short, reference in (of_the_file() or {}).items():
         model = store.resolve(reference)
         if model.hub_name is None:
             rows.append([short, shown(model.location), "a directory", "-", "-", fine_tuned.as_size(fine_tuned.size_of(model.location))])
         elif model.name in copies:
-            rows.append(copy_row(short, model.name, *copies.pop(model.name)))
+            add(short, model.name)
         else:
             rows.append([short, model.name, "no", "-", "-", "-"])
-    rows += [copy_row("-", name, directory, manifest) for name, (directory, manifest) in copies.items()]
-    return table(rows)
+    for name in list(copies):
+        add("-", name)
+    return "\n".join([table(rows)] + [remark for state, remark in REMARKS.items() if state in states])
 
 
 def info(reference):
@@ -158,29 +238,106 @@ def info(reference):
     print(model.name + (f" ({short})" if short != model.name else ""))
     if model.hub_name is None:
         print(f"a directory: {model.location}, {fine_tuned.as_size(fine_tuned.size_of(model.location))}")
+        if store.damaged(model) is not None:
+            # The copy of a model, somewhere else, whose manifest does not say which model it is any more: what a run says of it
+            print(store.damaged(model))
     elif not os.path.isdir(model.location):
-        print(f"no copy: it is read from the HuggingFace Hub. `python -m drbenchmark.model.cli download {model.name}` saves one in {store.local_copy(model.name)}")
+        place, command = store.local_copy(model.name), f"`python -m drbenchmark.model.cli download {model.name}"
+        if os.path.isfile(place):
+            # `download` does not replace a file without being asked either
+            print(f"no copy: it is read from the HuggingFace Hub. {place} is a file, not the copy of a model: "
+                  f"{command} --force` replaces it by the copy of the model")
+        elif store.is_filled(place):
+            # `download` does not replace what somebody put there without being asked
+            print(f"no copy: it is read from the HuggingFace Hub. {place} has neither config.json nor {store.MANIFEST}: "
+                  f"{command} --force` replaces this directory, and what it has, by the copy of the model")
+        else:
+            print(f"no copy: it is read from the HuggingFace Hub. {command}` saves one in {place}")
     else:
         print(f"copy: {model.location}, {fine_tuned.as_size(fine_tuned.size_of(model.location))}")
-        print(json.dumps(store.manifest_of(model.location) or {"name": model.name, "revision": None, "saved": None}, ensure_ascii=False, indent=4))
+        state, problem = store.state_of(model.location)
+        if state == store.DAMAGED:
+            print(f"damaged: {problem}. {store.how_to_save_again(model, state)}.")
+        elif state == store.EARLIER:
+            print(f"saved by an earlier version: it may not be the files that the HuggingFace Hub has for this model, see docs/model.md. {store.how_to_save_again(model, state)}.")
+        elif state == store.BY_HAND:
+            print("copied by hand: it has no manifest, and nothing says which revision of the model it is.")
+        manifest = store.manifest_of(model.location) or {"name": model.name, "revision": None, "saved": None}
+        if isinstance(manifest.get("not_copied"), list):
+            # The manifest has all of them: the files that a training left are sometimes more than a hundred
+            manifest = {**manifest, "not_copied": store.some_of(manifest["not_copied"])}
+        print(json.dumps(manifest, ensure_ascii=False, indent=4))
+
+
+def copy_of(name):
+    """The model that a name gives, when its copy is in the directory of the copies: `ModelError` otherwise."""
+    model = store.resolve(name)
+    root = os.path.abspath(paths.PRETRAINED_DIR)
+    # Only what is in the directory of the copies: another directory, given by its path, is somebody's model
+    if not (store.is_copy(model.location) and os.path.commonpath([os.path.abspath(model.location), root]) == root):
+        raise ModelError(f"{name} has no copy in {paths.PRETRAINED_DIR}: the copies are listed by `python -m drbenchmark.model.cli list`")
+    return model
+
+
+def copy_to_verify(name):
+    """The copy that `verify` reads for a name: the one of the directory of the copies, or a copy that is given by its path, wherever it is."""
+    model = store.resolve(name)
+    if model.hub_name is not None and os.path.isdir(model.location) and store.manifest_of(model.location) is not None:
+        return model
+    if model.hub_name is None and store.damaged(model) is not None:
+        # A directory whose manifest cannot be read, somewhere else than where the copies are: as a run says it
+        raise ModelError(store.damaged(model))
+    return copy_of(name)
+
+
+def name_to_verify(model):
+    """What names a copy in the lines of `verify`: its model, with its directory when it is not the place of the copy of this model.
+
+    A model may have a copy there too: the two lines would be the same, and may not give the same answer.
+    """
+    # A model that was put by hand where the copies are, and is given by its path, is named by this path: it already says where it is
+    return f"{model.name} ({model.location})" if model.hub_name is not None and store.is_elsewhere(model) else model.name
+
+
+def verify(names):
+    """Compare the copies with their manifests, file by file: the number of the ones that are not as they were saved.
+
+    A model that was put there by hand, or a copy that an earlier version saved, has no list of
+    its files: it cannot be compared, which is said, and it is not counted as a copy that changed.
+    """
+    copies = [(name_to_verify(model), model.location) for model in map(copy_to_verify, names)] if names else [(name, directory) for name, directory, _ in store.saved_copies()]
+    changed, not_compared = 0, 0
+    for name, directory in copies:
+        state = store.state_of(directory)[0]
+        if state in (store.BY_HAND, store.EARLIER):
+            not_compared += 1
+            print(f"{name}: cannot be compared, nothing lists its files: {'it was put there by hand' if state == store.BY_HAND else 'an earlier version saved it'}")
+            continue
+        problems = store.verify(directory)
+        changed += bool(problems)
+        print(f"{name}: {'as it was saved' if not problems else 'NOT AS IT WAS SAVED'}")
+        for problem in problems:
+            print(f"    {problem}")
+    print(f"{len(copies)} cop{'ies' if len(copies) != 1 else 'y'}, {changed} not as {'they were' if len(copies) != 1 else 'it was'} saved"
+          + (f", {not_compared} that cannot be compared" if not_compared else ""))
+    return changed
 
 
 def remove_copies(names, yes):
-    removed, total = [], 0
-    for name in names:
-        model = store.resolve(name)
-        root = os.path.abspath(paths.PRETRAINED_DIR)
-        # Only what is in the directory of the copies: another directory, given by its path, is somebody's model
-        is_copy = os.path.isdir(model.location) and os.path.commonpath([os.path.abspath(model.location), root]) == root
-        if not is_copy:
-            raise ModelError(f"{name} has no copy in {paths.PRETRAINED_DIR}: the copies are listed by `python -m drbenchmark.model.cli list`")
-        removed.append(model)
+    removed, total = [copy_of(name) for name in names], 0
+    for model in removed:
+        if os.path.islink(model.location):
+            # The directory that it leads to may be the copy of other people
+            raise ModelError(f"{model.location} is a link, to {os.path.realpath(model.location)}: `remove` does not follow it. "
+                             "Remove the link, or the directory that it leads to, by hand.")
     for model in removed:
         size = fine_tuned.size_of(model.location)
         total += size
         print(f"{model.location}  {fine_tuned.as_size(size)}  (the copy of {model.name})")
         if yes:
             shutil.rmtree(model.location)
+            # What a download of this model that was killed left next to it
+            store.remove_leftovers(model.location)
             # The directory of an organisation that has no model left
             parent = os.path.dirname(model.location)
             if os.path.abspath(parent) != os.path.abspath(paths.PRETRAINED_DIR) and not os.listdir(parent):
@@ -284,6 +441,8 @@ def main():
         print(list_fine_tuned(args.task, args.model) if args.fine_tuned else list_models())
     elif args.command == "info":
         info(args.model)
+    elif args.command == "verify":
+        sys.exit(1 if verify(args.models) else 0)
     elif args.command == "remove":
         if args.fine_tuned:
             remove_fine_tuned(args.task, args.model, args.all, args.yes)

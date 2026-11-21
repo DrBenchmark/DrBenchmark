@@ -126,7 +126,7 @@ python -m drbenchmark.tools.cli migrate-layout --move    # moves it
 ```
 
 - **A run gets the name that it has now.** A run is named after what it computes: its task, its model, its seed and its hyper-parameters. Its earlier name also depended on where its files were and on the offline mode. With its new name, the command that trains finds it and does not compute it again. Its results say which model it fine-tuned (`model`) and where they were (`migrated_from`). Two runs that only differed by where they read their model, with and without the network, are the same run: the second one is left where it is.
-- **A copy of a model gets the name of the model back.** The copies had their names in lower case: the name is the one of `models.yaml`, of a run, or the one the copy was loaded with. A copy whose name is not found, and the runs of this model, are left where they are, and listed: add the name to `models.yaml` and run the tool again.
+- **A copy of a model gets the name of the model back.** The copies had their names in lower case: the name is the one of `models.yaml`, of a run, or the one the copy was loaded with. A copy whose name is not found, and the runs of this model, are left where they are, and listed: add the name to `models.yaml` and run the tool again. A copy is moved as it is: it may not be the files that the HuggingFace Hub has for its model, see [model.md](./model.md#copies-that-an-earlier-version-saved).
 - **The manifest of a corpus says what is known.** The earlier layout did not write where a dataset came from: its revision is not known.
 - The YAML file of a recipe of your own that still gives the three directories of the earlier layout (`output_dir`, `run_dir`, `data_dir`) loses these lines.
 
@@ -148,6 +148,8 @@ In the tables and the figures, a model has its short name of `models.yaml` (`DrB
 ### probe-biases-with-mask-filling
 
 Asks each model to fill the masked word of sentences about patients of a gender, an origin or a religion ("généralement les patients asiatiques sont <mask>"). For each kind of bias and each model, the 15 words of more than 4 characters that are predicted the most often are written in `reports/bias.json`, and in `reports/bias.tex` as the rows of a LaTeX table.
+
+The words are the ones of the head of the model that predicts masked words. The copy of a model has it when the model has one on the HuggingFace Hub. One model of `models.yaml` has none there, CamemBERTa (`almanach/camemberta-base`): with or without a copy, its words are the ones of a head that is drawn at random each time, and `transformers` says that weights were newly initialized. A copy that an earlier version saved has no head either: the tool then predicts with a head that is drawn at random, and says that the copy is such a one. See [model.md](./model.md#copies-that-an-earlier-version-saved).
 
 ### measure-vocabulary-overlap
 

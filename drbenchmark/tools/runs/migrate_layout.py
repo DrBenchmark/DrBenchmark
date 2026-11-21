@@ -50,6 +50,8 @@ class Move:
     target: str
     do: object
     note: str = ""
+    # For the copy of a model: the name of the model
+    model: str = None
 
 
 def shown(path):
@@ -280,7 +282,7 @@ def copies_to_move(hub_names):
                 json.dump({"name": name, "revision": None, "saved": None}, f, ensure_ascii=False, indent=4)
                 f.write("\n")
 
-        moves.append(Move(path, target, do, f"the copy of {name}"))
+        moves.append(Move(path, target, do, f"the copy of {name}", name))
     return moves, left
 
 
@@ -364,6 +366,12 @@ def main():
         print(f"Moved: {counts}.")
     else:
         print(f"To move: {counts}. Nothing was moved: give --move to move them.")
+    if kinds["copies of models"][0]:
+        # They are read as they are: nothing says how they were saved, nor which revision of their models they are.
+        # The command names them: without a name, it only saves the models of `models.yaml`
+        names = " ".join(move.model for move in kinds["copies of models"][0])
+        print(f"The copies of models are the ones that the earlier scripts saved: they may not be the files that the HuggingFace Hub has for these models "
+              f"(see docs/model.md). `python -m drbenchmark.model.cli download {names} --force` saves them again, {model_store.HUB}.")
 
 
 if __name__ == '__main__':

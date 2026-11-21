@@ -36,7 +36,8 @@ def check_copies(args, dataset=None):
     A corpus of the HuggingFace Hub that is not saved is downloaded and saved, and a model
     without a copy is read from the Hub: in offline mode they have to be there already.
     Otherwise `load_from_disk` and `from_pretrained` fail on a directory that they do not
-    find, without a word about the commands that save them.
+    find, without a word about the commands that save them. The copy of a model that lost
+    one of its files stops the script too, and a copy that an earlier version saved is said.
     """
     dataset = dataset or args.dataset
     missing, downloaded = [], []
@@ -46,10 +47,15 @@ def check_copies(args, dataset=None):
         missing.append(corpus_store.not_saved(dataset, args.subset, args.data_dir))
         if on_the_hub:
             downloaded.append("the corpus")
-    model = model_store.missing(model_store.Model(args.model, args.model_name, args.hub_model_name), args.offline)
-    if model is not None:
-        missing.append(model)
+    model = model_store.Model(args.model, args.model_name, args.hub_model_name)
+    if model_store.missing(model, args.offline) is not None:
+        missing.append(model_store.missing(model, args.offline))
         downloaded.append("the model")
+    elif model_store.damaged(model) is not None:
+        # A copy is read whenever it is there, with or without the network
+        missing.append(model_store.damaged(model))
+    elif model_store.earlier(model) is not None:
+        logging.warning(model_store.earlier(model))
     if not missing:
         return
     if downloaded:

@@ -114,7 +114,7 @@ CamemBERT-BIO: almanach/camembert-bio-base
 
 The short name of a model is its name in the tables and the figures. It also names the model on a command line, whatever its case: `--models drbert-fs` is `--models Dr-BERT/DrBERT-7GB`. The results of a run have the name of its model, not its short name: renaming a model in the file renames no run.
 
-`python -m drbenchmark.model.cli` manages the models: `list` shows the ones of the file and the copies that are saved, `download` saves copies for a machine without network access, `info` and `remove` print and remove a copy. It also manages the models that the runs kept (`list --fine-tuned`, `remove --fine-tuned`), and sends one to the HuggingFace Hub (`publish`).
+`python -m drbenchmark.model.cli` manages the models: `list` shows the ones of the file and the copies that are saved, `download` saves copies for a machine without network access, which are the files that the HuggingFace Hub has for a model at one commit, `info`, `verify` and `remove` print, check and remove a copy. It also manages the models that the runs kept (`list --fine-tuned`, `remove --fine-tuned`), and sends one to the HuggingFace Hub (`publish`).
 
 ## Add a task
 

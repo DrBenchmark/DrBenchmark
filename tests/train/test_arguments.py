@@ -217,6 +217,10 @@ def test_copy_of_a_model_of_the_hub_is_read_when_there_is_one(parse, stores):
     """With or without the network: the copy is under the name of the model, `models/pretrained/<organisation>/<model>/`."""
     copy = stores / "models" / "pretrained" / "Dr-BERT" / "DrBERT-7GB"
     copy.mkdir(parents=True)
+    # A directory without a model is not a copy: with the network, the model is read from the Hub
+    args = parse("cas-pos", "--offline", "False")
+    assert (args.model, args.model_name, args.hub_model_name) == (MODEL, MODEL, MODEL)
+    (copy / "config.json").write_text("{}")
     for offline in ("True", "False"):
         args = parse("cas-pos", "--offline", offline)
         assert (args.model, args.model_name, args.hub_model_name) == (MODEL, str(copy), MODEL), offline
