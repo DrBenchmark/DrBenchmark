@@ -260,6 +260,10 @@ def test_run_that_cannot_be_asked_for_is_said(repository):
     completed = job_array(repository, "--tasks", "cas-pos", "--models", "first/model", "--devices", "3", "--strategy", "ddp")
     assert completed.returncode == 1 and completed.stdout == ""
     assert completed.stderr.splitlines()[-1].startswith("cas-pos, first/model: The batch size of the run, 16, cannot be divided between 3 GPUs")
+    # A test set without examples: each job would train its model, then fail
+    completed = job_array(repository, "--tasks", "cas-pos", "--models", "first/model", "--max_test_samples", "-1")
+    assert completed.returncode == 1 and completed.stdout == ""
+    assert completed.stderr.splitlines()[-1].startswith("cas-pos, first/model: `max_test_samples` must be a whole number, at least 1, got -1: ")
 
 
 # ---------------------------------------------------------------------------------------------

@@ -241,6 +241,33 @@ def test_gpus_that_a_shared_training_does_not_have_are_said(run_recipe, tiny_ber
     assert "The training on 2 GPUs failed: its processes stopped with the exit code " in run.log
 
 
+def test_more_examples_than_the_splits_have_can_be_asked_for(run_recipe, tiny_bert):
+    """`--max_*_samples 10000` on 12, 6 and 6 examples: the run uses all of them, as the run without these options does."""
+    capped = run_recipe("cas-pos", tiny_bert, "--devices", "cpu",
+                        "--max_train_samples", "10000", "--max_val_samples", "10000", "--max_test_samples", "10000")
+    result, reference = capped.result, run_recipe("cas-pos", tiny_bert, "--devices", "cpu")
+    assert len(result["predictions"]["system_predictions"]) == len(result["predictions"]["identifiers"]) == N_TEST
+    # What it computes is what the run without the options computes, on the CPU where two trainings give the same numbers
+    assert result["metrics"] == reference.result["metrics"] and result["predictions"] == reference.result["predictions"]
+    assert result["validation"] == reference.result["validation"]
+    assert "`--max_train_samples 10000`: the training set has 12 examples, all of them are used." in capped.log
+    # It is another run: its results say what was asked
+    hyperparameters = result["hyperparameters"]
+    assert (hyperparameters["max_train_samples"], hyperparameters["max_val_samples"], hyperparameters["max_test_samples"]) == (10000, 10000, 10000)
+    assert capped.run_files[0].name != reference.run_files[0].name
+
+
+def test_part_of_the_training_set_that_keeps_no_example_is_said(run_recipe, tiny_bert):
+    """`--fewshot 0.01` of 12 examples: the run stops with what to give, and leaves nothing."""
+    run = run_recipe("cas-pos", tiny_bert, "--fewshot", "0.01")
+    assert run.returncode == 1 and "Traceback" not in run.log
+    assert run.log.splitlines()[-1] == (
+        "`--fewshot 0.01` keeps no example of the training set, which has 12 examples: "
+        "give a larger proportion, or a number of examples with `--max_train_samples`.")
+    # Neither results, nor a model, nor the directory of the checkpoints of a training that did not start
+    assert run.run_files == [] and not names(run.directory / "models")
+
+
 def test_flaubert_sequence_classification(run_recipe, tiny_flaubert):
     """The tokenizer of FlauBERT is a slow one: check that the recipes accept it."""
     assert_score(run_recipe("cas-cls", tiny_flaubert).result["metrics"]["weighted avg"]["f1-score"])

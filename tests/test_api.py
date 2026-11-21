@@ -46,6 +46,9 @@ def test_what_cannot_be_trained_is_said():
     assert not {"config", "model_name", "seed"} & set(api.options_of_a_run())
     with pytest.raises(ValueError, match="`--devices 2`: a run uses several GPUs with `--strategy ddp`"):
         train("cas-pos", "a/model", devices=2)
+    # Before the run is started: it would train its model, then fail on a test set without examples
+    with pytest.raises(ValueError, match="`max_test_samples` must be a whole number, at least 1, got -1: "):
+        train("cas-pos", "a/model", max_test_samples=-1)
 
 
 def test_texts_are_given_to_the_model_that_is_loaded(monkeypatch):

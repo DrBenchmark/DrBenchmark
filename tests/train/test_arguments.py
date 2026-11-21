@@ -519,6 +519,65 @@ def test_fewshot_and_max_train_samples_are_exclusive(parse):
     assert parse("cas-pos", "--max_train_samples", "10").max_train_samples == 10
 
 
+@pytest.mark.parametrize("option, value, message", [
+    ("--max_train_samples", "0", "`max_train_samples` must be a whole number, at least 1, got 0: it is the number of examples that the run keeps of a split. Every example is used without it."),
+    ("--max_train_samples", "-1", "`max_train_samples` must be a whole number, at least 1, got -1: "),
+    ("--max_val_samples", "0", "`max_val_samples` must be a whole number, at least 1, got 0: "),
+    ("--max_val_samples", "-1", "`max_val_samples` must be a whole number, at least 1, got -1: "),
+    ("--max_test_samples", "0", "`max_test_samples` must be a whole number, at least 1, got 0: "),
+    ("--max_test_samples", "-1", "`max_test_samples` must be a whole number, at least 1, got -1: "),
+    ("--fewshot", "0", "`fewshot` must be a number above 0 and at most 1, got 0.0: it is the proportion of the training set that the run uses, 0.25 for a quarter of it."),
+    ("--fewshot", "1.5", "`fewshot` must be a number above 0 and at most 1, got 1.5: "),
+    # A percentage, as the help of the option said for a long time
+    ("--fewshot", "50", "`fewshot` must be a number above 0 and at most 1, got 50.0: "),
+    ("--fewshot", "-0.5", "`fewshot` must be a number above 0 and at most 1, got -0.5: "),
+    ("--fewshot", "nan", "`fewshot` must be a number above 0 and at most 1, got nan: "),
+])
+def test_examples_that_no_run_can_use_are_refused(option, value, message, parse):
+    """When the arguments are read: before the libraries are loaded, a model is trained or a job is submitted.
+
+    A number of examples below 1 gave an empty split, or the whole one for 0: the run failed after its
+    training, or computed under another name what the run without the option computes.
+    """
+    with pytest.raises(ValueError) as error:
+        parse("cas-pos", "--seed", "1", option, value)
+    assert str(error.value).startswith(message)
+
+
+def test_examples_that_a_run_can_use_are_accepted(parse):
+    """One example, or more examples than any split has: the size of a split is not known when the arguments are read."""
+    args = parse("cas-pos", "--seed", "1", "--max_train_samples", "1", "--max_val_samples", "1", "--max_test_samples", "1000000")
+    assert (args.max_train_samples, args.max_val_samples, args.max_test_samples, args.fewshot) == (1, 1, 1000000, 1.0)
+    assert parse("cas-pos", "--seed", "1", "--fewshot", "1").fewshot == 1.0
+    assert parse("cas-pos", "--seed", "1", "--fewshot", "0.001").fewshot == 0.001
+    # Without the options, the arguments of a run are what they were: its name does not change
+    args = parse("cas-pos", "--seed", "1")
+    assert (args.max_train_samples, args.max_val_samples, args.max_test_samples, args.fewshot) == (None, None, None, 1.0)
+
+
+@pytest.mark.parametrize("line, message", [
+    ("max_test_samples: 0", "`max_test_samples` must be a whole number, at least 1, got 0: "),
+    ("fewshot: 25", "`fewshot` must be a number above 0 and at most 1, got 25: "),
+    # What is not a number: a text, which `1e3` and `5e-1` are for YAML, and true, which Python takes for 1
+    ('fewshot: "0.5"', "`fewshot` must be a number above 0 and at most 1, got '0.5': "),
+    ("fewshot: 5e-1", "`fewshot` must be a number above 0 and at most 1, got '5e-1': "),
+    ("fewshot: true", "`fewshot` must be a number above 0 and at most 1, got True: "),
+    ('max_train_samples: "10"', "`max_train_samples` must be a whole number, at least 1, got '10': "),
+    ("max_train_samples: 1e3", "`max_train_samples` must be a whole number, at least 1, got '1e3': "),
+    ("max_val_samples: true", "`max_val_samples` must be a whole number, at least 1, got True: "),
+    # A number of examples that is not a whole one: it stopped the run once its model was loaded, on the corpora that have more examples
+    ("max_train_samples: 10.0", "`max_train_samples` must be a whole number, at least 1, got 10.0: "),
+    ("max_test_samples: 100000.5", "`max_test_samples` must be a whole number, at least 1, got 100000.5: "),
+])
+def test_examples_of_a_yaml_file_are_checked_too(line, message, parse, tmp_path, monkeypatch):
+    config = tmp_path / "config.yaml"
+    config.write_text((REPO / "config.yaml").read_text() + f"\n{line}\n")
+    monkeypatch.setattr(paths, "CONFIG_FILE", str(config))
+    with pytest.raises(ValueError) as error:
+        parse("cas-pos", "--seed", "1")
+    assert str(error.value).startswith(message)
+
+
 GRADIENT_ACCUMULATION_TASKS = [task for task in ALL_TASKS if "gradient_accumulation_steps" in task.config]
 
 

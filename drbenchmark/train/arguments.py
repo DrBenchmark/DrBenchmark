@@ -129,15 +129,18 @@ def add_arguments(parser, but=()):
     add("--subset", type=str, required=False,
         help="Corpus subset")
     add("--fewshot", type=float, required=False,
-        help="Percentage of the train subset used during training")
+        help="Proportion of the training set that the run uses, above 0 and at most 1: 0.25 for a quarter of it")
     add("--offline", type=str2bool, required=False, metavar="{true,false}",
         help="Do not use the network: the corpus and the model have to be saved already")
     add("--max_train_samples", type=int, required=False,
-        help="For debugging purposes or quicker training, truncate the number of train examples to this value if set.")
+        help="For debugging purposes or quicker training, truncate the number of train examples to this value if set: "
+             "at least 1. A training set that has fewer examples is used whole.")
     add("--max_val_samples", type=int, required=False,
-        help="For debugging purposes or quicker training, truncate the number of validation examples to this value if set.")
+        help="For debugging purposes or quicker training, truncate the number of validation examples to this value if set: "
+             "at least 1. A validation set that has fewer examples is used whole.")
     add("--max_test_samples", type=int, required=False,
-        help="For debugging purposes or quicker evaluation, truncate the number of test examples to this value if set.")
+        help="For debugging purposes or quicker evaluation, truncate the number of test examples to this value if set: "
+             "at least 1. A test set that has fewer examples is used whole.")
     add("--keep_model", type=str2bool, required=False, metavar="{true,false}",
         help="Keep the best model of the run, to predict with it later (default: true). With false, only "
              "the results of the run are kept: its scores and its predictions on the test set.")
@@ -213,6 +216,23 @@ def read_arguments(argv=None):
         args['gradient_accumulation_steps'] = 1
     if args['gradient_accumulation_steps'] < 1:
         raise ValueError(f"`gradient_accumulation_steps` must be at least 1, got {args['gradient_accumulation_steps']}.")
+
+    # The examples that a run uses: a proportion of the training set, or at most a number of examples of a split.
+    # What no corpus makes right is refused here, before anything is loaded, started or submitted. How many
+    # examples a split has is only known once the corpus is read: see `trainer.prepare_splits`.
+    def is_number(value, whole):
+        # A YAML file also gives texts, which `"0.5"` and `1e3` are for it, and true or false, which Python takes for 1 and 0
+        return isinstance(value, int if whole else (int, float)) and not isinstance(value, bool)
+
+    if args['fewshot'] is not None and not (is_number(args['fewshot'], whole=False) and 0 < args['fewshot'] <= 1):
+        raise ValueError(
+            f"`fewshot` must be a number above 0 and at most 1, got {args['fewshot']!r}: "
+            "it is the proportion of the training set that the run uses, 0.25 for a quarter of it.")
+    for name in ('max_train_samples', 'max_val_samples', 'max_test_samples'):
+        if args[name] is not None and not (is_number(args[name], whole=True) and args[name] >= 1):
+            raise ValueError(
+                f"`{name}` must be a whole number, at least 1, got {args[name]!r}: "
+                "it is the number of examples that the run keeps of a split. Every example is used without it.")
 
     if args['max_train_samples'] is not None and (args['fewshot'] is not None and args['fewshot'] != 1.0):
         raise ValueError('Cannot use `max_train_samples` and `fewshot` at the same time. Please check local and global config files.')

@@ -89,27 +89,45 @@ def start(dataset_name, task=None):
     return Run(args=args, dataset=dataset, name=name, path=path, model_path=model_path, task=task, corpus=corpus)
 
 
+def at_most(split, number, option, name):
+    """The first `number` examples of a split: all of them when it has fewer, and a line that says so.
+
+    `--max_*_samples` give a maximum. One value is given to every task, whose splits have
+    from tens to thousands of examples.
+    """
+    if number > len(split):
+        logging.info(f"`--{option} {number}`: the {name} set has {len(split)} examples, all of them are used.")
+    return split.select(range(min(len(split), number)))
+
+
 def prepare_splits(run, function, **map_kwargs):
     """Apply `function` to the three splits and select the examples that are used.
 
     The training set is shuffled, always in the same way, then cut according to
-    `--fewshot` and `--max_train_samples`.
+    `--fewshot` and `--max_train_samples`: its first examples are kept. The validation
+    and test sets are cut by `--max_val_samples` and `--max_test_samples`, in their order.
+    The run stops when `--fewshot` keeps no example of the training set.
     """
     args, dataset = run.args, run.dataset
 
     train = dataset["train"].map(function, **map_kwargs).shuffle(seed=42).shuffle(seed=42).shuffle(seed=42)
     if args.fewshot != 1.0:
-        train = train.select(range(int(len(train) * args.fewshot)))
+        kept = int(len(train) * args.fewshot)
+        if kept < 1:
+            sys.exit(
+                f"`--fewshot {args.fewshot}` keeps no example of the training set, which has {len(train)} examples: "
+                "give a larger proportion, or a number of examples with `--max_train_samples`.")
+        train = train.select(range(kept))
     if args.max_train_samples:
-        train = train.select(range(args.max_train_samples))
+        train = at_most(train, args.max_train_samples, "max_train_samples", "training")
 
     validation = dataset["validation"].map(function, **map_kwargs)
     if args.max_val_samples:
-        validation = validation.select(range(args.max_val_samples))
+        validation = at_most(validation, args.max_val_samples, "max_val_samples", "validation")
 
     test = dataset["test"].map(function, **map_kwargs)
     if args.max_test_samples:
-        test = test.select(range(args.max_test_samples))
+        test = at_most(test, args.max_test_samples, "max_test_samples", "test")
 
     return train, validation, test
 
