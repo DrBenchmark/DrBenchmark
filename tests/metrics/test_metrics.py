@@ -66,7 +66,7 @@ def test_scores_of_several_labels():
     assert multi_label.scores(references, predictions)["0"]["recall"] == 0.5
 
 
-def test_scores_of_similarity():
+def test_scores_of_similarity(caplog):
     from drbenchmark.metrics import similarity
 
     assert similarity.edrm({"a": 0.0, "b": 5.0}, {"a": 0.0, "b": 5.0}) == 1.0
@@ -81,7 +81,11 @@ def test_scores_of_similarity():
     assert similarity.spearman_correlation({"a": 0.0}, {}) == ["error", "error"]
     assert similarity.validation([0.0, 4.0], [0.0, 2.0]) == {"rmse": pytest.approx(2 ** 0.5)}
 
-    scores = similarity.scores(["a", "b", "c"], [0.0, 2.5, 5.0], [5.0, 2.5, 0.0])
+    # The scores of a run are computed without a message in its log: the run writes them with the ones of its test set
+    caplog.clear()
+    with caplog.at_level("DEBUG"):
+        scores = similarity.scores(["a", "b", "c"], [0.0, 2.5, 5.0], [5.0, 2.5, 0.0])
+    assert caplog.messages == []
     assert set(scores) == {"EDRM", "spearman_correlation_coef", "spearman_correlation_p"}
     assert scores["spearman_correlation_coef"] == pytest.approx(-1.0) and scores["EDRM"] == pytest.approx(1 / 3)
 

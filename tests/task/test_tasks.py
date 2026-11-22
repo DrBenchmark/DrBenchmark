@@ -173,7 +173,7 @@ def test_words_that_a_model_reads(bert_tokenizer, tiny_bert):
     assert task.encode({"tokens": words}, bert_tokenizer, 4, str(tiny_bert))["word_ids"] == [None, 0, 1, None]
 
 
-def test_words_are_tokenized_one_by_one_for_flaubert(token_classification, tiny_flaubert, bert_tokenizer, tiny_bert):
+def test_words_are_tokenized_one_by_one_for_flaubert(token_classification, tiny_flaubert, bert_tokenizer, tiny_bert, caplog):
     """The tokenizer of FlauBERT does not say which word a sub-token comes from: the words are given to it one by one."""
     from transformers import AutoTokenizer
 
@@ -193,6 +193,11 @@ def test_words_are_tokenized_one_by_one_for_flaubert(token_classification, tiny_
     assert cut["input_ids"][0] == inputs["input_ids"][0][:5] + [last]
     # Without a length, the one of the tokenizer
     assert token_classification.tokenize(tokenizer, sentences, None, "flaubert/flaubert_base_cased")[1] == word_ids
+    # A long sentence is cut as the other ones, without a message in the log of the run: its number of sub-tokens alone said nothing
+    long = [["patient"] * 100]
+    with caplog.at_level("DEBUG"):
+        _, long_word_ids = token_classification.tokenize(tokenizer, long, 512, "flaubert/flaubert_base_cased")
+    assert len(long_word_ids[0]) == 512 and long_word_ids[0][-2] == 72 and caplog.messages == []
 
     # The other models have a tokenizer that says it: the words of a sentence are given together
     inputs, word_ids = token_classification.tokenize(bert_tokenizer, [["douleur", "thoracique"], ["toux"]], 512, str(tiny_bert))

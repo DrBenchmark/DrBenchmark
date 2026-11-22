@@ -7,7 +7,6 @@
 """Fine-tuning for the token classification tasks: part-of-speech tagging and named-entity recognition."""
 
 import json
-import logging
 
 import numpy as np
 from transformers import DataCollatorForTokenClassification
@@ -76,9 +75,6 @@ def tokenize(tokenizer, sentences, max_length, model_name):
                 tokens_word = tokenizer(word)["input_ids"][1:-1]
                 _local.extend(tokens_word)
                 _local_words.extend([index] * len(tokens_word))
-
-            if len(_local) > 250:
-                logging.info(f">> {len(_local)}")
 
             _local = _local[0:max_length - 1]
             _local_words = _local_words[0:max_length - 1]
