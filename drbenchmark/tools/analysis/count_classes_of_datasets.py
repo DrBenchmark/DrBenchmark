@@ -53,6 +53,7 @@ tasks = [
     # The corpora that were added since the paper: "column" is the column of the classes of their examples
     {"corpus": "DrBenchmark/MediQAl", "subset": "mcqu", "task": None, "column": "correct_answers"},
     {"corpus": "DrBenchmark/MediQAl", "subset": "mcqm", "task": None, "column": "correct_answers"},
+    {"corpus": "DrBenchmark/MedExpQA", "subset": None, "task": None, "column": "correct_answers"},
 ]
 
 

@@ -163,6 +163,16 @@ def medi_qal(answers):
     })
 
 
+def med_exp_qa():
+    """MedExpQA: a question out of two has four answers, and its fifth one is empty."""
+    return questions(
+        [[0], [1], [2], [3], [4], [2]],
+        {"answer_e": lambda i: text(i + 5) if i % 2 == 0 else "", "explanation": lambda i: text(i + 9), "type": lambda i: ["PÉDIATRIE", "NEUROLOGIE"][i % 2],
+         "year": lambda i: 2011 + i % 12},
+        {"year": Value("int32")},
+    )
+
+
 def px_corpus():
     intents = ["medical_prescription", "negate", "none", "replace"]
     return token_classification(
@@ -223,6 +233,7 @@ def build_all():
         "pxcorpus": {None: px_corpus()},
         "diamed": {None: dia_med()},
         "frenchmedmcqa": {None: french_med_mcqa()},
+        "medexpqa": {None: med_exp_qa()},
         "mediqal": {
             "mcqu": medi_qal([[0], [1], [2], [3], [4]]),
             "mcqm": medi_qal([[0, 1], [1, 2], [0, 3, 4], [0, 1, 2, 3], [0, 1, 2, 3, 4], [2, 3]]),

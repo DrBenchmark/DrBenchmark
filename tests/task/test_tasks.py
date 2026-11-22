@@ -87,6 +87,8 @@ QUESTION = {"question": "q", "answer_a": "a", "answer_b": "b", "answer_c": "c", 
     # The clinical case that a question is about is written before it, for a question that has one
     ("mediqal-mcqa_mcqu", {**QUESTION, "clinical_case": "un cas"}, "<s> un cas q </s> a </s> b </s> c </s> d </s> e </s>"),
     ("mediqal-mcqa_mcqm", {**QUESTION, "clinical_case": ""}, "<s> q </s> a </s> b </s> c </s> d </s> e </s>"),
+    # A question that has four answers has an empty fifth one
+    ("medexpqa-mcqa", {**QUESTION, "answer_e": ""}, "<s> q </s> a </s> b </s> c </s> d </s>  </s>"),
     ("clister-regr", {"text_1": "une toux", "text_2": "une fièvre"}, "<s> une toux </s>  une fièvre </s>"),
     ("deft2020-regr", {"source": "une toux", "cible": "une fièvre"}, "<s> une toux </s>  une fièvre </s>"),
 ])

@@ -209,8 +209,9 @@ The predictions of `--input` are written on the standard output, or in the file 
 | PxCorpus - Task 2      |  1386 |        198 |  397 | Multi-class Classification (CLS)           | F1                  | [LINK](https://huggingface.co/datasets/DrBenchmark/PxCorpus)      |
 | MediQAl - MCQU         | 10113 |       2561 | 4343 | Multiple-Choice Question Answering (MCQA)  | Hamming Score / EMR | [LINK](https://huggingface.co/datasets/ANR-MALADES/MediQAl)       |
 | MediQAl - MCQM         |  5767 |       1466 | 3384 | Multiple-Choice Question Answering (MCQA)  | Hamming Score / EMR | [LINK](https://huggingface.co/datasets/ANR-MALADES/MediQAl)       |
+| MedExpQA               |   434 |         63 |  125 | Multiple-Choice Question Answering (MCQA)  | Hamming Score / EMR | [LINK](https://huggingface.co/datasets/HiTZ/MedExpQA)             |
 
-The tasks 2, 3 and 4 of CAS and ESSAI, and DEFT-2019, are additional tasks: they are not part of the 20 tasks evaluated in the DrBenchmark paper. Neither are the tasks of the corpora that were added since, which are read where their authors distribute them: MediQAl.
+The tasks 2, 3 and 4 of CAS and ESSAI, and DEFT-2019, are additional tasks: they are not part of the 20 tasks evaluated in the DrBenchmark paper. Neither are the tasks of the corpora that were added since, which are read where their authors distribute them: MediQAl and MedExpQA.
 
 ## Datasets
 
@@ -241,6 +242,8 @@ The tasks 2, 3 and 4 of CAS and ESSAI, and DEFT-2019, are additional tasks: they
 [PxCorpus](https://zenodo.org/record/6524162) is the first open-sourced corpus of spoken language understanding on medical drug prescriptions. It contains 4 hours of transcribed and annotated dialogues of drug prescriptions in French acquired through an experiment with 55 experts and non-experts participants. In total, the dataset includes 1,981 recordings of 55 participants (38% non-experts, 25% doctors, 36% medical practitioners), manually transcribed and semantically annotated. The first task is a named entity recognition task where each word of a sequence is classified into one of the 38 classes and formatted at the IOB2 format. The second one consists of classifying the textual utterances into one of 4 intent classes (medical prescription, replace, negate or none).
 
 [MediQAl](https://huggingface.co/datasets/ANR-MALADES/MediQAl) is a French medical question answering dataset of 32,603 questions taken from French medical examinations, in 41 medical subjects. Each question is labelled as a question of understanding or of reasoning, and about four questions in ten are asked about a clinical case. The benchmark has its two multiple-choice tasks, whose questions give five answers: 17,017 questions with one right answer (MCQU) and 10,617 questions with several right answers (MCQM). Its open questions are not a task of the benchmark.
+
+[MedExpQA](https://huggingface.co/datasets/HiTZ/MedExpQA) is a multilingual benchmark for medical question answering, made of the commented examinations of the Spanish medical residency (MIR), in English, French, Italian and Spanish: each question comes with the explanation that medical doctors wrote of its right answer. The benchmark has the 622 questions of its French part, which have four or five answers and one right answer.
 
 ## Tests
 
@@ -519,6 +522,21 @@ MediQAl:
   journal={Scientific Data},
   year={2026},
   publisher={Nature Publishing Group UK London}
+}
+```
+
+MedExpQA:
+
+```bibtex
+@article{ALONSO2024102938,
+  title = {MedExpQA: Multilingual benchmarking of Large Language Models for Medical Question Answering},
+  journal = {Artificial Intelligence in Medicine},
+  pages = {102938},
+  year = {2024},
+  issn = {0933-3657},
+  doi = {https://doi.org/10.1016/j.artmed.2024.102938},
+  url = {https://www.sciencedirect.com/science/article/pii/S0933365724001805},
+  author = {Iñigo Alonso and Maite Oronoz and Rodrigo Agerri},
 }
 ```
 

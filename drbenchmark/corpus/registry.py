@@ -61,6 +61,12 @@ MEDIQAL_FILES = {
         "mcqm/test.json": "b331ddb4795285477fa21b7ffbb4480c7fa8e9786a96734ae5547808449c7f63",
     }),
 }
+# Its French part
+MEDEXPQA_FILES = {None: files_of_the_hub("HiTZ/MedExpQA", "78b57699763e00e38acd550f28de24d8a65f1643", {
+    "data/fr/train.fr.casimedicos.rag.jsonl": "a3d6c868c4e7f3a015c57ab73d22de00f24c3c6960f08dac782e1082185a527b",
+    "data/fr/dev.fr.casimedicos.rag.jsonl": "960b8e08345d7a28a5a88aca21232ced3769fbfc56ccb40cebb4184b15a84078",
+    "data/fr/test.fr.casimedicos.rag.jsonl": "af484feba8c5af37aba3c9e21bafb769a1a72df4ce14eea081feafb7972f55e0",
+})}
 
 
 CORPORA = {corpus.name.lower(): corpus for corpus in (
@@ -75,6 +81,7 @@ CORPORA = {corpus.name.lower(): corpus for corpus in (
     on_the_hub("ESSAI", "pos", "cls", "ner_neg", "ner_spec"),
     on_the_hub("FrenchMedMCQA"),
     on_the_hub("MANTRAGSC", "fr_emea", "fr_medline", "fr_patents"),
+    on_the_web("MedExpQA", MEDEXPQA_FILES, "cc-by-4.0"),
     on_the_web("MediQAl", MEDIQAL_FILES, "cc-by-4.0"),
     on_the_hub("MORFITT", "source"),
     on_the_hub("PxCorpus"),

@@ -119,3 +119,48 @@ def test_tasks_of_mediqal_read_what_its_converter_gives(tmp_path):
         references = [task.reference(row, task.labels, features) for split in SPLITS for row in dataset[split]]
         assert references == {"mcqu": ["c", "a", "e", "b"], "mcqm": ["ace", "bd", "abcde", "bc"]}[subset]
         assert [task.labels[task.target(row, task.labels, features)] for split in SPLITS for row in dataset[split]] == references
+
+
+# ---------------------------------------------------------------------------------------------
+# MedExpQA
+# ---------------------------------------------------------------------------------------------
+
+def medexpqa_question(number, right, answers=5):
+    options = {str(rank): (f"Réponse {rank}." if rank <= answers else None) for rank in range(1, 6)}
+    return {"id": number, "correct_option": right, "full_question": f"Un cas clinique. Question {number} ?", "options": options, "full_answer": f"Explication {number}.",
+            "full_answer_no_ref": f"Explication {number}.", "explanations": {}, "lang": "fr", "question_id_specific": number, "rag": {"clinical_case_options": {}},
+            "type": "PÉDIATRIE", "year": 2013}
+
+
+def medexpqa_files(directory):
+    """The French files of MedExpQA, as its repository has them: one question per line, and a validation set that is called `dev`."""
+    questions = {"train": [medexpqa_question(402, 3, answers=4), medexpqa_question(7, 5)], "dev": [medexpqa_question(274, 1)], "test": [medexpqa_question(190, 4)]}
+    for name, rows in questions.items():
+        write(directory / "data" / "fr" / f"{name}.fr.casimedicos.rag.jsonl", "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows))
+    return directory
+
+
+def test_medexpqa_is_read_from_the_files_of_its_repository(tmp_path):
+    from drbenchmark.corpus.converters import medexpqa
+
+    directory = medexpqa_files(tmp_path / "medexpqa")
+    dataset = medexpqa.convert(str(directory))
+    assert {split: len(dataset[split]) for split in dataset} == {"train": 2, "validation": 1, "test": 1}
+    # The answers 1 to 5 are the answers a to e, and a question that has four answers has an empty fifth one
+    assert dataset["train"][0] == {
+        "id": "402", "question": "Un cas clinique. Question 402 ?", "answer_a": "Réponse 1.", "answer_b": "Réponse 2.", "answer_c": "Réponse 3.", "answer_d": "Réponse 4.",
+        "answer_e": "", "correct_answers": [2], "explanation": "Explication 402.", "type": "PÉDIATRIE", "year": 2013}
+    assert [row["correct_answers"] for split in SPLITS for row in dataset[split]] == [[2], [4], [0], [3]]
+    assert dataset["train"][1]["answer_e"] == "Réponse 5."
+    assert_same_columns(dataset, "medexpqa", None)
+
+    # The task reads it: one right answer among five
+    task, features = task_of("medexpqa-mcqa"), dataset["train"].features
+    assert task.labels == ["a", "b", "c", "d", "e"]
+    assert [task.reference(row, task.labels, features) for split in SPLITS for row in dataset[split]] == ["c", "e", "a", "d"]
+
+    (directory / "data" / "fr" / "dev.fr.casimedicos.rag.jsonl").unlink()
+    with pytest.raises(FileNotFoundError) as error:
+        medexpqa.convert(str(directory))
+    assert str(error.value) == (f"{directory}/data/fr/dev.fr.casimedicos.rag.jsonl does not exist: the directory of MedExpQA has data/fr/train.fr.casimedicos.rag.jsonl, "
+                                "data/fr/dev.fr.casimedicos.rag.jsonl, data/fr/test.fr.casimedicos.rag.jsonl")

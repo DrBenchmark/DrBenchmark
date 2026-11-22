@@ -22,6 +22,7 @@ dataset2pretty = {
     "essai": "ESSAI",
     "frenchmedmcqa": "FrenchMedMCQA",
     "mantragsc": "MantraGSC",
+    "medexpqa": "MedExpQA",
     "mediqal": "MediQAl",
     "morfitt": "MorFITT",
     "pxcorpus": "PxCorpus",
@@ -86,6 +87,8 @@ order = [
     ('mediqal', 'mcqa_mcqu', 'exact_match'),
     ('mediqal', 'mcqa_mcqm', 'hamming_score'),
     ('mediqal', 'mcqa_mcqm', 'exact_match'),
+    ('medexpqa', 'mcqa', 'hamming_score'),
+    ('medexpqa', 'mcqa', 'exact_match'),
 
     # not displayed on the drbenchmark website
     ('cas', 'cls', 'weighted_f1'),

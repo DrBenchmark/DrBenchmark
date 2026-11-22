@@ -53,6 +53,7 @@ tasks = [
     # The corpora that were added since the paper: "texts" are the columns of the texts of their examples
     {"model": "DrBenchmark/MediQAl", "subset": "mcqu", "texts": ("clinical_case", "question", "answer_a", "answer_b", "answer_c", "answer_d", "answer_e")},
     {"model": "DrBenchmark/MediQAl", "subset": "mcqm", "texts": ("clinical_case", "question", "answer_a", "answer_b", "answer_c", "answer_d", "answer_e")},
+    {"model": "DrBenchmark/MedExpQA", "subset": None, "texts": ("question", "answer_a", "answer_b", "answer_c", "answer_d", "answer_e")},
 ]
 
 
