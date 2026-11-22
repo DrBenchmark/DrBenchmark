@@ -24,7 +24,7 @@ The corpus is distributed by its authors on Zenodo, under the licence CC BY 4.0:
 
 The corpus is saved in `corpora/fracco/default/`, at the root of the repository, where the runs read it: by `python -m drbenchmark.corpus.cli download FRACCO`, or by the first run that reads it when `offline` is set to `False` in `config.yaml`. When it is set to `True`, which is the default value of the repository, nothing is downloaded: it has to be saved first. The archive is downloaded from Zenodo and checked against its SHA-256: [docs/corpus.md](../../docs/corpus.md).
 
-The documents of FRACCO are also the ones of the subset CANTEMIST-FR of the corpus FRASIMED, where their annotations were projected from the Spanish ones.
+The documents of FRACCO are also the ones of the subset CANTEMIST-FR of the corpus [FRASIMED](../frasimed/), where their annotations were projected from the Spanish ones: the benchmark reads them here.
 
 ## Run Training
 

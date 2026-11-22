@@ -212,8 +212,9 @@ The predictions of `--input` are written on the standard output, or in the file 
 | MedExpQA               |   434 |         63 |  125 | Multiple-Choice Question Answering (MCQA)  | Hamming Score / EMR | [LINK](https://huggingface.co/datasets/HiTZ/MedExpQA)             |
 | PARHAF                 |  4309 |        621 | 1255 | Multi-class Classification (CLS)           | F1                  | [LINK](https://huggingface.co/datasets/HealthDataHub/PARHAF)      |
 | FRACCO                 | 39521 |       5556 | 11174 | Named Entity Recognition (NER)            | F1                  | [LINK](https://zenodo.org/records/17284817)                       |
+| FRASIMED - DISTEMIST-FR |  8534 |       1227 | 2602 | Named Entity Recognition (NER)            | F1                  | [LINK](https://zenodo.org/records/8355629)                        |
 
-The tasks 2, 3 and 4 of CAS and ESSAI, and DEFT-2019, are additional tasks: they are not part of the 20 tasks evaluated in the DrBenchmark paper. Neither are the tasks of the corpora that were added since, which are read where their authors distribute them: MediQAl, MedExpQA, PARHAF and FRACCO.
+The tasks 2, 3 and 4 of CAS and ESSAI, and DEFT-2019, are additional tasks: they are not part of the 20 tasks evaluated in the DrBenchmark paper. Neither are the tasks of the corpora that were added since, which are read where their authors distribute them: MediQAl, MedExpQA, PARHAF, FRACCO and FRASIMED.
 
 ## Datasets
 
@@ -250,6 +251,8 @@ The tasks 2, 3 and 4 of CAS and ESSAI, and DEFT-2019, are additional tasks: they
 [PARHAF](https://huggingface.co/datasets/HealthDataHub/PARHAF) is an open corpus of clinical reports of fictional patients, written and reviewed by senior medical residents of twenty specialties in the PARTAGES project. What is published has 6,185 reports of 4,254 patients, and no test set: the benchmark splits it, by patient. The task is to find the specialty that a report was written in, among the twenty, from its text without its title.
 
 [FRACCO](https://zenodo.org/records/17284817) (French Annotated Corpus for Clinical Oncology) is a corpus of 1,301 synthetic clinical cases of oncology, translated from the Spanish corpus CANTEMIST and annotated by hand with the entities of the International Classification of Diseases for Oncology (ICD-O-3). The task of the benchmark is the recognition of three of them, the morphology of a tumour, its site and its histological differentiation, in the 56,251 sentences of the cases, which the benchmark splits by document.
+
+[FRASIMED](https://zenodo.org/records/8355629) is a corpus of 2,051 synthetic clinical cases in French, translated from two Spanish corpora whose annotations were projected on the French texts. The benchmark has its subset DISTEMIST-FR: the recognition of the mentions of diseases in the 12,363 sentences of 750 clinical cases, which the benchmark splits by document. The documents of its other subset, CANTEMIST-FR, are the ones of FRACCO.
 
 ## Tests
 
@@ -567,6 +570,18 @@ FRACCO:
   year={2025},
   publisher={Zenodo},
   doi={10.5281/zenodo.17284817}
+}
+```
+
+FRASIMED:
+
+```bibtex
+@misc{zaghir2023frasimed,
+  title={FRASIMED: a Clinical French Annotated Resource Produced through Crosslingual BERT-Based Annotation Projection},
+  author={Jamil Zaghir and Mina Bjelogrlic and Jean-Philippe Goldman and Souka{\"i}na Aananou and Christophe Gaudet-Blavignac and Christian Lovis},
+  year={2023},
+  eprint={2309.10770},
+  archivePrefix={arXiv}
 }
 ```
 

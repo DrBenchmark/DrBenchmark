@@ -253,6 +253,7 @@ def build_all():
         "pxcorpus": {None: px_corpus()},
         "diamed": {None: dia_med()},
         "fracco": {None: sentences_of_documents(["morphologie", "topographie", "differenciation"])},
+        "frasimed": {"distemist": sentences_of_documents(["disease"])},
         "frenchmedmcqa": {None: french_med_mcqa()},
         "medexpqa": {None: med_exp_qa()},
         "mediqal": {

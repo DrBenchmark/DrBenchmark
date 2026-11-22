@@ -56,6 +56,7 @@ tasks = [
     {"model": "DrBenchmark/MedExpQA", "subset": None, "texts": ("question", "answer_a", "answer_b", "answer_c", "answer_d", "answer_e")},
     {"model": "DrBenchmark/PARHAF", "subset": None, "texts": ("text",)},
     {"model": "DrBenchmark/FRACCO", "subset": None, "words": "tokens"},
+    {"model": "DrBenchmark/FRASIMED", "subset": "distemist", "words": "tokens"},
 ]
 
 

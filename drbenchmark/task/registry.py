@@ -68,6 +68,8 @@ TASKS = {
     'parhaf-cls': Script('cls.py', 'cls.yaml'),
 
     'fracco-ner': Script('ner.py', 'ner.yaml'),
+
+    'frasimed-ner': Script('ner.py', 'ner.yaml'),
 }
 
 

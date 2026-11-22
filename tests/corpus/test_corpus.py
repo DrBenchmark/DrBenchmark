@@ -691,7 +691,7 @@ def test_download_saves_every_corpus_that_is_downloaded(corpus_command, reposito
     corpus_command("download")
     assert hub == [(f"DrBenchmark/{corpus}", subset) for corpus, subset in ON_THE_HUB] and len(hub) == 24
     # The corpora that are read where their authors distribute them are saved with the ones of the Hub
-    assert web == [(corpus.lower(), subset) for corpus, subset in ON_THE_WEB] and ("mediqal", "mcqu") in web and ("medexpqa", None) in web and ("parhaf", None) in web and ("fracco", None) in web
+    assert web == [(corpus.lower(), subset) for corpus, subset in ON_THE_WEB] and ("mediqal", "mcqu") in web and ("medexpqa", None) in web and ("parhaf", None) in web and ("fracco", None) in web and ("frasimed", "distemist") in web
     saved = {(corpus, subset): manifest for corpus, subset, manifest in store.saved_corpora()}
     assert set(saved) == {(corpus.lower(), subset or "default") for corpus, subset in ON_THE_HUB + ON_THE_WEB}
     assert saved["quaero", "medline"]["source"] == {"type": "hub", "repository": "DrBenchmark/QUAERO", "revision": REVISION}

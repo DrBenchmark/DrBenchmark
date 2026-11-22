@@ -380,3 +380,48 @@ def test_fracco_is_read_from_its_archive(tmp_path):
     # The address of the archive of the benchmark is the one of a record of Zenodo, which does not change
     (name, (url, _)), = registry.FRACCO_FILES[None].items()
     assert (name, url) == ("FRACCO.zip", "https://zenodo.org/records/17284817/files/FRACCO.zip?download=1")
+
+
+# ---------------------------------------------------------------------------------------------
+# FRASIMED
+# ---------------------------------------------------------------------------------------------
+
+def frasimed_files(directory, documents=10):
+    """The files of FRASIMED, as its archive unpacks: the documents of its two subsets, each in its directory."""
+    for number in range(documents):
+        text = f"Patient {number} avec une insuffisance rénale chronique.\nPas de diabète de type 2.\n"
+        annotations = [("disease", "insuffisance rénale chronique"), ("disease", "insuffisance rénale"), ("disease", "diabète de type 2")]
+        lines = [f"T{rank}\t{label} {text.index(words)} {text.index(words) + len(words)}\t{words}" for rank, (label, words) in enumerate(annotations, start=1)]
+        write(directory / "DISTEMIST-FRASIMED" / f"S0004-{number}-1.txt", text)
+        write(directory / "DISTEMIST-FRASIMED" / f"S0004-{number}-1.ann", "\n".join(lines + ["#1\tSNOMED T1\t90688005"]) + "\n")
+    write(directory / "CANTEMIST-FRASIMED" / "cc_onco1.txt", "Un carcinome.\n")
+    write(directory / "CANTEMIST-FRASIMED" / "cc_onco1.ann", "T1\tmorphology-onco 3 12\tcarcinome\n")
+    return directory
+
+
+def test_frasimed_is_read_from_the_documents_of_one_subset(tmp_path):
+    from drbenchmark.corpus.converters import frasimed
+
+    directory = frasimed_files(tmp_path / "frasimed")
+    dataset = frasimed.convert(str(directory), "distemist")
+    # Two sentences for a document, and seven documents out of ten in the training set: the documents of the other subset are not read
+    assert {split: len(dataset[split]) for split in dataset} == {"train": 14, "validation": 2, "test": 4}
+    assert dataset["train"].features["ner_tags"].feature.names == ["O", "B-disease", "I-disease"]
+    assert not any(name.startswith("cc_onco") for split in SPLITS for name in dataset[split]["document_id"])
+    assert_same_columns(dataset, "frasimed", "distemist")
+    # An entity in another one is left out
+    first = [row for split in SPLITS for row in dataset[split] if row["document_id"] == "S0004-0-1"]
+    assert [(row["tokens"], row["ner_tags"]) for row in first] == [
+        (["Patient", "0", "avec", "une", "insuffisance", "rénale", "chronique", "."], [0, 0, 0, 0, 1, 2, 2, 0]),
+        (["Pas", "de", "diabète", "de", "type", "2", "."], [0, 0, 1, 2, 2, 2, 0]),
+    ]
+
+    with pytest.raises(ValueError, match="FRASIMED has no subset cantemist: the subset that the benchmark reads is distemist"):
+        frasimed.convert(str(directory), "cantemist")
+    with pytest.raises(FileNotFoundError) as error:
+        frasimed.convert(str(tmp_path / "missing"), "distemist")
+    assert str(error.value) == f"{tmp_path}/missing/DISTEMIST-FRASIMED does not exist: the directory of FRASIMED has DISTEMIST-FRASIMED/, as its archive FRASIMED.zip unpacks"
+    # Its only subset is the one that is meant without a name
+    assert registry.subset_of("DrBenchmark/FRASIMED") == "distemist" and registry.CORPORA["frasimed"].subsets == ("distemist",)
+    (name, (url, _)), = registry.FRASIMED_FILES["distemist"].items()
+    assert (name, url) == ("FRASIMED.zip", "https://zenodo.org/records/8355629/files/FRASIMED.zip?download=1")
