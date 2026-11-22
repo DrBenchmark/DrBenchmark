@@ -5,7 +5,9 @@ The last tests give the command the predictions that runs wrote: its scores are 
 
 import csv
 import json
+import warnings
 
+import numpy as np
 import pytest
 
 from helpers import ALL_TASKS, REPO, close, named, python_m
@@ -64,6 +66,16 @@ def test_scores_of_several_labels():
     # The first label is found once out of twice, the second one always: 2/3 and 1
     assert scores["f1_macro"] == pytest.approx((2 / 3 + 1) / 2) and scores["accuracy"] == pytest.approx(2 / 3)
     assert multi_label.scores(references, predictions)["0"]["recall"] == 0.5
+    # The results of a run keep the two scores of all the labels that the table of the labels does not have
+    kept = multi_label.scores(references, predictions)
+    assert kept["accuracy"] == scores["accuracy"] and kept["roc"] == pytest.approx(scores["roc"])
+    assert type(kept["accuracy"]) is float and type(kept["roc"]) is float
+    assert {"macro avg", "micro avg", "weighted avg", "samples avg", "0", "1"} == set(kept) - {"accuracy", "roc"}
+    # The area under the ROC curve is not defined when every label of every example is the same: no number, and neither an error nor a warning
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        same = multi_label.scores(np.array([[1, 1], [1, 1]]), np.array([[1, 0], [1, 1]]))
+    assert same["roc"] is None and same["accuracy"] == 0.5 and multi_label.roc(references, predictions) == kept["roc"]
 
 
 def test_scores_of_similarity(caplog):

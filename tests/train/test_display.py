@@ -429,7 +429,9 @@ def test_scores_of_all_the_labels_are_lines_and_not_a_dictionary(task_name, run_
     # The three averages of the F1 are the ones of the table of the labels, which the results keep
     assert [line.split()[-1] for line in printed[heading + 1:heading + 4]] == [
         display.number(metrics[average]["f1-score"]) for average in ("macro avg", "micro avg", "weighted avg")]
-    assert all(0.0 <= float(line.split()[-1]) <= 1.0 for line in printed[heading + 4:heading + 6])
+    # The two other ones are kept too: the proportion of the examples whose labels are all right, and the area under the ROC curve
+    assert [line.split()[-1] for line in printed[heading + 4:heading + 6]] == [display.number(metrics["accuracy"]), display.number(metrics["roc"])]
+    assert 0.0 <= metrics["accuracy"] <= 1.0 and 0.0 <= metrics["roc"] <= 1.0
     # Then the table of the labels, and nothing of these scores in a message of the log
     assert printed[heading + 6] == "" and printed[heading + 7].split() == ["precision", "recall", "f1-score", "support"]
     assert "f1_macro" not in run.log and "{'" not in run.log

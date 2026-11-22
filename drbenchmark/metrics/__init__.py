@@ -3,7 +3,7 @@
 - `registry`: for each kind of task, its scores, the ones of the table of the benchmark and the one that chooses the checkpoint
 - `seqeval`: precision, recall and F1 of the entities of the tasks that label words, and accuracy of their labels
 - `classification`: accuracy and F1 of the tasks that give one class to an example
-- `multi_label`: F1 of the tasks that give several labels to an example
+- `multi_label`: F1 of the tasks that give several labels to an example, with their accuracy and the area under their ROC curve
 - `similarity`: EDRM, Spearman correlation and RMSE of the tasks that give a similarity score
 - `multiple_choice`: Hamming score and exact match ratio of the questions with several right answers
 - `cli`: the command that scores predictions which are in a file, `python -m drbenchmark.metrics.cli`

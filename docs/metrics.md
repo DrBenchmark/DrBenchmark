@@ -6,7 +6,7 @@ The scores of the tasks are computed by [drbenchmark/metrics/](../drbenchmark/me
 |:------------------|:-----------------------------------------------------------------------------------------------------------|
 | `seqeval`         | The labels of words: precision, recall and F1 of the entities (`seqeval`), accuracy of the labels          |
 | `classification`  | One class: accuracy, and precision, recall and F1 of each class with their averages (`scikit-learn`)       |
-| `multi_label`     | Several labels: the same scores for each label                                                             |
+| `multi_label`     | Several labels: the same scores for each label, the accuracy and the area under the ROC curve of all of them |
 | `similarity`      | A similarity score: RMSE, EDRM and the correlation of Spearman                                             |
 | `multiple_choice` | The answers of a question: the Hamming score and the exact match                                           |
 
