@@ -8,5 +8,6 @@ The script of a task, in its recipe, only states what is specific to it: it crea
 - `token_classification`: part-of-speech tagging and named-entity recognition
 - `sequence_classification`: multi-class classification
 - `multi_label_classification`: multi-label classification
+- `multiple_choice`: the questions whose answers are chosen among the ones that they give
 - `regression`: semantic textual similarity
 """

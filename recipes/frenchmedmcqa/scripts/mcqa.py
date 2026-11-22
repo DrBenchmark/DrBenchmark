@@ -16,61 +16,23 @@ if __name__ == '__main__':
     # A run whose results exist stops here, before the libraries that train are loaded: it takes seconds
     arguments.stop_if_already_computed()
 
-from drbenchmark.metrics import multiple_choice  # noqa: E402
-from drbenchmark.task import base, sequence_classification  # noqa: E402
+from drbenchmark.task import multiple_choice  # noqa: E402
 
 LETTERS = ["a", "b", "c", "d", "e"]
 
 # A question and its five answers
 INPUTS = {"question": "text", **{f"answer_{letter}": "text" for letter in LETTERS}}
 
-# The classes of the model: every set of right answers
+# The classes of the model: every set of right answers, in the order of the first runs
 LABELS = ["c", "a", "e", "d", "b", "be", "ae", "bc", "bd", "ab", "de", "cd", "ac", "ad", "ce", "bce", "abc", "cde", "bcd", "ace", "ade", "abe", "acd", "bde", "abd", "abde", "abcd", "bcde", "abce", "acde", "abcde"]
 
 
 def build_text(e, tokenizer):
-    first, between, last = base.tokens_of_a_text(tokenizer)
-    concatenated_choices = f" {between} ".join([e[f"answer_{letter}"] for letter in LETTERS])
-    return f"{first} {e['question']} {between} {concatenated_choices} {last}"
-
-
-class MultipleChoiceTask(sequence_classification.Task):
-    """A question with several right answers among five: the model chooses among the sets of answers.
-
-    A prediction is the letters of the answers that the model takes for right, e.g. `ab`.
-    """
-
-    kind = "multiple-choice question answering"
-    labels = LABELS
-
-    def label_names(self, dataset):
-        return self.labels
-
-    def reference(self, example, labels, features=None):
-        answers = example[self.label_column]
-        if isinstance(answers, str):
-            # The letters of the right answers, as they are written in a file: `ab`, or `a, b`
-            answers = [letter for letter in answers.lower() if letter.isalnum()]
-        # Get from the answers indexes to the original letters
-        names = base.class_names(features, self.label_column) or LETTERS
-        # Transform the multi-label answers into a multi-class problem
-        return "".join(sorted(base.name_of(answer, names) for answer in answers))
-
-    def target(self, example, labels, features):
-        # Get the corresponding index of the class
-        return labels.index(self.reference(example, labels, features))
-
-    def metrics(self, references, predictions, labels, identifiers=None):
-        return multiple_choice.scores(references, predictions)
-
-    def results(self, references, predictions, labels):
-        y_true = [labels[index] for index in references]
-        y_pred = [labels[index] for index in predictions]
-        return self.metrics(y_true, y_pred, labels), y_true, y_pred
+    return multiple_choice.question_and_answers(e, tokenizer, LETTERS)
 
 
 # What is specific to the task: the code that the recipes share does the rest
-TASK = MultipleChoiceTask(dataset="DrBenchmark/FrenchMedMCQA", build_text=build_text, inputs=INPUTS, label_column="correct_answers")
+TASK = multiple_choice.Task(dataset="DrBenchmark/FrenchMedMCQA", build_text=build_text, inputs=INPUTS, labels=LABELS, label_column="correct_answers")
 
 
 if __name__ == '__main__':

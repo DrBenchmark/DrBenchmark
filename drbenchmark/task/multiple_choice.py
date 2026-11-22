@@ -1,0 +1,87 @@
+#!/usr/bin/env python3
+
+# Copyright  2023 Yanis Labrak (Avignon University - LIA)
+#            2023 Mickael Rouvier (Avignon University - LIA)
+# Apache 2.0
+
+"""Fine-tuning for the questions whose answers are chosen among the ones that they give: one class per question, the set of its right answers."""
+
+import itertools
+
+from . import base, sequence_classification
+from ..metrics import multiple_choice
+
+# The letters of the answers of a question that gives five
+LETTERS = ("a", "b", "c", "d", "e")
+
+
+def sets_of_answers(letters=LETTERS, least=1):
+    """The sets of right answers that a question may have, each written with its letters: `a`, `b`, ..., `ab`, ..., `abcde`.
+
+    The smallest sets first, and the sets of one size in alphabetical order. `least` is the
+    smallest number of right answers of a question: 2 leaves the sets of one answer out.
+    """
+    return ["".join(chosen) for size in range(least, len(letters) + 1) for chosen in itertools.combinations(letters, size)]
+
+
+def question_and_answers(example, tokenizer, letters=LETTERS, before=None):
+    """The text that a model reads for a question: the question, then each of its answers, with the special tokens of the tokenizer.
+
+    `<s> question </s> answer a </s> ... </s> answer e </s>` for CamemBERT. `before` names a
+    column whose text comes with the question, as the clinical case that the question is
+    about: it is written before the question, for an example that has one.
+    """
+    first, between, last = base.tokens_of_a_text(tokenizer)
+    question = example["question"]
+    if before is not None and example.get(before):
+        question = f"{example[before]} {question}"
+    answers = f" {between} ".join(example[f"answer_{letter}"] for letter in letters)
+    return f"{first} {question} {between} {answers} {last}"
+
+
+class Task(sequence_classification.Task):
+    """A question whose right answers are among the ones that it gives: the model chooses among sets of answers.
+
+    A prediction is the letters of the answers that the model takes for right, e.g. `ab`.
+
+    Args:
+        dataset: name of the dataset on the HuggingFace Hub.
+        build_text: function `(example, tokenizer) -> str` that returns the text given to the model.
+        inputs: the columns of an example that `build_text` reads: {column: "text" or "words"}.
+        labels: the classes of the model, in their order: the sets of answers, each written with its letters.
+        label_column: column with the right answers of the examples.
+        letters: the letters of the answers, for an example whose right answers are not named by its dataset.
+        id_column: column with the identifier of the examples.
+    """
+
+    kind = "multiple-choice question answering"
+
+    def __init__(self, dataset, build_text, inputs, labels, label_column="correct_answers", letters=LETTERS, id_column="id"):
+        super().__init__(dataset, build_text, inputs, label_column, id_column)
+        self.labels = list(labels)
+        self.letters = list(letters)
+
+    def label_names(self, dataset):
+        return self.labels
+
+    def reference(self, example, labels, features=None):
+        answers = example[self.label_column]
+        if isinstance(answers, str):
+            # The letters of the right answers, as they are written in a file: `ab`, or `a, b`
+            answers = [letter for letter in answers.lower() if letter.isalnum()]
+        # Get from the answers indexes to the original letters
+        names = base.class_names(features, self.label_column) or self.letters
+        # Transform the multi-label answers into a multi-class problem
+        return "".join(sorted(base.name_of(answer, names) for answer in answers))
+
+    def target(self, example, labels, features):
+        # Get the corresponding index of the class
+        return labels.index(self.reference(example, labels, features))
+
+    def metrics(self, references, predictions, labels, identifiers=None):
+        return multiple_choice.scores(references, predictions)
+
+    def results(self, references, predictions, labels):
+        y_true = [labels[index] for index in references]
+        y_pred = [labels[index] for index in predictions]
+        return self.metrics(y_true, y_pred, labels), y_true, y_pred

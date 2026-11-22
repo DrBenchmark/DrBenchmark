@@ -25,10 +25,12 @@ The code that trains and evaluates is in the package, [drbenchmark/task/](../drb
 | One class for a text                 | `sequence_classification`      | `build_text`, the columns it reads (`inputs`), the column of the class (`label` by default) | an identifier (`id` by default), the class, and what `build_text` reads                      | `cls`           |
 | Several labels for a text            | `multi_label_classification`   | the column of the text                                                  | `id`, the text, `specialities` (the labels of the text) and `specialities_one_hot` (0 or 1 for each label)     | `cls`           |
 | A similarity score for two sentences | `regression`                   | the two columns of the sentences, the column of the score               | `id`, the two sentences and a score between 0 and 5                                                            | `regr`          |
+| The right answers of a question      | `multiple_choice`              | `build_text`, the columns it reads, the classes of the model (`labels`: the sets of answers) | `id`, the question, its answers (`answer_a`, ...) and `correct_answers`, the right ones           | `mcqa`          |
 
 - A dataset has three splits: `train`, `validation` and `test`. Its classes are `ClassLabel` features: their names are the ones a model is saved with.
 - **The name of a task says its kind.** A name is `<recipe>-<task>`, with one hyphen: `mycorpus-cls`. The recipe is the name of its directory. The scores that are kept of a run, the ones of the table of the benchmark and the score that chooses its checkpoint are the ones of the kind of its task, which is read after the hyphen (`kind_of` in [drbenchmark/metrics/registry.py](../drbenchmark/metrics/registry.py)): it has to have `pos`, `ner`, `cls`, `regr` or `mcqa`.
-- A task of another kind has a class of its own in its script, as the question answering task of [FrenchMedMCQA](../recipes/frenchmedmcqa/scripts/mcqa.py), which changes the classes and the scores of a classification.
+- A question whose answers are chosen among the ones that it gives is one class for the model, the set of its right answers: `ab`. The script gives the classes, `multiple_choice.sets_of_answers()` for every set of answers among five, and may build its text with `multiple_choice.question_and_answers`, as [FrenchMedMCQA](../recipes/frenchmedmcqa/scripts/mcqa.py) does.
+- A task of another kind has a class of its own in its script: the class of a kind, which changes what differs for the task, as its classes or its scores.
 
 ## 2. Write the script and the YAML file
 

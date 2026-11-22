@@ -253,3 +253,37 @@ def test_class_of_a_question_is_the_set_of_its_right_answers():
 
     # The scores of the task: the part of the answers that are right, and the questions that are entirely right
     assert task.metrics(["ab", "c", "a"], ["ab", "d", "ab"], task.labels) == {"hamming_score": 0.5, "exact_match": 1 / 3}
+    # The classes of the task are the ones of its first runs, in their order: the outputs of the models that were kept
+    assert task.labels[:6] == ["c", "a", "e", "d", "b", "be"] and task.labels[-1] == "abcde"
+    assert type(task).__module__ == "drbenchmark.task.multiple_choice" and task.kind == "multiple-choice question answering"
+
+
+def test_task_of_the_questions_whose_answers_are_chosen(tokenizer):
+    """The task of the package: its classes are the sets of answers that it is given, and its text the question with its answers."""
+    from drbenchmark.task import multiple_choice
+
+    assert multiple_choice.sets_of_answers(("a", "b", "c")) == ["a", "b", "c", "ab", "ac", "bc", "abc"]
+    assert multiple_choice.sets_of_answers(("a", "b", "c"), least=2) == ["ab", "ac", "bc", "abc"]
+    assert (len(multiple_choice.sets_of_answers()), len(multiple_choice.sets_of_answers(least=2))) == (31, 26)
+
+    question = {"question": "q", "case": "c", **{f"answer_{letter}": letter.upper() for letter in "abcde"}}
+    assert multiple_choice.question_and_answers(question, tokenizer) == "<s> q </s> A </s> B </s> C </s> D </s> E </s>"
+    assert multiple_choice.question_and_answers(question, tokenizer, letters="ab") == "<s> q </s> A </s> B </s>"
+    # A text that comes with the question is written before it, for an example that has one
+    assert multiple_choice.question_and_answers(question, tokenizer, before="case") == "<s> c q </s> A </s> B </s> C </s> D </s> E </s>"
+    for missing in ("", None):
+        assert multiple_choice.question_and_answers({**question, "case": missing}, tokenizer, before="case") == "<s> q </s> A </s> B </s> C </s> D </s> E </s>"
+
+    task = multiple_choice.Task("DrBenchmark/Questions", build_text=multiple_choice.question_and_answers, inputs={"question": "text"},
+                                labels=multiple_choice.sets_of_answers(least=2))
+    assert task.label_names(None) == task.labels and len(task.labels) == 26 and task.label_column == "correct_answers"
+    # The right answers are letters in a file, and numbers in a dataset: the letters of the task when the dataset does not name them
+    assert task.reference({"correct_answers": "B, a"}, task.labels) == "ab"
+    assert task.reference({"correct_answers": [4, 2]}, task.labels) == "ce"
+    assert task.labels[task.target({"correct_answers": [0, 1, 2, 3, 4]}, task.labels, None)] == "abcde"
+    # A set of answers that is not a class of the task
+    with pytest.raises(ValueError):
+        task.target({"correct_answers": [0]}, task.labels, None)
+    scores, references, predictions = task.results([0, 25], [0, 1], task.labels)
+    assert (references, predictions) == (["ab", "abcde"], ["ab", "ac"])
+    assert scores == {"hamming_score": pytest.approx(0.7), "exact_match": 0.5}
