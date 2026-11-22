@@ -171,6 +171,90 @@ def test_copy_of_a_model_that_an_earlier_version_saved(trainer, arguments, saved
     assert caplog.messages == []
 
 
+INSTALL = "`pip install -U -r requirements.txt` installs the last versions that the benchmark allows."
+# The file of a tokenizer as a later version of the library `tokenizers` would write it: with a kind of model that this one does not know
+LATER_TOKENIZER = {"version": "1.0", "truncation": None, "padding": None, "added_tokens": [], "normalizer": None, "pre_tokenizer": None,
+                   "post_processor": None, "decoder": None, "model": {"type": "FutureModel", "vocab": {}}}
+
+
+@pytest.fixture
+def configured(saved_model):
+    """The copy of the model with another configuration: whole, with the manifest of its files, or as a model that was put there by hand."""
+    def configured(config, manifest=True, tokenizer=None):
+        (saved_model / "config.json").write_text(config if isinstance(config, str) else json.dumps(config))
+        (saved_model / "model.json").unlink(missing_ok=True)
+        (saved_model / "tokenizer.json").unlink(missing_ok=True)
+        if tokenizer is not None:
+            (saved_model / "tokenizer.json").write_text(tokenizer if isinstance(tokenizer, str) else json.dumps(tokenizer))
+        if manifest:
+            write_manifest_of_a_copy(saved_model, "Some-Org/Some-Model")
+
+    return configured
+
+
+def test_model_whose_architecture_the_installed_library_does_not_know(trainer, arguments, saved_corpus, saved_model, configured, tmp_path):
+    """ModernBERT with a version of transformers before 4.48: the run says so, in place of the error of the tokenizer, which does not."""
+    import transformers
+
+    from drbenchmark.model import store
+
+    configured({"model_type": "futurebert", "transformers_version": "9.9.0"})
+    expected = (
+        f"The model Some-Org/Some-Model is a `futurebert` model, an architecture that the version of transformers which is installed, "
+        f"{transformers.__version__}, does not know: its files were written by transformers 9.9.0.\n{INSTALL}"
+    )
+    for offline in (True, False):
+        assert message_of(trainer, arguments(offline=offline)) == expected
+    # A tool stops in the same way
+    with pytest.raises(SystemExit) as stopped:
+        store.local_model("Some-Org/Some-Model", offline=True)
+    assert stopped.value.code == expected
+    # A model that was put there by hand, or one that is given by its path, is looked at too: nothing says which version wrote it
+    configured({"model_type": "futurebert"}, manifest=False)
+    assert message_of(trainer, arguments()) == expected.replace(": its files were written by transformers 9.9.0", "")
+    mine = tmp_path / "mine"
+    mine.mkdir()
+    (mine / "config.json").write_text(json.dumps({"model_type": "futurebert"}))
+    assert store.too_recent(store.resolve(str(mine))).startswith(f"The model {mine} is a `futurebert` model, ")
+
+    # An architecture that the library knows, a model that brings the code of its own classes, and a configuration that says nothing
+    for config in ({"model_type": "bert"}, {"model_type": "futurebert", "auto_map": {"AutoConfig": "configuration_futurebert.FutureBertConfig"}},
+                   {}, {"model_type": 3}, [], "{not json"):
+        configured(config)
+        assert trainer.check_copies(arguments()) is None, config
+    # A model that is read from the Hub has no file to look at
+    assert store.too_recent(store.Model("Another-Org/Model", "Another-Org/Model", "Another-Org/Model")) is None
+
+
+def test_model_whose_tokenizer_the_installed_library_cannot_read(trainer, arguments, saved_corpus, saved_model, configured):
+    """A tokenizer.json that a later version of tokenizers wrote, as the one of doctolib-lab/doctobert-fr-base for tokenizers 0.19: the run says so."""
+    import tokenizers
+
+    from drbenchmark.model import store
+
+    configured({"model_type": "roberta", "transformers_version": "9.9.0"}, tokenizer=LATER_TOKENIZER)
+    expected = (f"The tokenizer of the model Some-Org/Some-Model cannot be read by the version of tokenizers which is installed, {tokenizers.__version__}: "
+                f"its files were written by transformers 9.9.0.\n{INSTALL}")
+    assert message_of(trainer, arguments()) == expected
+    # The version that wrote the files is only said when it is a later one: EuroBERT has the configuration of a version before the first one of the benchmark
+    for written in ("4.0.0.dev0", "not a version", 4):
+        configured({"model_type": "roberta", "transformers_version": written}, tokenizer=LATER_TOKENIZER)
+        assert message_of(trainer, arguments()) == expected.replace(": its files were written by transformers 9.9.0", "")
+    configured({"model_type": "roberta", "transformers_version": "9.9.0"}, tokenizer=LATER_TOKENIZER)
+    with pytest.raises(SystemExit) as stopped:
+        store.local_model("Some-Org/Some-Model", offline=True)
+    assert stopped.value.code == expected
+    # The architecture is said first, when the library knows neither
+    configured({"model_type": "futurebert"}, tokenizer=LATER_TOKENIZER)
+    assert message_of(trainer, arguments()).startswith("The model Some-Org/Some-Model is a `futurebert` model, ")
+
+    # A tokenizer that the library reads, and files that are wrong in another way: the load says what is wrong with them
+    read = {**LATER_TOKENIZER, "model": {"type": "WordPiece", "unk_token": "[UNK]", "continuing_subword_prefix": "##", "max_input_chars_per_word": 100, "vocab": {"[UNK]": 0}}}
+    for tokenizer in (read, json.dumps(read)[:60], "{}", "not json", None):
+        configured({"model_type": "roberta"}, tokenizer=tokenizer)
+        assert trainer.check_copies(arguments()) is None, tokenizer
+
+
 def test_missing_corpus_and_model(trainer, arguments):
     message = message_of(trainer, arguments())
     assert "`python -m drbenchmark.corpus.cli download CAS`" in message and MODELS_COMMAND in message
@@ -216,6 +300,27 @@ def test_corpus_of_the_script_is_the_one_that_is_looked_for(trainer, arguments, 
     """A script gives its dataset to the training: it is the one that is read."""
     assert trainer.check_copies(arguments(), "DrBenchmark/CAS") is None
     assert message_of(trainer, arguments(), "DrBenchmark/ESSAI").startswith("The corpus DrBenchmark/ESSAI (subset pos) is not in ")
+
+
+@pytest.mark.e2e
+def test_recipe_says_that_the_architecture_of_its_model_is_not_known(tmp_path):
+    """The script of a task, as the command that trains starts it: it stops before it loads the tokenizer, with what to install and without the trace of an error."""
+    import transformers
+
+    synthetic.save(synthetic.dataset_of("cas", "pos"), tmp_path / "corpora", "cas", "pos")
+    model = tmp_path / "future"
+    model.mkdir()
+    (model / "config.json").write_text(json.dumps({"model_type": "futurebert", "transformers_version": "9.9.0"}))
+    options = ["--offline", "true", "--seed", "0", "--data_dir", f"{tmp_path}/corpora/", "--run_dir", f"{tmp_path}/runs/", "--output_dir", f"{tmp_path}/kept/"]
+    completed = run_command(Task("cas-pos").command(model) + options, cwd=tmp_path)
+
+    assert completed.returncode == 1 and "Traceback" not in completed.stderr
+    assert completed.stderr.splitlines()[-2:] == [
+        f"The model {model} is a `futurebert` model, an architecture that the version of transformers which is installed, "
+        f"{transformers.__version__}, does not know: its files were written by transformers 9.9.0.",
+        INSTALL,
+    ]
+    assert not list((tmp_path / "runs").glob("*.json"))
 
 
 @pytest.mark.e2e

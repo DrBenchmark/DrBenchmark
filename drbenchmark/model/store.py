@@ -419,6 +419,56 @@ def earlier(model):
     )
 
 
+def too_recent(model):
+    """What to say of a model that the libraries which are installed are too old to load: None for any other model.
+
+    - Its architecture, `model_type` in its config.json, is one that `transformers` knows from the
+      version that added it: ModernBERT since 4.48. A model whose repository has the code of its
+      own classes (`auto_map`) is not looked at: this code says what it is.
+    - The file of its tokenizer, tokenizer.json, is written as the library `tokenizers` writes it
+      since a later version than the one that is installed.
+
+    The library then fails on the tokenizer of the model, or on its configuration, with an error
+    that says neither. Only a directory is looked at: the copy of a model, or a model of one's own.
+    """
+    try:
+        with open(os.path.join(model.location, "config.json"), encoding="utf-8") as f:
+            config = json.load(f)
+    except (OSError, ValueError):
+        # A model that is read from the Hub, or a directory whose configuration cannot be read: the library says what is wrong
+        return None
+    if not isinstance(config, dict):
+        return None
+    install = "`pip install -U -r requirements.txt` installs the last versions that the benchmark allows."
+    # The libraries are only loaded here: this module is read by commands that do not need them
+    import tokenizers
+    import transformers
+    from packaging.version import InvalidVersion, parse as parse_version
+    from transformers.models.auto.configuration_auto import CONFIG_MAPPING_NAMES
+
+    # The version that wrote the files of the model is said when it is a later one than the one that is installed
+    written = config.get("transformers_version")
+    try:
+        later = isinstance(written, str) and parse_version(written) > parse_version(transformers.__version__)
+    except InvalidVersion:
+        later = False
+    written = f": its files were written by transformers {written}" if later else ""
+    kind = config.get("model_type")
+    if isinstance(kind, str) and not config.get("auto_map") and kind not in CONFIG_MAPPING_NAMES:
+        return (f"The model {model.name} is a `{kind}` model, an architecture that the version of transformers which is installed, "
+                f"{transformers.__version__}, does not know{written}.\n{install}")
+    tokenizer = os.path.join(model.location, "tokenizer.json")
+    if os.path.isfile(tokenizer):
+        try:
+            tokenizers.Tokenizer.from_file(tokenizer)
+        except Exception as error:
+            # What the library says of a file that has what it does not know. A file that was cut is another error, which the load gives
+            if "did not match any variant" in str(error):
+                return (f"The tokenizer of the model {model.name} cannot be read by the version of tokenizers which is installed, "
+                        f"{tokenizers.__version__}{written}.\n{install}")
+    return None
+
+
 def earlier_copy_name(name):
     """The name that the first scripts gave to the copy of a model of the Hub: in lower case, with `_` between the organisation and the model."""
     return name.lower().replace("/", "_")
@@ -773,8 +823,9 @@ TOLD = set()
 def local_model(name, offline):
     """What a tool gives to `from_pretrained` to load a model.
 
-    It stops when `--offline` forbids the network and the copy is not there, and when the copy
-    lost one of its files. A copy that an earlier version saved is said, once.
+    It stops when `--offline` forbids the network and the copy is not there, when the copy
+    lost one of its files, and when the libraries that are installed are too old to load the
+    model. A copy that an earlier version saved is said, once.
     """
     try:
         model = resolve(name, offline)
@@ -785,6 +836,8 @@ def local_model(name, offline):
         sys.exit(message.replace("in offline mode", "with --offline") + " Or do not give --offline.")
     if damaged(model) is not None:
         sys.exit(damaged(model))
+    if too_recent(model) is not None:
+        sys.exit(too_recent(model))
     if earlier(model) is not None and model.location not in TOLD:
         TOLD.add(model.location)
         logging.warning(earlier(model))
