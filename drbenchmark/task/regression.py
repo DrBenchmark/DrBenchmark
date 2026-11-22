@@ -42,7 +42,8 @@ class Task(base.Task):
 
     def encode(self, example, tokenizer, max_length, model_name=None):
         first_column, second_column = self.text_columns
-        text = f"{tokenizer.cls_token} {example[first_column]} {tokenizer.sep_token}  {example[second_column]} {tokenizer.eos_token}"
+        first, between, last = base.tokens_of_a_text(tokenizer)
+        text = f"{first} {example[first_column]} {between}  {example[second_column]} {last}"
         return {"inputs": dict(tokenizer(text, truncation=True, max_length=max_length, padding="do_not_pad")), "text": text}
 
     def decode(self, logits, encoded, labels):

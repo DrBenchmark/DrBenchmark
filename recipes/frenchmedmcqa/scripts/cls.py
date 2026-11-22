@@ -17,15 +17,16 @@ if __name__ == '__main__':
     # A run whose results exist stops here, before the libraries that train are loaded: it takes seconds
     arguments.stop_if_already_computed()
 
-from drbenchmark.task import sequence_classification  # noqa: E402
+from drbenchmark.task import base, sequence_classification  # noqa: E402
 
 # A question and its five answers
 INPUTS = {"question": "text", **{f"answer_{letter}": "text" for letter in ["a", "b", "c", "d", "e"]}}
 
 
 def build_text(e, tokenizer):
-    concatenated_choices = f" {tokenizer.sep_token} ".join([e[f"answer_{letter}"] for letter in ["a", "b", "c", "d", "e"]])
-    return f"{tokenizer.cls_token} {e['question']} {tokenizer.sep_token} {concatenated_choices} {tokenizer.eos_token}"
+    first, between, last = base.tokens_of_a_text(tokenizer)
+    concatenated_choices = f" {between} ".join([e[f"answer_{letter}"] for letter in ["a", "b", "c", "d", "e"]])
+    return f"{first} {e['question']} {between} {concatenated_choices} {last}"
 
 
 # What is specific to the task: the code that the recipes share does the rest

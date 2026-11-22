@@ -29,8 +29,9 @@ LABELS = ["c", "a", "e", "d", "b", "be", "ae", "bc", "bd", "ab", "de", "cd", "ac
 
 
 def build_text(e, tokenizer):
-    concatenated_choices = f" {tokenizer.sep_token} ".join([e[f"answer_{letter}"] for letter in LETTERS])
-    return f"{tokenizer.cls_token} {e['question']} {tokenizer.sep_token} {concatenated_choices} {tokenizer.eos_token}"
+    first, between, last = base.tokens_of_a_text(tokenizer)
+    concatenated_choices = f" {between} ".join([e[f"answer_{letter}"] for letter in LETTERS])
+    return f"{first} {e['question']} {between} {concatenated_choices} {last}"
 
 
 class MultipleChoiceTask(sequence_classification.Task):

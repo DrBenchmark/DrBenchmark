@@ -94,6 +94,41 @@ def test_text_that_a_model_reads(task_name, example, text, tokenizer):
     assert encoded["inputs"] == dict(tokenizer(text, truncation=True, max_length=512, padding="do_not_pad"))
 
 
+def test_texts_are_joined_with_the_tokens_that_a_tokenizer_has(tokenizer, bert_tokenizer):
+    """The tokenizer of EuroBERT has neither [CLS] nor [SEP]: its token that begins a text and the one that ends it are written, and not the word None."""
+    from transformers import PreTrainedTokenizerFast
+
+    from drbenchmark.task import base
+
+    like_eurobert = PreTrainedTokenizerFast(
+        tokenizer_object=conftest.byte_level_tokenizer().backend_tokenizer,
+        bos_token="<|begin_of_text|>", eos_token="<|end_of_text|>", pad_token="<|pad|>", mask_token="<|mask|>",
+    )
+    assert (like_eurobert.cls_token, like_eurobert.sep_token) == (None, None)
+    assert base.tokens_of_a_text(like_eurobert) == ("<|begin_of_text|>", "<|end_of_text|>", "<|end_of_text|>")
+    texts = {
+        "clister-regr": ({"text_1": "une toux", "text_2": "une fièvre"}, "<|begin_of_text|> une toux <|end_of_text|>  une fièvre <|end_of_text|>"),
+        "deft2020-regr": ({"source": "une toux", "cible": "une fièvre"}, "<|begin_of_text|> une toux <|end_of_text|>  une fièvre <|end_of_text|>"),
+        "deft2020-cls": ({"source": "s", "cible_1": "a", "cible_2": "b", "cible_3": "c"},
+                         "<|begin_of_text|> s <|end_of_text|> (1) a <|end_of_text|> (2) b <|end_of_text|> (3) c <|end_of_text|>"),
+        "frenchmedmcqa-cls": (QUESTION, "<|begin_of_text|> q <|end_of_text|> a <|end_of_text|> b <|end_of_text|> c <|end_of_text|> d <|end_of_text|> e <|end_of_text|>"),
+        "frenchmedmcqa-mcqa": (QUESTION, "<|begin_of_text|> q <|end_of_text|> a <|end_of_text|> b <|end_of_text|> c <|end_of_text|> d <|end_of_text|> e <|end_of_text|>"),
+    }
+    for task_name, (example, text) in texts.items():
+        encoded = task_of(task_name).encode(example, like_eurobert, 512, "some/model")
+        assert encoded["text"] == text and "None" not in encoded["text"], task_name
+        assert encoded["inputs"] == dict(like_eurobert(text, truncation=True, max_length=512, padding="do_not_pad"))
+
+    # The tokens of the models of the paper are written as since the first scripts: a BERT tokenizer has no token that ends a text
+    assert base.tokens_of_a_text(tokenizer) == ("<s>", "</s>", "</s>")
+    assert base.tokens_of_a_text(bert_tokenizer) == ("[CLS]", "[SEP]", None)
+    assert task_of("clister-regr").encode(texts["clister-regr"][0], bert_tokenizer, 512, "some/model")["text"] == "[CLS] une toux [SEP]  une fièvre None"
+    # A tokenizer that has a token of each kind keeps its own, whatever its other ones
+    both = PreTrainedTokenizerFast(tokenizer_object=conftest.byte_level_tokenizer().backend_tokenizer, cls_token="[CLS]", sep_token="[SEP]",
+                                   bos_token="<|begin_of_text|>", eos_token="<|end_of_text|>")
+    assert base.tokens_of_a_text(both) == ("[CLS]", "[SEP]", "<|end_of_text|>")
+
+
 @pytest.mark.parametrize("task_name, column", [("morfitt-cls", "abstract"), ("deft2021-cls", "text")])
 def test_text_of_a_dataset_is_read_as_it_is(task_name, column, tokenizer):
     encoded = task_of(task_name).encode({column: "une toux sans fièvre"}, tokenizer, 512, "some/model")

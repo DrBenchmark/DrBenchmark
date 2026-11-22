@@ -15,6 +15,7 @@ from transformers import AutoTokenizer
 
 from ...corpus.store import load_for_tool
 from ...model.store import local_model, models_to_evaluate, short_name
+from ...task.base import tokens_of_a_text
 from ...task.token_classification import reads_the_space_before_a_word, with_their_spaces
 from ... import paths
 
@@ -82,6 +83,8 @@ def main():
         print(f">> {m}")
 
         tokenizer = AutoTokenizer.from_pretrained(local_model(m, args.offline))
+        # The tokens that the tasks write in the text of an example
+        first, between, last = tokens_of_a_text(tokenizer)
 
         for task in tasks:
 
@@ -107,7 +110,7 @@ def main():
                         # print(len(e["tokens"]))
 
                 if task["model"].lower().find("frenchmedmcqa") != -1:
-                    text = f"{e['question']} {tokenizer.sep_token} " + f" {tokenizer.sep_token} ".join([e[f"answer_{letter}"] for letter in ["a", "b", "c", "d", "e"]])
+                    text = f"{e['question']} {between} " + f" {between} ".join([e[f"answer_{letter}"] for letter in ["a", "b", "c", "d", "e"]])
                     tokens = text.split(" ")
                     output = sub_tokens(tokenizer, tokens)
                     nbr_tokens = float(len(output) / len(tokens))
@@ -118,19 +121,19 @@ def main():
                     nbr_tokens = float(len(output) / len(tokens))
 
                 if task["model"].lower().find("deft") != -1 and task["subset"] == "task_1":
-                    text = f"{tokenizer.cls_token} {e['source']} {tokenizer.sep_token}  {e['cible']} {tokenizer.eos_token}"
+                    text = f"{first} {e['source']} {between}  {e['cible']} {last}"
                     tokens = text.split(" ")
                     output = sub_tokens(tokenizer, tokens)
                     nbr_tokens = float(len(output) / len(tokens))
 
                 if task["model"].lower().find("deft") != -1 and task["subset"] == "task_2":
-                    text = f"{e['source']} {tokenizer.sep_token} (1) {e['cible_1']} {tokenizer.sep_token} (2) {e['cible_2']} {tokenizer.sep_token} (3) {e['cible_3']}"
+                    text = f"{e['source']} {between} (1) {e['cible_1']} {between} (2) {e['cible_2']} {between} (3) {e['cible_3']}"
                     tokens = text.split(" ")
                     output = sub_tokens(tokenizer, tokens)
                     nbr_tokens = float(len(output) / len(tokens))
 
                 if task["model"].lower().find("clister") != -1:
-                    text = f"{e['text_1']} {tokenizer.sep_token} {e['text_2']}"
+                    text = f"{e['text_1']} {between} {e['text_2']}"
                     tokens = text.split(" ")
                     output = sub_tokens(tokenizer, tokens)
                     nbr_tokens = float(len(output) / len(tokens))

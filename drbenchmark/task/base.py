@@ -62,6 +62,23 @@ class Task:
         raise NotImplementedError
 
 
+def tokens_of_a_text(tokenizer):
+    """The tokens that some tasks write in the text which a model reads: the one that begins it, the one between two of its parts, and the one that ends it.
+
+    The tasks that give a model several texts write them in one text, with the special tokens
+    of the tokenizer: `cls_token`, `sep_token` and `eos_token`, as since the first scripts. A
+    tokenizer that has no `cls_token` or no `sep_token`, as the one of EuroBERT, has a token that
+    begins a text, `bos_token`, and one that ends it, `eos_token`: they are written in their
+    place, where the word `None` would be.
+
+    The token that ends the text is `eos_token` as the tokenizer gives it. A BERT tokenizer has
+    none: its texts end with the word `None`, as in every run since the first scripts.
+    """
+    first = tokenizer.cls_token if tokenizer.cls_token is not None else tokenizer.bos_token
+    between = tokenizer.sep_token if tokenizer.sep_token is not None else tokenizer.eos_token
+    return first, between, tokenizer.eos_token
+
+
 def model_of(args):
     """Name of the model that a run fine-tunes: the one of the HuggingFace Hub, or else the path of its directory."""
     return args.model
