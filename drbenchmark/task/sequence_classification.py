@@ -63,6 +63,10 @@ class Task(base.Task):
     def metrics(self, references, predictions, labels, identifiers=None):
         return classification.scores([labels.index(reference) for reference in references], [labels.index(prediction) for prediction in predictions])
 
+    def validation(self, labels):
+        """The function that a training calls at each epoch, with what the model gives for the validation set: its scores, {name: score}."""
+        return compute_metrics
+
     def results(self, references, predictions, labels):
         """What a run writes, from the classes of the test set given by their numbers: its scores, the references and the predictions."""
         logging.info(classification.report(references, predictions, labels))
@@ -101,7 +105,7 @@ class Task(base.Task):
 
         training_args = training.training_arguments(run, registry.CLASSIFICATION.checkpoint)
 
-        trainer = training.create_trainer(model, training_args, dataset_train, dataset_val, tokenizer, compute_metrics)
+        trainer = training.create_trainer(model, training_args, dataset_train, dataset_val, tokenizer, self.validation(labels_list))
 
         training.train(run, trainer)
 

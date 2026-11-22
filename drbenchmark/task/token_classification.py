@@ -15,7 +15,7 @@ from transformers import AutoTokenizer, AutoModelForTokenClassification
 
 from . import base
 from ..metrics import registry, seqeval
-from ..train import trainer as training
+from ..train import display, trainer as training
 
 # The label of a word that is not in an entity. It is also the one of the words that a model
 # does not read: the ones that are cut from a sentence which is too long.
@@ -255,7 +255,7 @@ class Task(base.Task):
         _true_predictions = [p + [OUTSIDE] * (len(l) - len(p)) for p, l in zip(_true_predictions, _true_labels)]
 
         cr_metric = seqeval.scores(_true_labels, _true_predictions)
-        logging.info(cr_metric)
+        display.scores_of_types(cr_metric)
 
         training.save_results(
             run,

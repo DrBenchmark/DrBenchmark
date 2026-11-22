@@ -1,11 +1,12 @@
 """What each kind of task does with its scores.
 
-For a kind of task, three choices are made here, and nowhere else:
+For a kind of task, four choices are made here, and nowhere else:
 
 - the scores that are kept of a run, among the ones that it computes on the test set: they are
   collected, averaged and listed with the runs;
 - the ones of them that the table of the benchmark shows;
-- the score of the validation set that chooses the checkpoint which a run keeps.
+- the score of the validation set that chooses the checkpoint which a run keeps;
+- the scores of the validation set that a training shows at each epoch.
 
 The kind of a task is read in its name: `ner` in `cas-ner_neg`.
 """
@@ -44,6 +45,8 @@ class Kind:
     checkpoint: str
     # Whether the lowest score of the validation set is the best one
     lower_is_better: bool = False
+    # The scores of the validation set that a training shows at each epoch, by their names: every score that it computes when none is named
+    validation: tuple = ()
 
 
 TOKEN_CLASSIFICATION = Kind(
@@ -65,6 +68,7 @@ MULTIPLE_CHOICE = Kind(
     scores=(Score("hamming_score", ("hamming_score",), "hamming"), Score("exact_match", ("exact_match",), "exact_match")),
     table=("hamming_score", "exact_match"),
     checkpoint="accuracy",
+    validation=("hamming_score", "exact_match"),
 )
 SIMILARITY = Kind(
     words=("regr",),

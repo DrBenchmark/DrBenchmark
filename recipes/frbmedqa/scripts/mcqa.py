@@ -16,6 +16,7 @@ if __name__ == '__main__':
 
 from drbenchmark.metrics import multiple_choice  # noqa: E402
 from drbenchmark.task import base, sequence_classification  # noqa: E402
+from drbenchmark.task.multiple_choice import validation_of_questions  # noqa: E402
 
 # Where the entity is missing in the question, and what separates the candidates in their column
 PLACEHOLDER = "@placeholder"
@@ -46,6 +47,9 @@ class CandidateTask(sequence_classification.Task):
     def metrics(self, references, predictions, labels, identifiers=None):
         # An answer is one number, whatever its digits
         return multiple_choice.scores([(reference,) for reference in references], [(prediction,) for prediction in predictions])
+
+    def validation(self, labels):
+        return validation_of_questions(self, labels)
 
     def results(self, references, predictions, labels):
         y_true = [labels[index] for index in references]

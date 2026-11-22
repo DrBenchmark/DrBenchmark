@@ -42,7 +42,9 @@ The results of a run have:
 | `environment`      | The versions of Python and of the libraries, the commit of the repository, and whether its files were changed since    |
 | `hardware`         | What the run was trained on: the device, its GPUs, the number of processes and how they shared the training            |
 | `sources`          | The model and its revision; the corpus, its source, its revision and the fingerprint of its examples                   |
-| `trainer_state`    | The state of the trainer: the scores of each epoch on the validation set                                               |
+| `trainer_state`    | The state of the trainer: the loss of the training and the scores of the validation set, at each epoch                 |
+
+While it trains, a run writes one line for each epoch: the loss of the training, then the loss and the scores of the validation set. A star marks an epoch whose model takes the place of the one that is kept. The scores of the test set come last, with the file of the results: [tutorial.md](./tutorial.md#1-train-a-model-on-a-task) shows these lines for one run. The progress bars are only drawn on a terminal: in a file, as the log of a job, a run writes its step every 500 steps instead, between the lines of two epochs.
 
 The script of a task can also be started by hand, or by its launcher, with the same options and three more, `--run_dir`, `--output_dir` and `--data_dir`, for other directories than the ones of the repository: see [recipes/README.md](../recipes/README.md).
 

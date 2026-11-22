@@ -202,7 +202,21 @@ def test_commands_of_the_tutorial_print_what_it_shows(tiny_bert, synthetic_data,
         assert expected, command
         if command[2] == TRAIN or command[3:4] == ["collect-and-average-scores"]:
             # Messages that do not depend on the model: the runs that are computed and the ones that are not
-            assert [line for line in expected if line not in printed] == [], command
+            messages = [line for line in expected if line.startswith(("INFO::", "This configuration", "Reading", "Dumping", "Averaging"))]
+            assert messages and [line for line in messages if line not in printed] == [], command
+            # What a run shows of its training depends on it: the lines of its epochs and the scores of its test set are
+            # compared without their numbers, and without the star of the model that is kept
+            shapes = {shape(line).removesuffix(" *") for line in printed}
+            shown_of_the_run = [line for line in expected if line not in messages]
+            assert [line for line in shown_of_the_run if shape(line).removesuffix(" *") not in shapes] == [], command
+            if number == 0:
+                # The first run is the one whose training the tutorial shows: its five epochs, and its scores
+                assert [shape(line) for line in shown_of_the_run][:3] == [
+                    "Training: N examples, N epochs, N steps", "epoch train loss valid. loss precision recall fN accuracy macro fN", "N N N N N N N N *"]
+                assert len([line for line in shown_of_the_run if shape(line) == "N N N N N N N N *"]) == 5
+                assert [shape(line) for line in shown_of_the_run][-5:] == [
+                    "* The model of epoch N is kept: accuracy N on the validation set.", "Test set: N examples", "overall fN N", "overall accuracy N",
+                    "Results: runs/quaero-ner_medline/RUN.json"]
         elif command[2] == PREDICT and "--list" not in command:
             # The model that is taken, then the sentence with its entities: the words are the same, not the entities
             model, sentence = expected

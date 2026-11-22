@@ -1,7 +1,5 @@
 """Scores of the questions with several right answers among five: an answer is the letters that are taken for right, e.g. `ab`."""
 
-import logging
-
 
 def exact_match(preds, refs):
     """Exact match ratio: the proportion of the questions whose answers are all found, and no other one."""
@@ -26,13 +24,8 @@ def scores(references, predictions):
         for reference, prediction in zip(references, predictions)
     ]
 
-    logging.info(">> Hamming Score")
     hamming_score = sum(hamming_scores) / len(hamming_scores)
-    logging.info(hamming_score)
-
-    logging.info(">> Exact Match Ratio (EMR)")
     exact = exact_match(references, predictions)
-    logging.info(exact)
 
     return {
         "hamming_score": float(hamming_score),

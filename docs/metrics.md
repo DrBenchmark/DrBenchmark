@@ -12,7 +12,7 @@ The scores of the tasks are computed by [drbenchmark/metrics/](../drbenchmark/me
 
 ## What each kind of task does with its scores
 
-[drbenchmark/metrics/registry.py](../drbenchmark/metrics/registry.py) is the one place that says, for each kind of task, the scores that are kept of a run, the ones that the table of the benchmark shows, and the score of the validation set that chooses the checkpoint which a run keeps. The kind of a task is read in its name: `ner` in `cas-ner_neg`.
+[drbenchmark/metrics/registry.py](../drbenchmark/metrics/registry.py) is the one place that says, for each kind of task, the scores that are kept of a run, the ones that the table of the benchmark shows, the score of the validation set that chooses the checkpoint which a run keeps, and the scores of the validation set that a training shows at each epoch. The kind of a task is read in its name: `ner` in `cas-ner_neg`.
 
 | Kind of task                          | Its name has    | Scores that are kept                 | In the table                         | Checkpoint                    |
 |:--------------------------------------|:----------------|:-------------------------------------|:-------------------------------------|:------------------------------|
@@ -22,6 +22,8 @@ The scores of the tasks are computed by [drbenchmark/metrics/](../drbenchmark/me
 | A similarity score                    | `regr`          | `edrm`, `spearman_correlation_coef`  | `edrm`, `spearman_correlation_coef`  | `rmse`                        |
 
 The script of a task may name another score for its checkpoint: `metric_for_best_model="accuracy"`.
+
+A training shows a line for each epoch, with the scores of the validation set: every score that it computes, but for the questions, whose line has the Hamming score and the exact match ratio. They are computed on the validation set as they are on the test set, with the scores of the classes that a classification computes: the model that is kept is still chosen by the accuracy of the classes, which is the exact match ratio.
 
 ## Scoring predictions that are in a file
 

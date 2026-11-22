@@ -182,7 +182,9 @@ def test_run_says_which_score_chose_its_checkpoint(task, run_recipe, tiny_bert):
     else:
         expected = registry.kind_of(task.name).checkpoint
     assert result["validation"]["metric"] == expected
-    assert f"eval_{expected}" in result["trainer_state"]["log_history"][0]
+    # The first thing that a training logs is the loss of its first epoch: its first evaluation comes next
+    evaluations = [entry for entry in result["trainer_state"]["log_history"] if "eval_loss" in entry]
+    assert f"eval_{expected}" in evaluations[0]
 
 
 def registry_of_tasks():

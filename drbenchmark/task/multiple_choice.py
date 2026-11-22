@@ -39,6 +39,22 @@ def question_and_answers(example, tokenizer, letters=LETTERS, before=None):
     return f"{first} {question} {between} {answers} {last}"
 
 
+def validation_of_questions(task, labels):
+    """The function that computes the scores of the validation set for a task of questions, at each epoch of a training.
+
+    The scores of the questions, the ones of `task.metrics`, come before the ones of the classes
+    that a classification computes: the Hamming score and the exact match ratio are what the
+    run computes on the test set. The model that is kept is still chosen by the accuracy of the
+    classes, which is the exact match ratio.
+    """
+    def compute_metrics(pred):
+        expected = [labels[index] for index in pred.label_ids]
+        predicted = [labels[index] for index in pred.predictions.argmax(-1)]
+        return {**task.metrics(expected, predicted, labels), **sequence_classification.compute_metrics(pred)}
+
+    return compute_metrics
+
+
 class Task(sequence_classification.Task):
     """A question whose right answers are among the ones that it gives: the model chooses among sets of answers.
 
@@ -80,6 +96,9 @@ class Task(sequence_classification.Task):
 
     def metrics(self, references, predictions, labels, identifiers=None):
         return multiple_choice.scores(references, predictions)
+
+    def validation(self, labels):
+        return validation_of_questions(self, labels)
 
     def results(self, references, predictions, labels):
         y_true = [labels[index] for index in references]
