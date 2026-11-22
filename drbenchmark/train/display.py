@@ -83,6 +83,17 @@ def scores_of_types(metrics, write=write):
         write(name.ljust(widths[0]) + "  " + row(cells, widths[1:]))
 
 
+def report(text, write=write):
+    """Write the scores of each class of the test set, which are given as the text of a table: one line for each class.
+
+    The table is written on its own lines. After the beginning of a message of the log, its first
+    line, which has the titles of its columns, is not above them.
+    """
+    write("")
+    for line in text.strip("\n").splitlines():
+        write(line.rstrip())
+
+
 def test_scores(scores, examples, path=None, write=write):
     """Write the scores that a run computed on the test set, and where its results are.
 

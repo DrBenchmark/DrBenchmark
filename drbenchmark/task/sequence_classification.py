@@ -13,7 +13,7 @@ from transformers import AutoTokenizer, AutoModelForSequenceClassification
 
 from . import base
 from ..metrics import classification, registry
-from ..train import trainer as training
+from ..train import display, trainer as training
 
 
 def compute_metrics(pred):
@@ -69,7 +69,7 @@ class Task(base.Task):
 
     def results(self, references, predictions, labels):
         """What a run writes, from the classes of the test set given by their numbers: its scores, the references and the predictions."""
-        logging.info(classification.report(references, predictions, labels))
+        display.report(classification.report(references, predictions, labels))
         return classification.scores(references, predictions), references.tolist(), predictions.tolist()
 
     def train(self):

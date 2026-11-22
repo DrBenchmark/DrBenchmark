@@ -18,7 +18,7 @@ from transformers import AutoTokenizer, AutoModelForSequenceClassification
 
 from . import base
 from ..metrics import multi_label, registry
-from ..train import trainer as training
+from ..train import display, trainer as training
 
 THRESHOLD_VALUE = 0.70
 
@@ -117,7 +117,7 @@ class Task(base.Task):
         predictions = toLogits(predictions, THRESHOLD_VALUE)
 
         logging.info(multi_label.validation(labels, predictions))
-        logging.info(multi_label.report(labels, predictions, labels_list))
+        display.report(multi_label.report(labels, predictions, labels_list))
 
         training.save_results(
             run,

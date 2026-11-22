@@ -245,6 +245,29 @@ def test_scores_of_each_type_are_the_lines_of_a_table():
     assert written == []
 
 
+def test_table_of_the_classes_is_written_on_its_own_lines():
+    """As a library gives it, a text: after the beginning of a message of the log, its titles are not above their columns."""
+    from drbenchmark.metrics import classification
+
+    text = classification.report([0, 1, 2, 2], [0, 2, 2, 2], ["immunitaire", "endocriniennes", "cardiovasculaires"])
+    written = []
+    display.report(text, write=written.append)
+    assert written == [
+        "",
+        "                   precision    recall  f1-score   support",
+        "",
+        "      immunitaire     1.0000    1.0000    1.0000         1",
+        "   endocriniennes     0.0000    0.0000    0.0000         1",
+        "cardiovasculaires     0.6667    1.0000    0.8000         2",
+        "",
+        "         accuracy                         0.7500         4",
+        "        macro avg     0.5556    0.6667    0.6000         4",
+        "     weighted avg     0.5833    0.7500    0.6500         4",
+    ]
+    # Each title ends where the numbers of its column end
+    assert len({len(line) for line in written if line}) == 1
+
+
 def test_lines_are_printed_at_once(monkeypatch):
     """A line is on the standard output when it is written, and not when its buffer is full: the log of a job shows the epochs as they end."""
     class Output:
@@ -282,7 +305,7 @@ def test_line_is_written_above_a_progress_bar(monkeypatch, capsys):
 # What a run really prints
 # ---------------------------------------------------------------------------------------------
 
-from helpers import ALL_TASKS, REPO  # noqa: E402
+from helpers import ALL_TASKS, REPO, read_json  # noqa: E402
 
 
 @pytest.mark.e2e
@@ -351,6 +374,26 @@ def test_scores_of_the_questions_are_computed_on_the_validation_set(task_name, r
     assert result["validation"]["score"] == pytest.approx(max(entry["eval_accuracy"] for entry in evaluations))
     # The scores are written once, with the ones of the test set: computing them logs nothing
     assert "Hamming Score" not in run.log and "Exact Match Ratio" not in run.log
+
+
+@pytest.mark.e2e
+@pytest.mark.parametrize("task_name", ["cas-cls", "morfitt-cls", "deft2021-cls"])
+def test_titles_of_the_table_of_the_classes_are_above_their_columns(task_name, run_recipe, tiny_bert):
+    """One class or several labels for an example: the table of the test set is not written after the beginning of a message of the log."""
+    run = run_recipe(task_name, tiny_bert)
+    printed = run.log.splitlines()
+    titles = next(index for index, line in enumerate(printed) if line.split() == ["precision", "recall", "f1-score", "support"])
+    # The titles are a line of their own, after an empty one: the lines of the classes and of the averages end where they end
+    assert printed[titles].startswith(" ") and printed[titles - 1] == ""
+    table = printed[titles + 1:next(index for index, line in enumerate(printed) if line.startswith("Test set: "))]
+    rows = [line for line in table if line.strip()]
+    assert {len(line) for line in rows} == {len(printed[titles])}
+    # One line for each class, then the averages
+    names = read_json(run.model_dir / "drbenchmark.json")["labels"]
+    assert [line.split()[0] for line in rows[:len(names)]] == [name.split()[0] for name in names]
+    assert [" ".join(line.split()[:2]) for line in rows[-2:]] == (["weighted avg", "samples avg"] if "samples avg" in run.log else ["macro avg", "weighted avg"])
+    # Nothing of the table is in a message of the log
+    assert not [line for line in printed if " - INFO - " in line and ("precision" in line or "f1-score" in line)]
 
 
 @pytest.mark.e2e
