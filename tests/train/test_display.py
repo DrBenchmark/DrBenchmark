@@ -28,7 +28,7 @@ def evaluation(epoch, loss, **scores):
 def epochs_of(shown=(), **kwargs):
     """The lines of a training, and what they are written in."""
     written = []
-    return progress.Epochs(shown, write=written.append), written
+    return progress.Epochs(shown, write=written.append, **kwargs), written
 
 
 def test_numbers_are_written_as_a_table_has_them():
@@ -43,7 +43,7 @@ def test_numbers_are_written_as_a_table_has_them():
 
 def test_each_epoch_is_a_line_with_its_losses_and_its_scores():
     """What the Trainer logs for an epoch, the loss of the training then the evaluation, is one line of the table."""
-    epochs, written = epochs_of()
+    epochs, written = epochs_of(validation=6)
     args, state = arguments(), state_of()
     epochs.on_train_begin(args, state, None, train_dataloader=types.SimpleNamespace(dataset=list(range(12))))
     assert written == ["Training: 12 examples, 3 epochs, 6 steps"]
@@ -51,29 +51,32 @@ def test_each_epoch_is_a_line_with_its_losses_and_its_scores():
     epochs.on_log(args, state, None, logs={"loss": 2.997, "grad_norm": 8.2, "learning_rate": 1.6e-05, "epoch": 1.0})
     epochs.on_log(args, state, None, logs=evaluation(1, 2.6726362705230713, accuracy=0.13141025641025642, f1=0.07437968585328798))
     epochs.on_evaluate(args, state, None, metrics=evaluation(1, 2.6726362705230713, accuracy=0.13141025641025642, f1=0.07437968585328798))
-    # The table begins with the first evaluation, which says the scores that it has: the durations are not scores
+    # The table begins with the first evaluation, which says the scores that it has: the durations are not scores.
+    # What follows the loss of the training is computed on the validation set: a title says it above these columns
     assert written[1:] == [
         "",
-        " epoch  train loss  valid. loss  accuracy      f1",
-        "     1      2.9970       2.6726    0.1314  0.0744  *",
+        "                    validation set (6 examples)",
+        " epoch  train loss    loss  accuracy      f1",
+        "     1      2.9970  2.6726    0.1314  0.0744  *",
     ]
+    assert written[2].index("validation set") == written[3].index("  loss")
 
     epochs.on_log(args, state, None, logs={"loss": 2.3701, "epoch": 2.0})
     epochs.on_evaluate(args, state, None, metrics=evaluation(2, 2.61, accuracy=0.125, f1=0.2))
     epochs.on_log(args, state, None, logs={"loss": 1.3295, "epoch": 3.0})
     epochs.on_evaluate(args, state, None, metrics=evaluation(3, 3.2, accuracy=0.1923076923076923, f1=0.19))
-    assert written[4:] == [
-        "     2      2.3701       2.6100    0.1250  0.2000",
-        "     3      1.3295       3.2000    0.1923  0.1900  *",
+    assert written[5:] == [
+        "     2      2.3701  2.6100    0.1250  0.2000",
+        "     3      1.3295  3.2000    0.1923  0.1900  *",
     ]
 
     # What the Trainer logs when the training ends is not the loss of an epoch
     epochs.on_log(args, state, None, logs={"train_runtime": 373.69, "train_loss": 1.3769, "epoch": 3.0})
     epochs.on_train_end(args, state, None)
-    assert written[6:] == ["", "* The model of epoch 3 is kept: accuracy 0.1923 on the validation set."]
+    assert written[7:] == ["", "* The model of epoch 3 is kept: accuracy 0.1923 on the validation set."]
     # The evaluation that follows the training is the one of the model that is kept: it is not a line
     epochs.on_evaluate(args, state, None, metrics=evaluation(3, 3.2, accuracy=0.1923076923076923, f1=0.19))
-    assert len(written) == 8
+    assert len(written) == 9
 
 
 def test_star_is_on_the_model_that_the_trainer_keeps():
@@ -87,7 +90,7 @@ def test_star_is_on_the_model_that_the_trainer_keeps():
             metrics[name if name.startswith("eval_") else f"eval_{name}"] = score
             epochs.on_evaluate(args, state_of(), None, metrics=metrics)
         epochs.on_train_end(args, state_of(), None)
-        return [line.endswith(progress.KEPT) for line in written[2:-2]], written[-1]
+        return [line.endswith(progress.KEPT) for line in written[3:-2]], written[-1]
 
     kept, last = stars([0.2, 0.2, 0.1, 0.3, 0.3])
     assert kept == [True, False, False, True, False] and last == "* The model of epoch 4 is kept: accuracy 0.3000 on the validation set."
@@ -107,16 +110,16 @@ def test_scores_that_are_shown_are_the_ones_of_the_kind_of_the_task():
     epochs, written = epochs_of(shown=registry.MULTIPLE_CHOICE.validation)
     epochs.on_evaluate(arguments(), state_of(), None, metrics=evaluation(1, 2.5, **scores))
     assert registry.MULTIPLE_CHOICE.validation == ("hamming_score", "exact_match")
-    assert written == ["", " epoch  train loss  valid. loss  hamming score  exact match", "     1           -       2.5000         0.3227       0.1399  *"]
+    assert written == ["", "                    validation set", " epoch  train loss    loss  hamming score  exact match", "     1           -  2.5000         0.3227       0.1399  *"]
     # Every score of a kind that names none, in the order that the training computes them in
     assert registry.CLASSIFICATION.validation == registry.TOKEN_CLASSIFICATION.validation == registry.SIMILARITY.validation == ()
     epochs, written = epochs_of()
     epochs.on_evaluate(arguments(), state_of(), None, metrics=evaluation(1, 2.5, **scores))
-    assert written[1] == " epoch  train loss  valid. loss  hamming score  exact match  accuracy      f1  precision  recall"
+    assert written[2] == " epoch  train loss    loss  hamming score  exact match  accuracy      f1  precision  recall"
     # And of a training that computes none of the scores that are named
     epochs, written = epochs_of(shown=("hamming_score",))
     epochs.on_evaluate(arguments(), state_of(), None, metrics=evaluation(1, 2.5, accuracy=0.5))
-    assert written[1] == " epoch  train loss  valid. loss  accuracy"
+    assert written[2] == " epoch  train loss    loss  accuracy"
 
 
 def test_only_the_first_process_of_a_training_writes():
@@ -133,7 +136,7 @@ def test_only_the_first_process_of_a_training_writes():
     epochs.on_train_begin(arguments(), state_of(epochs=1.0, steps=2), None)
     epochs.on_evaluate(arguments(chosen_by=None), state_of(), None, metrics=evaluation(1, 2.5, accuracy=0.5))
     epochs.on_train_end(arguments(chosen_by=None), state_of(), None)
-    assert written == ["Training: 1 epochs, 2 steps", "", " epoch  train loss  valid. loss  accuracy", "     1           -       2.5000    0.5000"]
+    assert written == ["Training: 1 epochs, 2 steps", "", "                    validation set", " epoch  train loss    loss  accuracy", "     1           -  2.5000    0.5000"]
 
 
 def test_step_is_written_between_two_epochs_where_no_bar_is_drawn():
@@ -157,8 +160,9 @@ def test_step_is_written_between_two_epochs_where_no_bar_is_drawn():
 class FakeTrainer:
     """A Trainer, for what follows its callbacks."""
 
-    def __init__(self, callbacks):
+    def __init__(self, callbacks, eval_dataset=None):
         self.callbacks = list(callbacks)
+        self.eval_dataset = eval_dataset
 
     def remove_callback(self, kind):
         self.callbacks = [callback for callback in self.callbacks if callback is not kind and not isinstance(callback, kind)]
@@ -174,13 +178,19 @@ def test_trainer_writes_the_lines_instead_of_its_dictionaries(terminal, monkeypa
 
     monkeypatch.setattr(progress.sys, "stderr", types.SimpleNamespace(isatty=lambda: terminal))
     for printer in (ProgressCallback(), PrinterCallback()):
-        trainer = FakeTrainer([DefaultFlowCallback(), printer])
+        trainer = FakeTrainer([DefaultFlowCallback(), printer], eval_dataset=list(range(6)))
         progress.follow(trainer, ("exact_match",))
         kinds = [type(callback) for callback in trainer.callbacks]
         assert kinds == [DefaultFlowCallback] + ([progress.Bars] if terminal else []) + [progress.Epochs]
         assert trainer.callbacks[-1].shown == ("exact_match",)
+        # The table says how many examples the validation set has
+        assert trainer.callbacks[-1].validation == 6
         # Without the bars, the step of the training is written from time to time
         assert trainer.callbacks[-1].steps == (0 if terminal else progress.STEPS) and progress.STEPS == 500
+    # A Trainer that is given no validation set: the number of its examples is not said
+    trainer = FakeTrainer([DefaultFlowCallback()])
+    progress.follow(trainer)
+    assert trainer.callbacks[-1].validation is None
     # The bars are the ones of the Trainer, which write nothing of what it logs above them
     assert issubclass(progress.Bars, ProgressCallback)
     bars, written = progress.Bars(), []
@@ -295,7 +305,9 @@ def test_run_shows_a_line_for_its_epoch_then_the_scores_of_its_test_set(task, ru
     kind = registry.kind_of(task.name)
 
     assert f"Training: 12 examples, 1 epochs, {state['max_steps']} steps" in printed
-    header = next(line for line in printed if line.startswith(" epoch  train loss  valid. loss"))
+    header = next(line for line in printed if line.startswith(" epoch  train loss    loss"))
+    # The scores of the table are the ones of the validation set, which has 6 examples: the line above their columns says it
+    assert printed[printed.index(header) - 1] == "                    validation set (6 examples)"
     titles = [title.strip() for title in header.split("  ") if title.strip()][3:]
     computed = [name[len("eval_"):] for name in evaluation if name.startswith("eval_") and name not in progress.NOT_SCORES]
     assert titles == [display.title(name) for name in (kind.validation or computed)] and titles
@@ -322,7 +334,7 @@ def test_scores_of_the_questions_are_computed_on_the_validation_set(task_name, r
     """A task of questions shows the scores that its run has on the test set, at each epoch: the model that is kept is still chosen by the accuracy."""
     run = run_recipe(task_name, tiny_bert, "--epochs", "3")
     result, printed = run.result, run.log.splitlines()
-    header = " epoch  train loss  valid. loss  hamming score  exact match"
+    header = " epoch  train loss    loss  hamming score  exact match"
     rows = printed[printed.index(header) + 1:printed.index(header) + 4]
     evaluations = [entry for entry in result["trainer_state"]["log_history"] if "eval_loss" in entry][:3]
     assert [row.split()[:5] for row in rows] == [

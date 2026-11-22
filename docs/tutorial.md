@@ -43,12 +43,13 @@ Configuration: recipes/quaero/yaml/ner.yaml, then config.yaml, then the command 
 ...
 Training: 833 examples, 5 epochs, 265 steps
 
- epoch  train loss  valid. loss  precision  recall      f1  accuracy  macro f1
-     1      0.8822       0.6114     0.5017  0.5131  0.5074    0.8210    0.3029  *
-     2      0.4207       0.5852     0.5702  0.5167  0.5421    0.8358    0.3739  *
-     3      0.2199       0.6400     0.5377  0.5581  0.5477    0.8364    0.4244  *
-     4      0.1007       0.6976     0.5424  0.5665  0.5542    0.8396    0.4365  *
-     5      0.0440       0.7527     0.5379  0.5754  0.5560    0.8426    0.4415  *
+                    validation set (832 examples)
+ epoch  train loss    loss  precision  recall      f1  accuracy  macro f1
+     1      0.8822  0.6114     0.5017  0.5131  0.5074    0.8210    0.3029  *
+     2      0.4207  0.5852     0.5702  0.5167  0.5421    0.8358    0.3739  *
+     3      0.2199  0.6400     0.5377  0.5581  0.5477    0.8364    0.4244  *
+     4      0.1007  0.6976     0.5424  0.5665  0.5542    0.8396    0.4365  *
+     5      0.0440  0.7527     0.5379  0.5754  0.5560    0.8426    0.4415  *
 
 * The model of epoch 5 is kept: accuracy 0.8426 on the validation set.
 ...
@@ -61,7 +62,7 @@ Results: runs/quaero-ner_medline/DrBenchmark-quaero-ner_medline-988fab3d3f682c77
 
 The run first says where its values come from: the YAML file of its task, then `config.yaml`, whose values are the ones of every task, then the options of its command line, which the command gives it. Each one takes the place of the values before it: `--epochs 5` is here instead of the 15 epochs of the YAML file.
 
-The model is trained on the training set, and evaluated on the validation set after each epoch: each line of the table is an epoch, with the loss of the training, then the loss and the scores of the validation set. A star marks an epoch whose model is the best one so far, by the score that chooses the model of the task: the accuracy for this one. The best one is the model of the run: it is evaluated on the test set, whose scores come last, and kept. The run writes:
+The model is trained on the training set, and evaluated on the validation set after each epoch: each line of the table is an epoch, with the loss of the training, then the loss and the scores of the validation set, under the title that names it. A star marks an epoch whose model is the best one so far, by the score that chooses the model of the task: the accuracy for this one. The best one is the model of the run: it is evaluated on the test set, whose scores come last, and kept. The run writes:
 
 - its results, `runs/quaero-ner_medline/DrBenchmark-quaero-ner_medline-988fab3d3f682c77.json`: its scores and its predictions on the test set, its hyper-parameters and the versions that computed it;
 - its model, `models/fine_tuned/quaero-ner_medline/DrBenchmark-quaero-ner_medline-988fab3d3f682c77/`.

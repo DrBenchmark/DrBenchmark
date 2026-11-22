@@ -4,15 +4,17 @@ The Trainer of transformers prints what it logs as it is: a dictionary for each 
 the durations of the evaluation among its scores, and another one for the loss of the training.
 A run shows a table instead, with one line for each epoch:
 
-     epoch  train loss  valid. loss  hamming score  exact match
-         1      3.1269       2.6726         0.2990       0.1314  *
-         2      2.9431       2.6581         0.3012       0.1378  *
-         3      2.8012       2.6776         0.2954       0.1282
+                        validation set (312 examples)
+     epoch  train loss    loss  hamming score  exact match
+         1      3.1269  2.6726         0.2990       0.1314  *
+         2      2.9431  2.6581         0.3012       0.1378  *
+         3      2.8012  2.6776         0.2954       0.1282
 
-A star marks an epoch whose model is the one that the run keeps so far: the one that the score of
-`metric_for_best_model` chooses, as the Trainer does. The scores are the ones that the training
-computes on the validation set: the ones of the kind of the task when it names some
-(`metrics.registry`), or all of them.
+The loss of the training is the one of the epoch. What follows it is computed on the validation
+set, at the end of the epoch, which the title above these columns says: its loss, then its scores.
+The scores are the ones of the kind of the task when it names some (`metrics.registry`), or all the
+ones that the training computes. A star marks an epoch whose model is the one that the run keeps so
+far: the one that the score of `metric_for_best_model` chooses, as the Trainer does.
 
 Nothing that is computed changes: the lines are written from what the Trainer logs. Where no
 progress bar is drawn, in the log of a job, the step of the training is written from time to time.
@@ -47,12 +49,14 @@ class Epochs(TrainerCallback):
         shown: the names of the scores to show, in their order: every score that the training computes when none is named.
         write: what prints a line.
         steps: the step of the training is written every `steps` steps, between the lines of two epochs: never when it is 0.
+        validation: the number of examples of the validation set, which the table says when it is known.
     """
 
-    def __init__(self, shown=(), write=write, steps=0):
+    def __init__(self, shown=(), write=write, steps=0, validation=None):
         self.shown = tuple(shown)
         self.write = write
         self.steps = steps
+        self.validation = validation
         # The loss of the training that was logged last: the one of the epoch that ends, with `logging_strategy="epoch"`
         self.loss = None
         # The names of the scores of the table and the widths of its columns, once the first evaluation gave them
@@ -103,9 +107,12 @@ class Epochs(TrainerCallback):
         if self.names is None:
             computed = [name[len("eval_"):] for name in metrics if name.startswith("eval_") and name not in NOT_SCORES]
             self.names = [name for name in self.shown if name in computed] or computed
-            titles = ["epoch", "train loss", "valid. loss"] + [title(name) for name in self.names]
+            titles = ["epoch", "train loss", "loss"] + [title(name) for name in self.names]
             self.widths = [max(len(text), 6) for text in titles]
             self.write("")
+            # What follows the loss of the training is computed on the validation set: a title says it above these columns
+            examples = f" ({self.validation} examples)" if self.validation is not None else ""
+            self.write(" " * (sum(self.widths[:2]) + 4) + f"validation set{examples}")
             self.write(row(titles, self.widths))
         epoch = metrics.get("epoch", state.epoch)
         cells = [epoch_number(epoch), number(self.loss), number(metrics.get("eval_loss"))] + [number(metrics.get(f"eval_{name}")) for name in self.names]
@@ -136,4 +143,9 @@ def follow(trainer, shown=()):
     on_a_terminal = sys.stderr.isatty()
     if on_a_terminal:
         trainer.add_callback(Bars())
-    trainer.add_callback(Epochs(shown, steps=0 if on_a_terminal else STEPS))
+    try:
+        validation = len(trainer.eval_dataset)
+    except TypeError:
+        # A training that is given no validation set, or one whose size is not known
+        validation = None
+    trainer.add_callback(Epochs(shown, steps=0 if on_a_terminal else STEPS, validation=validation))
