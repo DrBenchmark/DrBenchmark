@@ -359,6 +359,8 @@ def test_run_shows_a_line_for_its_epoch_then_the_scores_of_its_test_set(task, ru
     assert f"* The model of epoch 1 is kept: {display.title(chosen_by)} {display.number(result['validation']['score'])} on the validation set." in printed
     # What the Trainer logs is not printed as it is
     assert "{'eval_" not in run.log and "'train_runtime'" not in run.log and "{'loss'" not in run.log
+    # Nor a message for each step of the run, which the lines of the run already say
+    assert "*****" not in run.log and "Starting Training" not in run.log and "Starting Evaluation" not in run.log and "Save the best model" not in run.log
 
     # The scores that are kept of the run, and where its results are
     examples = len(result["predictions"]["real_labels"])

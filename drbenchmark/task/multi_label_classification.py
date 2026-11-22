@@ -10,8 +10,6 @@ The datasets give the labels of an example in the column `specialities`, and as 
 of 0 and 1 in the column `specialities_one_hot`.
 """
 
-import logging
-
 import torch
 import numpy as np
 from transformers import AutoTokenizer, AutoModelForSequenceClassification
@@ -109,8 +107,6 @@ class Task(base.Task):
         trainer = training.create_trainer(model, training_args, dataset_train, dataset_val, tokenizer, compute_metrics)
 
         training.train(run, trainer)
-
-        logging.info("***** Starting Evaluation *****")
 
         predictions, labels, _ = trainer.predict(dataset_test)
 

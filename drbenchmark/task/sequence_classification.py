@@ -6,8 +6,6 @@
 
 """Fine-tuning for the multi-class classification tasks: one label per example."""
 
-import logging
-
 import numpy as np
 from transformers import AutoTokenizer, AutoModelForSequenceClassification
 
@@ -109,7 +107,6 @@ class Task(base.Task):
 
         training.train(run, trainer)
 
-        logging.info("***** Starting Evaluation *****")
         predictions, labels, _ = trainer.predict(dataset_test)
         predictions = np.argmax(predictions, axis=1)
 

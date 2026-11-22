@@ -237,8 +237,6 @@ class Task(base.Task):
 
         training.train(run, trainer)
 
-        logging.info("***** Starting Evaluation *****")
-
         predictions, labels, _ = trainer.predict(test_tokenized_datasets)
         predictions = np.argmax(predictions, axis=2)
 

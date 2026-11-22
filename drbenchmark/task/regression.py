@@ -6,8 +6,6 @@
 
 """Fine-tuning for the semantic textual similarity tasks: a score between 0 and 5 for a pair of sentences."""
 
-import logging
-
 import numpy as np
 from transformers import AutoTokenizer, AutoModelForSequenceClassification
 
@@ -91,7 +89,6 @@ class Task(base.Task):
 
         training.train(run, trainer)
 
-        logging.info("***** Starting Evaluation *****")
         _predictions, _labels, _ = trainer.predict(dataset_test)
         _predictions = _predictions.reshape(-1)
 

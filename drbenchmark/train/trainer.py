@@ -230,7 +230,6 @@ def train(run, trainer):
     `distributed`. This function is then what each of them does, and what the run does with
     what they leave.
     """
-    logging.info("***** Starting Training *****")
     kind = scores_registry.kind_of(run.args.task or "")
     progress.follow(trainer, kind.validation if kind is not None else ())
     if distributed.processes(run.args) > 1 and not distributed.is_worker():
@@ -244,7 +243,6 @@ def train(run, trainer):
         trainer.train()
         trainer.evaluate()
 
-        logging.info("***** Save the best model *****")
         trainer.save_model(run.model_path)
         run.hardware = hardware(run, trainer)
         if distributed.is_worker():
