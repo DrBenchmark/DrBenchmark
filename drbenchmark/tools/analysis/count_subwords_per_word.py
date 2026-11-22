@@ -2,6 +2,9 @@
 
 The number of tokens per word of every example of the test sets is written in
 `reports/tokens.json`. Its averages are printed as the rows of a LaTeX table.
+
+The words are split as the tasks that label words give them to the tokenizer: as in the sentence
+that they make, see `drbenchmark.task.token_classification`.
 """
 
 import os
@@ -12,6 +15,7 @@ from transformers import AutoTokenizer
 
 from ...corpus.store import load_for_tool
 from ...model.store import local_model, models_to_evaluate, short_name
+from ...task.token_classification import reads_the_space_before_a_word, with_their_spaces
 from ... import paths
 
 # The datasets: "model" is their name on the HuggingFace Hub
@@ -45,6 +49,14 @@ tasks = [
     {"model": "DrBenchmark/CAS", "subset": "ner_spec"},
     {"model": "DrBenchmark/CAS", "subset": "cls"},
 ]
+
+
+def sub_tokens(tokenizer, words):
+    """The sub-tokens of the words of a sentence, with the tokens that the tokenizer adds: the words are split as in the sentence that they make."""
+    words = list(words)
+    if reads_the_space_before_a_word(tokenizer):
+        words = with_their_spaces(words)
+    return tokenizer(words, is_split_into_words=True)["input_ids"]
 
 
 def arguments():
@@ -89,7 +101,7 @@ def main():
                     if len(e["tokens"]) == 0:
                         nbr_tokens = 0
                     else:
-                        output = tokenizer(list(e["tokens"]), is_split_into_words=True)["input_ids"]
+                        output = sub_tokens(tokenizer, e["tokens"])
                         nbr_tokens = float(len(output) / len(e["tokens"]))
                         # print(float(len(output)))
                         # print(len(e["tokens"]))
@@ -97,62 +109,62 @@ def main():
                 if task["model"].lower().find("frenchmedmcqa") != -1:
                     text = f"{e['question']} {tokenizer.sep_token} " + f" {tokenizer.sep_token} ".join([e[f"answer_{letter}"] for letter in ["a", "b", "c", "d", "e"]])
                     tokens = text.split(" ")
-                    output = tokenizer(list(tokens), is_split_into_words=True)["input_ids"]
+                    output = sub_tokens(tokenizer, tokens)
                     nbr_tokens = float(len(output) / len(tokens))
 
                 if task["model"].lower().find("morfitt") != -1:
                     tokens = e['abstract'].split(" ")
-                    output = tokenizer(list(tokens), is_split_into_words=True)["input_ids"]
+                    output = sub_tokens(tokenizer, tokens)
                     nbr_tokens = float(len(output) / len(tokens))
 
                 if task["model"].lower().find("deft") != -1 and task["subset"] == "task_1":
                     text = f"{tokenizer.cls_token} {e['source']} {tokenizer.sep_token}  {e['cible']} {tokenizer.eos_token}"
                     tokens = text.split(" ")
-                    output = tokenizer(list(tokens), is_split_into_words=True)["input_ids"]
+                    output = sub_tokens(tokenizer, tokens)
                     nbr_tokens = float(len(output) / len(tokens))
 
                 if task["model"].lower().find("deft") != -1 and task["subset"] == "task_2":
                     text = f"{e['source']} {tokenizer.sep_token} (1) {e['cible_1']} {tokenizer.sep_token} (2) {e['cible_2']} {tokenizer.sep_token} (3) {e['cible_3']}"
                     tokens = text.split(" ")
-                    output = tokenizer(list(tokens), is_split_into_words=True)["input_ids"]
+                    output = sub_tokens(tokenizer, tokens)
                     nbr_tokens = float(len(output) / len(tokens))
 
                 if task["model"].lower().find("clister") != -1:
                     text = f"{e['text_1']} {tokenizer.sep_token} {e['text_2']}"
                     tokens = text.split(" ")
-                    output = tokenizer(list(tokens), is_split_into_words=True)["input_ids"]
+                    output = sub_tokens(tokenizer, tokens)
                     nbr_tokens = float(len(output) / len(tokens))
 
                 if task["model"].lower().find("diamed") != -1:
                     text = f"{e['clinical_case']}"
                     tokens = text.split(" ")
-                    output = tokenizer(list(tokens), is_split_into_words=True)["input_ids"]
+                    output = sub_tokens(tokenizer, tokens)
                     nbr_tokens = float(len(output) / len(tokens))
 
                 if task["model"].lower().find("pxcorpus") != -1:
                     tokens = e['tokens']
-                    output = tokenizer(list(tokens), is_split_into_words=True)["input_ids"]
+                    output = sub_tokens(tokenizer, tokens)
                     nbr_tokens = float(len(output) / len(tokens))
 
                 if task["model"].lower().find("deft2019") != -1:
                     tokens = e['tokens']
                     if len(tokens) <= 0:
                         continue
-                    output = tokenizer(list(tokens), is_split_into_words=True)["input_ids"]
+                    output = sub_tokens(tokenizer, tokens)
                     nbr_tokens = float(len(output) / len(tokens))
 
                 if task["model"].lower().find("deft2021") != -1 and task["subset"] == "ner":
                     tokens = e['tokens']
                     if len(tokens) <= 0:
                         continue
-                    output = tokenizer(list(tokens), is_split_into_words=True)["input_ids"]
+                    output = sub_tokens(tokenizer, tokens)
                     nbr_tokens = float(len(output) / len(tokens))
 
                 if task["model"].lower().find("deft2021") != -1 and task["subset"] == "cls":
                     tokens = e['text'].split(" ")
                     if len(tokens) <= 0:
                         continue
-                    output = tokenizer(list(tokens), is_split_into_words=True)["input_ids"]
+                    output = sub_tokens(tokenizer, tokens)
                     nbr_tokens = float(len(output) / len(tokens))
 
                 matrix_avg_tokens_per_word[t_key][m].append(nbr_tokens)

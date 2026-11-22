@@ -6,6 +6,7 @@
 
 """Fine-tuning for the token classification tasks: part-of-speech tagging and named-entity recognition."""
 
+import json
 import logging
 
 import numpy as np
@@ -27,6 +28,33 @@ def word_by_word(model_name):
     The tokenizer of FlauBERT does not say which word a sub-token comes from.
     """
     return "flaubert" in model_name.lower()
+
+
+def reads_the_space_before_a_word(tokenizer):
+    """Whether a tokenizer writes the space that is before a word in the first sub-token of this word, without adding one itself.
+
+    A byte-level tokenizer, as the one of GPT-2, does: the ones of ModernBERT and of EuroBERT are
+    such tokenizers. In a text, `patient` after a space is the token `Ġpatient`. Given alone, it
+    is `patient`: another token, or several, which the model seldom read in this place when it was
+    pre-trained. The other tokenizers split a word that is given alone as they split it in a text.
+    """
+    pre_tokenizer = getattr(getattr(tokenizer, "backend_tokenizer", None), "pre_tokenizer", None)
+    if pre_tokenizer is None:
+        # A tokenizer that is written in Python, or one that splits nothing before its model
+        return False
+    try:
+        state = json.loads(pre_tokenizer.__getstate__())
+    except Exception:
+        # A pre-tokenizer of one's own, which does not describe itself
+        return False
+    parts = (state.get("pretokenizers") or []) if state.get("type") == "Sequence" else [state]
+    return any(part.get("type") == "ByteLevel" and not part.get("add_prefix_space") for part in parts)
+
+
+def with_their_spaces(words):
+    """The words of a sentence, each one but the first with the space that is before it in the text that they make."""
+    words = list(words)
+    return words[:1] + [" " + word if word else word for word in words[1:]]
 
 
 def tokenize(tokenizer, sentences, max_length, model_name):
@@ -63,7 +91,11 @@ def tokenize(tokenizer, sentences, max_length, model_name):
 
         return {"input_ids": input_ids}, word_ids
 
-    tokenized_inputs = tokenizer(list(sentences), truncation=True, max_length=max_length, padding="do_not_pad", is_split_into_words=True)
+    sentences = list(sentences)
+    if reads_the_space_before_a_word(tokenizer):
+        # The words are split as in the sentence that they make, where a space is before each of them but the first one
+        sentences = [with_their_spaces(words) for words in sentences]
+    tokenized_inputs = tokenizer(sentences, truncation=True, max_length=max_length, padding="do_not_pad", is_split_into_words=True)
     return tokenized_inputs, [tokenized_inputs.word_ids(batch_index=i) for i in range(len(tokenized_inputs["input_ids"]))]
 
 

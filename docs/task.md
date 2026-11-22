@@ -21,6 +21,8 @@ A task of the benchmark is a Python script and a YAML file in the recipe of its 
 | Several labels for a text            | `multi_label_classification`                          |
 | A similarity score for two sentences | `regression`                                          |
 
+**The words of a sentence are split as in the sentence.** A task that labels words gives the words of a sentence to the tokenizer, which says the word of each sub-token. Most tokenizers split a word that is given alone as they split it in a text. A byte-level one, as the ones of ModernBERT and of EuroBERT, writes the space that is before a word in the first sub-token of this word, `Ġpatient`, and splits `patient` alone otherwise: each word but the first one is given with its space, and the sub-tokens are the ones of the sentence that the words make. The tokenizer of FlauBERT does not say the word of a sub-token: it is given the words one by one.
+
 `base` has what a task is for the package (`Task`): how an example is given to a model (`encode`), how its output is read (`decode`), what a model should predict for an annotated example (`reference`), and its scores (`metrics`).
 
 [adding_a_task.md](./adding_a_task.md) adds a task in seven steps, from a template recipe. The scores of each kind of task are in [metrics.md](./metrics.md).

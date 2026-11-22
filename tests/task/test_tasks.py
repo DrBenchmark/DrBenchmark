@@ -9,6 +9,7 @@ import sys
 
 import pytest
 
+import conftest
 import synthetic
 from helpers import ALL_TASKS, Task, load_module
 
@@ -148,6 +149,54 @@ def test_words_are_tokenized_one_by_one_for_flaubert(token_classification, tiny_
     inputs, word_ids = token_classification.tokenize(bert_tokenizer, [["douleur", "thoracique"], ["toux"]], 512, str(tiny_bert))
     assert word_ids == [[None, 0, 1, 1, None], [None, 0, None]]
     assert set(inputs) == {"input_ids", "token_type_ids", "attention_mask"}
+
+
+@pytest.mark.parametrize("after_a_split", [False, True], ids=["as ModernBERT", "as EuroBERT"])
+def test_words_are_split_as_in_their_sentence_by_a_byte_level_tokenizer(after_a_split, token_classification):
+    """For such a tokenizer, `patient` after a space is the token `Ġpatient`, and `patient` alone is another thing: the words are given with their spaces."""
+    tokenizer = conftest.byte_level_tokenizer(after_a_split=after_a_split)
+    words = ["le", "patient", "présente", "une", "douleur", "thoracique", "."]
+    assert token_classification.reads_the_space_before_a_word(tokenizer)
+
+    inputs, word_ids = token_classification.tokenize(tokenizer, [words, ["toux"]], 512, "some/model")
+    in_the_text = tokenizer(" ".join(words))
+    assert inputs["input_ids"][0] == in_the_text["input_ids"] and inputs["attention_mask"][0] == in_the_text["attention_mask"]
+    # A word after a space is one token. The first word of a text has none before it, and the full stop is not a word of the vocabulary
+    assert tokenizer.convert_ids_to_tokens(inputs["input_ids"][0]) == [
+        "[CLS]", "l", "e", "Ġpatient", "ĠprÃ©sente", "Ġune", "Ġdouleur", "Ġthoracique", "Ġ", ".", "[SEP]"]
+    assert word_ids == [[None, 0, 0, 1, 2, 3, 4, 5, 6, 6, None], [None, 0, 0, 0, 0, None]]
+    # Given as they are, the words would be split into their letters: what the model seldom read
+    alone = tokenizer([words], is_split_into_words=True)["input_ids"][0]
+    assert len(alone) == 2 + sum(len(word.encode("utf-8")) for word in words) and alone != inputs["input_ids"][0]
+
+    # What the command that predicts gives to the model is built in the same way, and a sentence that is too long loses its last words
+    task = task_of("cas-pos")
+    encoded = task.encode({"tokens": words}, tokenizer, 512, "some/model")
+    assert (encoded["inputs"]["input_ids"], encoded["word_ids"], encoded["words"]) == (inputs["input_ids"][0], word_ids[0], 7)
+    assert token_classification.tokenize(tokenizer, [words], 5, "some/model")[1] == [[None, 0, 0, 1, None]]
+    # A word that is empty stays empty: it has no sub-token
+    assert token_classification.with_their_spaces(["le", "", "patient"]) == ["le", "", " patient"]
+    assert token_classification.tokenize(tokenizer, [["le", "", "patient"]], 512, "some/model")[1] == [[None, 0, 0, 2, None]]
+    assert token_classification.with_their_spaces([]) == [] and token_classification.tokenize(tokenizer, [[]], 512, "some/model")[1] == [[None, None]]
+
+
+def test_words_are_given_as_they_are_to_the_other_tokenizers(token_classification, bert_tokenizer, tokenizer, tiny_bert, tiny_flaubert):
+    """A tokenizer that splits a word alone as in a text is given the words as they are: what a run of the models of the paper read does not change."""
+    from transformers import AutoTokenizer
+
+    words = ["le", "patient", "présente", "une", "douleur", "thoracique"]
+    # WordPiece, a sentencepiece model that writes `▁` before each word, a byte-level one that adds the space itself, and one that is written in Python
+    with_its_space = conftest.byte_level_tokenizer(add_prefix_space=True)
+    for other in (bert_tokenizer, tokenizer, with_its_space, AutoTokenizer.from_pretrained(tiny_flaubert)):
+        assert not token_classification.reads_the_space_before_a_word(other), type(other).__name__
+    for other in (bert_tokenizer, tokenizer, with_its_space):
+        inputs, word_ids = token_classification.tokenize(other, [words], 512, str(tiny_bert))
+        given_as_they_are = other([words], truncation=True, max_length=512, padding="do_not_pad", is_split_into_words=True)
+        assert dict(inputs) == dict(given_as_they_are) and word_ids == [given_as_they_are.word_ids(batch_index=0)]
+    # The one that adds the space itself writes it before the first word too
+    assert with_its_space.convert_ids_to_tokens(with_its_space([words], is_split_into_words=True)["input_ids"][0])[1:3] == ["Ġle", "Ġpatient"]
+    # A tokenizer without a state that can be read is one that is given the words as they are
+    assert not token_classification.reads_the_space_before_a_word(object())
 
 
 def test_labels_of_the_sub_tokens(token_classification):

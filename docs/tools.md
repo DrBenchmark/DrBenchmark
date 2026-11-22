@@ -159,7 +159,7 @@ Compares the vocabularies of the tokenizers two by two: the percentage of tokens
 
 ### count-subwords-per-word
 
-Tokenizes the test set of each dataset with the tokenizer of each model, and writes the number of sub-word tokens per word of every example in `reports/tokens.json`. The averages are printed as the rows of a LaTeX table, one per dataset.
+Tokenizes the test set of each dataset with the tokenizer of each model, and writes the number of sub-word tokens per word of every example in `reports/tokens.json`. The words are split as in the sentence that they make, as the tasks that label words give them to a tokenizer: see [task.md](./task.md). The averages are printed as the rows of a LaTeX table, one per dataset.
 
 ### tokenize-biomedical-terms
 

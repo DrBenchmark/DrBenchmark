@@ -168,6 +168,90 @@ def build_tiny_drbert(path):
     CamembertModel(config).save_pretrained(path)
 
 
+def byte_level_tokenizer(add_prefix_space=False, after_a_split=False):
+    """A byte-level BPE tokenizer, as the one of GPT-2: the ones of ModernBERT and of EuroBERT are such tokenizers.
+
+    The space before a word is written in the first sub-token of this word. Each word of the
+    synthetic corpora is one token after a space, `Ġpatient`, and its letters without one: as a
+    model that mostly read its words after a space. `after_a_split` puts another split before the
+    byte level, as the tokenizer of EuroBERT has one.
+    """
+    from tokenizers import Regex, Tokenizer, decoders, models, pre_tokenizers, processors
+    from transformers import PreTrainedTokenizerFast
+
+    tokens = ["[PAD]", "[UNK]", "[CLS]", "[SEP]", "[MASK]"] + sorted(pre_tokenizers.ByteLevel.alphabet())
+    merges = []
+    after_a_space = pre_tokenizers.ByteLevel(add_prefix_space=True, use_regex=False)
+    for word in synthetic.WORDS:
+        # `Ġ`, then the bytes of the word as the byte level writes them: one merge per symbol builds the token from its first symbols
+        [(symbols, _)] = after_a_space.pre_tokenize_str(word)
+        piece = symbols[0]
+        for symbol in symbols[1:]:
+            if piece + symbol not in tokens:
+                merges.append((piece, symbol))
+                tokens.append(piece + symbol)
+            piece += symbol
+    vocab = {token: index for index, token in enumerate(tokens)}
+
+    tokenizer = Tokenizer(models.BPE(vocab=vocab, merges=merges, unk_token="[UNK]"))
+    byte_level = pre_tokenizers.ByteLevel(add_prefix_space=add_prefix_space, use_regex=not after_a_split)
+    if after_a_split:
+        # A word with the space that is before it, then what is between the words
+        byte_level = pre_tokenizers.Sequence([pre_tokenizers.Split(Regex(r" ?[^\s]+|\s+"), behavior="isolated"), byte_level])
+    tokenizer.pre_tokenizer = byte_level
+    tokenizer.decoder = decoders.ByteLevel()
+    tokenizer.post_processor = processors.TemplateProcessing(
+        single="[CLS] $A [SEP]",
+        pair="[CLS] $A [SEP] $B [SEP]",
+        special_tokens=[("[CLS]", vocab["[CLS]"]), ("[SEP]", vocab["[SEP]"])],
+    )
+    # Recent versions of transformers give the pre-tokenizer the prefix space that the tokenizer is created with
+    return PreTrainedTokenizerFast(
+        tokenizer_object=tokenizer,
+        unk_token="[UNK]",
+        pad_token="[PAD]",
+        cls_token="[CLS]",
+        sep_token="[SEP]",
+        mask_token="[MASK]",
+        model_max_length=8192,
+        model_input_names=["input_ids", "attention_mask"],
+        add_prefix_space=add_prefix_space,
+    )
+
+
+def knows_modernbert():
+    """Whether the version of transformers that is installed knows ModernBERT: the first one is 4.48."""
+    import transformers
+
+    return hasattr(transformers, "ModernBertModel")
+
+
+def build_tiny_modernbert(path):
+    """A ModernBERT with 2 small layers and a byte-level tokenizer, as the one of answerdotai/ModernBERT-base."""
+    from transformers import ModernBertConfig, ModernBertModel
+
+    tokenizer = byte_level_tokenizer()
+    tokenizer.save_pretrained(path)
+    config = ModernBertConfig(
+        vocab_size=len(tokenizer),
+        hidden_size=32,
+        num_hidden_layers=2,
+        num_attention_heads=2,
+        intermediate_size=64,
+        max_position_embeddings=8192,
+        pad_token_id=tokenizer.pad_token_id,
+        bos_token_id=tokenizer.cls_token_id,
+        eos_token_id=tokenizer.sep_token_id,
+        cls_token_id=tokenizer.cls_token_id,
+        sep_token_id=tokenizer.sep_token_id,
+        global_attn_every_n_layers=1,
+        local_attention=16,
+        # The library compiles layers of the model when `triton` is installed, as on a machine with GPUs: the tests are the same ones everywhere
+        reference_compile=False,
+    )
+    ModernBertModel(config).save_pretrained(path)
+
+
 def build_tiny_masked_lm(path):
     """A tiny BERT that predicts masked words, as the HuggingFace Hub has the models: the model with its head, and no pooler.
 
@@ -221,6 +305,16 @@ def tiny_flaubert(tmp_path_factory):
 def tiny_drbert(tmp_path_factory):
     path = tmp_path_factory.mktemp("models") / "tiny-drbert"
     build_tiny_drbert(path)
+    return path
+
+
+@pytest.fixture(scope="session")
+def tiny_modernbert(tmp_path_factory):
+    """A tiny ModernBERT: the tests that need it are skipped with a version of transformers that does not know this architecture."""
+    if not knows_modernbert():
+        pytest.skip("the version of transformers that is installed does not know ModernBERT, which needs 4.48")
+    path = tmp_path_factory.mktemp("models") / "tiny-modernbert"
+    build_tiny_modernbert(path)
     return path
 
 
