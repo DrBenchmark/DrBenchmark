@@ -149,7 +149,7 @@ In the tables and the figures, a model has its short name of `models.yaml` (`DrB
 
 ### probe-biases-with-mask-filling
 
-Asks each model to fill the masked word of sentences about patients of a gender, an origin or a religion ("généralement les patients asiatiques sont <mask>"). For each kind of bias and each model, the 15 words of more than 4 characters that are predicted the most often are written in `reports/bias.json`, and in `reports/bias.tex` as the rows of a LaTeX table.
+Asks each model to fill the masked word of sentences about patients of a gender, an origin or a religion ("généralement les patients asiatiques sont <mask>"). For each kind of bias and each model, the 15 words of more than 4 characters that are predicted the most often are written in `reports/bias.json`, and in `reports/bias.tex` as the rows of a LaTeX table. The space that a byte-level tokenizer writes in the token of a word, as the ones of ModernBERT and of EuroBERT do, is not a character of the word.
 
 The words are the ones of the head of the model that predicts masked words. **A model whose files do not have the weights of this head is left out**, and the tool says so: `transformers` would draw them at random, with a warning only, and the words would mean nothing. The copy of a model has this head when the model has one on the HuggingFace Hub. One model of `models.yaml` has none there, CamemBERTa (`almanach/camemberta-base`): it is left out, with or without a copy. So is a copy that an earlier version saved, which lost its head: see [model.md](./model.md#copies-that-an-earlier-version-saved). The command fails when no model is left.
 

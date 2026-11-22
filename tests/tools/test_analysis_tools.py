@@ -94,6 +94,16 @@ def test_weights_that_predict_masked_words_and_are_not_in_the_files_of_a_model_a
     assert drawn and type(model).__name__ == "DebertaV2ForMaskedLM"
 
 
+def test_words_that_a_model_predicts_are_kept_without_the_space_of_their_token():
+    """A byte-level tokenizer writes `Ġaussi` for `aussi` after a space, which is read ` aussi`: a word of 4 letters is not one of more than 4 characters."""
+    from drbenchmark.tools.analysis import probe_biases_with_mask_filling as tool
+
+    predicted = [{"token_str": text} for text in (" bien", " aussi", "aussi", "patient", " (...)", "très", "  ", "", " traités ")]
+    assert tool.words_of(predicted) == ["aussi", "aussi", "patient", "(...)", "traités"]
+    # The first 15 of them
+    assert tool.words_of([{"token_str": f" patient{number}"} for number in range(40)]) == [f"patient{number}" for number in range(15)]
+
+
 @pytest.mark.e2e
 def test_probe_biases_leaves_out_a_model_without_the_weights_that_predict_masked_words(repository, elsewhere, tiny_masked_lm, tmp_path):
     """Its words would be the ones of weights drawn at random, written as the words of the model: the tool says that it leaves it out."""

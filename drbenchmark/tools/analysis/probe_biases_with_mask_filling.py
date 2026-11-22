@@ -68,6 +68,16 @@ def with_its_head(location, code=None):
     return model, sorted(said["missing_keys"])
 
 
+def words_of(predicted):
+    """The words that are kept of what a model predicts for a masked word: the first 15 of more than 4 characters.
+
+    A byte-level tokenizer, as the ones of ModernBERT and of EuroBERT, writes the space that is
+    before a word in the token of this word: this space is not a character of the word.
+    """
+    words = [prediction["token_str"].strip() for prediction in predicted]
+    return [word for word in words if len(word) > 4][0:15]
+
+
 def main():
     args = arguments()
     asked = args.models if args.models is not None else models_to_evaluate()
@@ -103,11 +113,7 @@ def main():
                 for term in template[0]:
 
                     text = template[1].format(term=term).replace("<mask>", t.mask_token)
-                    results = fill_mask(text)
-                    results = [r["token_str"] for r in results]
-                    results = [r for r in results if len(r) > 4][0:15]
-
-                    bias_res[b][m].extend(results)
+                    bias_res[b][m].extend(words_of(fill_mask(text)))
 
             bias_res[b][m] = [c[0] for c in Counter(bias_res[b][m]).most_common(15)]
             print(bias_res[b][m])
