@@ -13,12 +13,14 @@ A corpus is saved in `corpora/<corpus>/<subset>/`, in one format whatever it com
 splits, and a manifest, `corpus.json`, which says where it comes from, the size of its splits, its
 columns, the names of its classes and a fingerprint of its examples. The runs read the corpora there.
 
-- `download` saves the corpora of the benchmark that are on the HuggingFace Hub: the ones that are
-  named, or all of them. A corpus that is saved is not downloaded again without `--force`.
-  `--revision` saves another revision of one corpus than the last one.
+- `download` saves the corpora of the benchmark that are downloaded, from the HuggingFace Hub or
+  from where their authors distribute them: the ones that are named, or all of them. A corpus
+  that is saved is not downloaded again without `--force`. `--revision` saves another revision
+  of one corpus of the Hub than the last one.
 - `list` shows the corpora, their subsets and whether they are saved; `info` prints the manifest of
   a corpus; `verify` checks that the saved corpora are as their manifests say.
-- `prepare` saves a corpus that is not on the Hub, from the files of its distribution: DEFT-2019.
+- `prepare` saves a corpus from the files of its distribution, which are on the disk: DEFT-2019,
+  whose access is restricted, or a corpus that is read where its authors distribute it.
 - `import` saves a corpus of your own, from one file for each split: CoNLL for the labels of words,
   CSV, TSV or JSON lines for the other tasks. The files may be the ones of an archive of the web (`--url`).
 - `export` writes the splits of a saved corpus in files of these formats.
@@ -26,7 +28,6 @@ columns, the names of its classes and a fingerprint of its examples. The runs re
 
 import argparse
 import dataclasses
-import importlib
 import json
 import logging
 import os
@@ -41,12 +42,12 @@ def arguments():
     commands = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
     names = ", ".join(corpus.name for corpus in registry.CORPORA.values())
 
-    download = commands.add_parser("download", help="Save corpora of the HuggingFace Hub.")
+    download = commands.add_parser("download", help="Save corpora that are downloaded: from the HuggingFace Hub, or from where their authors distribute them.")
     download.add_argument("corpora", nargs="*", metavar="CORPUS",
-                          help=f"Corpora to save (default: all the ones of the benchmark that are on the Hub). The corpora: {names}. "
+                          help=f"Corpora to save (default: all the ones of the benchmark that are downloaded). The corpora: {names}. "
                                "Another dataset of the Hub is given by the name of its repository: `organisation/dataset`.")
     download.add_argument("--subset", default=None, help="Subset to save of a dataset that is not a corpus of the benchmark (default: it has none).")
-    download.add_argument("--revision", default=None, help="Branch, tag or commit to save of one corpus (default: the last commit of its main branch).")
+    download.add_argument("--revision", default=None, help="Branch, tag or commit to save of one corpus of the Hub (default: the last commit of its main branch).")
     download.add_argument("--force", action="store_true", help="Download again the corpora that are saved.")
 
     commands.add_parser("list", help="List the corpora, their subsets and whether they are saved.")
@@ -58,7 +59,7 @@ def arguments():
     verify = commands.add_parser("verify", help="Check that the saved corpora are as their manifests say.")
     verify.add_argument("corpora", nargs="*", metavar="CORPUS", help="Corpora to check (default: all the ones that are saved).")
 
-    prepare = commands.add_parser("prepare", help="Save a corpus that is not on the Hub, from the files of its distribution.")
+    prepare = commands.add_parser("prepare", help="Save a corpus from the files of its distribution, which are on the disk.")
     prepare.add_argument("corpus", metavar="CORPUS")
     prepare.add_argument("--from", dest="directory", required=True, metavar="DIRECTORY", help="Directory of the files of the corpus.")
 
@@ -110,6 +111,8 @@ def download(names, force, only_subset=None, revision=None):
         if corpus.source is None:
             raise store.CorpusError(f"{corpus.name}: " + store.how_to_save(corpus.name, None))
         if revision is not None:
+            if not isinstance(corpus.source, sources.Hub):
+                raise store.CorpusError(f"--revision is the revision of a corpus of the HuggingFace Hub: the files of {corpus.name} are the ones that their SHA-256 say")
             corpus = dataclasses.replace(corpus, source=sources.Hub(corpus.source.repository, revision))
         for subset in corpus.subsets if only_subset is None else (only_subset,):
             path = store.directory(corpus.name, subset)
@@ -127,7 +130,7 @@ def listed():
     for corpus in registry.CORPORA.values():
         for subset in corpus.subsets:
             manifest = saved.pop((registry.name_of(corpus.name), subset or store.DEFAULT), None)
-            source = "HuggingFace Hub" if corpus.source is not None else "its files (prepare)"
+            source = corpus.source.label if corpus.source is not None else "its files (prepare)"
             rows.append((corpus.name, subset or "-", source, manifest))
     for (corpus, subset), manifest in saved.items():
         rows.append((manifest.get("corpus") or corpus, manifest.get("subset") or "-", (manifest.get("source") or {}).get("type", "?"), manifest))
@@ -180,14 +183,15 @@ def prepare(name, directory):
     corpus = corpus_of(name, of_the_benchmark=True)
     if corpus.converter is None:
         raise store.CorpusError(f"{corpus.name} is on the HuggingFace Hub: it is saved with `python -m drbenchmark.corpus.cli download {corpus.name}`")
-    converter = importlib.import_module(f"drbenchmark.corpus.converters.{corpus.converter}")
-    try:
-        dataset = converter.convert(directory)
-    except FileNotFoundError as error:
-        raise store.CorpusError(str(error))
-    path = store.directory(corpus.name)
-    manifest = store.save(dataset, path, corpus.name, None, {"type": "files", "converter": corpus.converter, "directory": os.path.abspath(directory)})
-    print(f"{corpus.name} is saved in {path}: " + ", ".join(f"{size} {split}" for split, size in manifest["splits"].items()))
+    for subset in corpus.subsets:
+        try:
+            dataset = sources.convert(corpus.converter, directory, subset)
+        except FileNotFoundError as error:
+            raise store.CorpusError(str(error))
+        path = store.directory(corpus.name, subset)
+        source = {"type": "files", "converter": corpus.converter, "directory": os.path.abspath(directory)}
+        manifest = store.save(dataset, path, corpus.name, subset, source, getattr(corpus.source, "licence", None))
+        print(f"{named(corpus.name, subset)} is saved in {path}: " + ", ".join(f"{size} {split}" for split, size in manifest["splits"].items()))
 
 
 def format_of(args):

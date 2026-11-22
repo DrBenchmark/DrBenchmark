@@ -26,7 +26,7 @@ from drbenchmark.corpus.converters import deft2019
 SPLITS = ("train", "validation", "test")
 REVISION = "0123456789abcdef0123456789abcdef01234567"
 # The subsets of the corpora of the benchmark that are on the HuggingFace Hub
-ON_THE_HUB = [(corpus.name, subset) for corpus in registry.CORPORA.values() if corpus.source is not None for subset in corpus.subsets]
+ON_THE_HUB = [(corpus.name, subset) for corpus in registry.CORPORA.values() if isinstance(corpus.source, sources.Hub) for subset in corpus.subsets]
 
 
 def small_corpus(labels=("first", "second"), sizes=(4, 2, 2)):
@@ -618,6 +618,50 @@ def test_archive_does_not_write_out_of_its_directory(tmp_path):
     assert not list(tmp_path.parent.glob("escaped.csv")) and not list(tmp_path.glob("escaped.csv"))
 
 
+def distribution_archive(directory):
+    """A small corpus as its authors would distribute it on the web, in an archive: its address and its SHA-256.
+
+    It is laid out as the distribution of DEFT-2019, which a converter of the package reads.
+    """
+    brat_corpus(directory / "packed")
+    archive = shutil.make_archive(str(directory / "distribution"), "zip", directory / "packed")
+    return "file://" + archive, hashlib.sha256(open(archive, "rb").read()).hexdigest()
+
+
+def test_files_of_the_web_are_made_a_corpus_by_a_converter(tmp_path):
+    """A corpus that is read where its authors distribute it: its files are downloaded, checked, unpacked and read by a converter of the package."""
+    url, digest = distribution_archive(tmp_path)
+    source = sources.Web({None: {"distribution.zip": (url, digest)}}, "deft2019", "cc-by-4.0")
+    dataset = source.fetch(None)
+    assert {split: len(dataset[split]) for split in dataset} == {"train": 17, "validation": 8, "test": 7}
+    assert dataset["train"][0]["tokens"][:3] == ["Une", "femme", "de"]
+    assert source.describe() == ({"type": "web", "converter": "deft2019", "files": {"distribution.zip": {"url": url, "sha256": digest}}}, "cc-by-4.0")
+
+    # A file that is not the one which was read when the corpus was added is refused: the corpus is always made of the same files
+    with pytest.raises(sources.SourceError) as error:
+        sources.Web({None: {"distribution.zip": (url, "0" * 64)}}, "deft2019").fetch(None)
+    assert str(error.value) == f"{url} does not have the SHA-256 that is expected: {digest} instead of {'0' * 64}"
+    with pytest.raises(sources.SourceError, match="missing.zip cannot be downloaded: "):
+        sources.Web({None: {"distribution.zip": ("file://" + str(tmp_path / "missing.zip"), digest)}}, "deft2019").fetch(None)
+    not_an_archive = write(tmp_path / "text.zip", "some text")
+    with pytest.raises(sources.SourceError, match="text.zip is not an archive that can be unpacked: "):
+        sources.Web({None: {"text.zip": ("file://" + str(not_an_archive), hashlib.sha256(b"some text").hexdigest())}}, "deft2019").fetch(None)
+
+
+def test_files_of_a_subset_are_downloaded_under_their_names(tmp_path):
+    """Each subset has its files: the ones of the subset that is asked for are downloaded, in the directories that their names say."""
+    first, second = write(tmp_path / "source" / "a.json", "first"), write(tmp_path / "source" / "b.json", "second")
+    files = {"one": {"data/fr/train.json": ("file://" + str(first), hashlib.sha256(b"first").hexdigest())},
+             "two": {"test.json": ("file://" + str(second), hashlib.sha256(b"second").hexdigest())}}
+    source = sources.Web(files, "deft2019")
+    source.download("one", str(tmp_path / "downloaded"))
+    assert [str(path.relative_to(tmp_path / "downloaded")) for path in sorted((tmp_path / "downloaded").rglob("*")) if path.is_file()] == ["data/fr/train.json"]
+    assert (tmp_path / "downloaded" / "data" / "fr" / "train.json").read_text() == "first"
+    assert [sources.is_archive(name) for name in ("FRASIMED.zip", "corpus.tar.gz", "corpus.TGZ", "train.json", "train.parquet", "zip")] == [True, True, True, False, False, False]
+    # What is said of a source that was not read: nothing of a subset
+    assert source.describe() == ({"type": "web", "converter": "deft2019", "files": {}}, None)
+
+
 # ---------------------------------------------------------------------------------------------
 # The command: download, list, info, verify
 # ---------------------------------------------------------------------------------------------
@@ -793,6 +837,68 @@ def test_prepare_saves_a_corpus_from_the_files_of_its_distribution(corpus_comman
     assert refused(corpus_command, "prepare", "DEFT2019", "--from", tmp_path) == (
         f"{tmp_path}/distribution-corpus.txt does not exist: the directory of the corpus has distribution-corpus.txt and DEFT-cas-cliniques/")
     assert refused(corpus_command, "prepare", "Someone/Data", "--from", tmp_path).startswith("Someone/Data is not a corpus of the benchmark.")
+
+
+@pytest.fixture
+def web_corpus(tmp_path, monkeypatch):
+    """A corpus of the benchmark that is read where its authors distribute it: the address of its archive, and its SHA-256."""
+    url, digest = distribution_archive(tmp_path / "web")
+    source = sources.Web({None: {"distribution.zip": (url, digest)}}, "deft2019", "cc-by-4.0")
+    monkeypatch.setitem(registry.CORPORA, "webcorpus", registry.Corpus("WebCorpus", (None,), source, converter="deft2019"))
+    return url, digest
+
+
+def test_corpus_that_is_distributed_on_the_web_is_downloaded(corpus_command, repository, web_corpus, hub):
+    url, digest = web_corpus
+    path = repository / "corpora" / "webcorpus" / "default"
+    assert refused(store.load, "DrBenchmark/WebCorpus", None, None, True) == (
+        f"The corpus DrBenchmark/WebCorpus is not in {path}, where it is read.\n"
+        "Save it with `python -m drbenchmark.corpus.cli download WebCorpus`, on a machine that has access to the web.")
+    assert next(line for line in corpus_command("list").splitlines() if line.startswith("WebCorpus")).split() == ["WebCorpus", "-", "the", "web", "no", "-", "-", "-"]
+
+    corpus_command("download", "webcorpus")
+    manifest = read_json(path / "corpus.json")
+    assert manifest["source"] == {"type": "web", "converter": "deft2019", "files": {"distribution.zip": {"url": url, "sha256": digest}}}
+    assert (manifest["corpus"], manifest["subset"], manifest["licence"], manifest["splits"]) == ("WebCorpus", None, "cc-by-4.0", {"train": 17, "validation": 8, "test": 7})
+    assert next(line for line in corpus_command("list").splitlines() if line.startswith("WebCorpus")).split()[2:4] + [manifest["saved"]] == ["the", "web", manifest["saved"]]
+    # A run reads it there, without the network
+    assert len(store.load("DrBenchmark/WebCorpus", offline=True)["test"]) == 7
+    assert hub == []
+
+    # Its files are the ones that their SHA-256 say: it has no other revision
+    assert refused(corpus_command, "download", "WebCorpus", "--revision", "v1.0") == (
+        "--revision is the revision of a corpus of the HuggingFace Hub: the files of WebCorpus are the ones that their SHA-256 say")
+    # It is saved with the corpora of the Hub when no corpus is named, and by the first run that reads it with the network
+    shutil.rmtree(repository / "corpora" / "webcorpus")
+    corpus_command("download")
+    assert (path / "corpus.json").is_file() and len(hub) == len(ON_THE_HUB)
+    shutil.rmtree(repository / "corpora" / "webcorpus")
+    assert len(store.load("DrBenchmark/WebCorpus")["train"]) == 17 and store.is_saved(str(path))
+
+
+def test_prepare_saves_a_corpus_of_the_web_from_files_of_the_disk(corpus_command, repository, web_corpus, tmp_path, monkeypatch):
+    """Without the network, the files of the distribution are carried to the machine: the same converter reads them."""
+    distribution = brat_corpus(tmp_path / "files")
+    path = repository / "corpora" / "webcorpus"
+    assert corpus_command("prepare", "WebCorpus", "--from", distribution) == f"WebCorpus is saved in {path / 'default'}: 17 train, 8 validation, 7 test\n"
+    manifest = read_json(path / "default" / "corpus.json")
+    assert manifest["source"] == {"type": "files", "converter": "deft2019", "directory": str(distribution)} and manifest["licence"] == "cc-by-4.0"
+
+    # Each subset of a corpus that has several is saved
+    source = sources.Web({"one": {}, "two": {}}, "deft2019", "cc-by-4.0")
+    monkeypatch.setitem(registry.CORPORA, "webcorpus", registry.Corpus("WebCorpus", ("one", "two"), source, converter="deft2019"))
+    assert corpus_command("prepare", "WebCorpus", "--from", distribution).splitlines() == [
+        f"WebCorpus ({subset}) is saved in {path / subset}: 17 train, 8 validation, 7 test" for subset in ("one", "two")]
+    assert read_json(path / "two" / "corpus.json")["subset"] == "two"
+
+
+def test_corpus_of_the_web_is_added_with_its_files(monkeypatch):
+    """A line of the registry: the files of each subset, and the converter that has the name of the corpus."""
+    address = registry.file_of_the_hub("Someone/Data", "0123abc", "fr/train.json")
+    assert address == "https://huggingface.co/datasets/Someone/Data/resolve/0123abc/fr/train.json"
+    corpus = registry.on_the_web("MyData", {"fr": {"fr/train.json": (address, "0" * 64)}, "en": {}}, "cc-by-4.0")
+    assert (corpus.name, corpus.subsets, corpus.converter) == ("MyData", ("fr", "en"), "mydata")
+    assert (corpus.source.kind, corpus.source.converter, corpus.source.licence, corpus.source.files["fr"]) == ("web", "mydata", "cc-by-4.0", {"fr/train.json": (address, "0" * 64)})
 
 
 def conll_files(directory):

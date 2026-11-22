@@ -530,8 +530,8 @@ class Reader:
                     yield r["id"], r
 
 
-def convert(data_dir):
-    """The corpus, from the directory of its distribution: its three splits."""
+def convert(data_dir, subset=None):
+    """The corpus, from the directory of its distribution: its three splits. It has no subset."""
     for name in (DISTRIBUTION, ANNOTATIONS):
         if not os.path.exists(os.path.join(data_dir, name)):
             raise FileNotFoundError(f"{os.path.join(data_dir, name)} does not exist: the directory of the corpus has {DISTRIBUTION} and {ANNOTATIONS}/")

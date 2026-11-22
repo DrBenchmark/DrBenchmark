@@ -6,6 +6,7 @@ same format, which is the only one that the runs read: see `store`.
 """
 
 import hashlib
+import importlib
 import os
 import shutil
 import tarfile
@@ -15,6 +16,7 @@ import urllib.request
 from . import formats
 
 HUB = "on a machine that has access to the HuggingFace Hub"
+WEB = "on a machine that has access to the web"
 SPLITS = ("train", "validation", "test")
 
 
@@ -30,10 +32,40 @@ def sha256_of(path):
     return digest.hexdigest()
 
 
+def download(url, target):
+    """Write in a file what an address of the web gives."""
+    try:
+        with urllib.request.urlopen(url, timeout=20 * 60) as response, open(target, "wb") as f:
+            shutil.copyfileobj(response, f)
+    except OSError as error:
+        raise SourceError(f"{url} cannot be downloaded: {error}")
+    return target
+
+
+def is_archive(name):
+    """Whether the name of a file is the one of an archive that is unpacked: a zip or a tar archive."""
+    return name.lower().endswith(tuple(extension for _, extensions, _ in shutil.get_unpack_formats() for extension in extensions))
+
+
+def unpack(archive, directory, url):
+    """Unpack an archive of the web in a directory.
+
+    The archive is not trusted: a file of a tar archive is refused when it would be written out
+    of the directory, and a file of a zip archive is written in it whatever its name says.
+    """
+    try:
+        shutil.unpack_archive(archive, directory, **({"filter": "data"} if tarfile.is_tarfile(archive) else {}))
+    except (shutil.ReadError, ValueError, tarfile.TarError) as error:
+        raise SourceError(f"{url} is not an archive that can be unpacked: {error}")
+
+
 class Hub:
     """A dataset of the HuggingFace Hub: its repository, and a revision of it when one is asked for."""
 
     kind = "hub"
+    # What the list of the corpora says of the source, and where the corpus can be saved from it
+    label = "HuggingFace Hub"
+    reached = HUB
 
     def __init__(self, repository, revision=None):
         self.repository = repository
@@ -121,13 +153,7 @@ class Url(Files):
         self.downloaded = None
 
     def download(self, url, directory):
-        target = os.path.join(directory, os.path.basename(urllib.request.urlparse(url).path) or "downloaded")
-        try:
-            with urllib.request.urlopen(url, timeout=20 * 60) as response, open(target, "wb") as f:
-                shutil.copyfileobj(response, f)
-        except OSError as error:
-            raise SourceError(f"{url} cannot be downloaded: {error}")
-        return target
+        return download(url, os.path.join(directory, os.path.basename(urllib.request.urlparse(url).path) or "downloaded"))
 
     def examples(self):
         with tempfile.TemporaryDirectory(prefix="drbenchmark_") as directory:
@@ -138,11 +164,7 @@ class Url(Files):
                     raise SourceError(f"{self.url} does not have the SHA-256 that is expected: {found} instead of {self.sha256}")
                 self.downloaded = found
                 unpacked = os.path.join(directory, "unpacked")
-                try:
-                    # An archive of the web is not trusted: a file of a tar archive is refused when it would be written out of the directory
-                    shutil.unpack_archive(archive, unpacked, **({"filter": "data"} if tarfile.is_tarfile(archive) else {}))
-                except (shutil.ReadError, ValueError, tarfile.TarError) as error:
-                    raise SourceError(f"{self.url} is not an archive that can be unpacked: {error}")
+                unpack(archive, unpacked, self.url)
                 self.directory = unpacked
             else:
                 # One address for each split
@@ -153,3 +175,54 @@ class Url(Files):
 
     def describe(self):
         return {"type": self.kind, "url": self.url, "sha256": self.downloaded, "format": self.file_format, "files": self.described}, None
+
+
+def convert(converter, directory, subset=None):
+    """The corpus that a converter of the package makes of the files of a directory, for a subset: its three splits."""
+    return importlib.import_module(f".converters.{converter}", __package__).convert(directory, subset)
+
+
+class Web:
+    """The files that the authors of a corpus distribute on the web, which a converter of the package makes the corpus of.
+
+    A corpus of the benchmark that is not in its organisation of the HuggingFace Hub is read
+    where it is distributed: the repository of its authors, or an archive. Each file is an
+    address, with the SHA-256 that the file has to have: the corpus is always made of the
+    same files, and a file that changed where it is distributed is refused. An archive is
+    unpacked next to the other files. `converter` is the module of `converters` that reads
+    the directory of the files, and gives the three splits.
+    """
+
+    kind = "web"
+    label = "the web"
+    reached = WEB
+
+    def __init__(self, files, converter, licence=None):
+        # The files of each subset: {subset: {name of the file: (address, SHA-256)}}
+        self.files = files
+        self.converter = converter
+        self.licence = licence
+        self.fetched = None
+
+    def download(self, subset, directory):
+        """Download the files of a subset in a directory, under their names, and unpack the archives there."""
+        for name, (url, sha256) in self.files[subset].items():
+            target = os.path.join(directory, *name.split("/"))
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            download(url, target)
+            found = sha256_of(target)
+            if found != sha256:
+                raise SourceError(f"{url} does not have the SHA-256 that is expected: {found} instead of {sha256}")
+            if is_archive(name):
+                unpack(target, directory, url)
+
+    def fetch(self, subset):
+        with tempfile.TemporaryDirectory(prefix="drbenchmark_") as directory:
+            self.download(subset, directory)
+            self.fetched = subset
+            return convert(self.converter, directory, subset)
+
+    def describe(self):
+        """The converter, and the files of the subset that was read last, with their addresses and their SHA-256."""
+        files = {name: {"url": url, "sha256": sha256} for name, (url, sha256) in self.files.get(self.fetched, {}).items()}
+        return {"type": self.kind, "converter": self.converter, "files": files}, self.licence

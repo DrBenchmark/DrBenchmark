@@ -1,10 +1,10 @@
 # Corpora
 
-A corpus is a dataset with the three splits of a task, `train`, `validation` and `test`, or several of them: its subsets. The runs and the tools read every corpus in one format, where it is saved, whatever it comes from: the HuggingFace Hub, files that you have, or an archive of the web.
+A corpus is a dataset with the three splits of a task, `train`, `validation` and `test`, or several of them: its subsets. The runs and the tools read every corpus in one format, where it is saved, whatever it comes from: the HuggingFace Hub, the files that its authors distribute, files that you have, or an archive of the web.
 
 ```bash
 python -m drbenchmark.corpus.cli list                    # the corpora, their subsets and whether they are saved
-python -m drbenchmark.corpus.cli download                # save the corpora of the benchmark that are on the Hub
+python -m drbenchmark.corpus.cli download                # save the corpora of the benchmark that are downloaded
 python -m drbenchmark.corpus.cli download QUAERO CAS     # or some of them
 python -m drbenchmark.corpus.cli info QUAERO medline     # the manifest of a saved corpus
 python -m drbenchmark.corpus.cli verify                  # are the saved corpora as their manifests say?
@@ -33,6 +33,7 @@ A subset of a corpus is saved in `corpora/<corpus>/<subset>/`:
 ```
 
 - The source of a corpus of the Hub has the commit of its repository that was saved, and the licence is the one that the Hub gives.
+- The source of a corpus that is read where its authors distribute it has the address and the SHA-256 of each of its files, and the converter that read them: `{"type": "web", "converter": ..., "files": {...}}`. The licence is the one that its authors give.
 - `<corpus>` is the name of the dataset in lower case, without `DrBenchmark/`: `quaero`. The dataset of another organisation keeps its organisation, `someone__quaero`: it is not the corpus of the benchmark that has the same name.
 - `<subset>` is `default` for a corpus that has no subset. The only subset of MORFITT and of CLISTER, `source`, is the one that is meant when none is given.
 - The fingerprint is the SHA-256 of the examples of the three splits, in their order, with the names of their classes: it does not depend on the version of `datasets`. `verify` computes it again, and says which corpora are not as their manifests say.
@@ -43,13 +44,16 @@ A subset of a corpus is saved in `corpora/<corpus>/<subset>/`:
 | Source                         | How it is saved                                                                                         |
 |:-------------------------------|:--------------------------------------------------------------------------------------------------------|
 | The HuggingFace Hub            | `download`, or the first run that reads it when the network is used (`offline: False`, `--offline false`) |
+| Where its authors distribute it | `download`, or the first run that reads it when the network is used: its files are downloaded, checked and converted |
 | The files of its distribution  | `prepare DEFT2019 --from <directory>`: DEFT-2019, whose access is restricted ([its README](../recipes/deft2019/README.md)) |
 | Files of your own              | `import --name <name> --train ... --validation ... --test ...`                                           |
 | An archive of the web          | `import ... --url <address> --sha256 <digest>`: the files are then the ones of the archive               |
 
 With `offline: True` in `config.yaml`, the default value, nothing is downloaded: a corpus has to be saved already. A run is the same one with and without the network: it reads the same directory, and has the same name.
 
-`download` also saves a dataset of the Hub that is not a corpus of the benchmark, by the name of its repository: `download Someone/Dataset --subset fr`. `--revision` saves another revision of one corpus than the last one: a branch, a tag or a commit of its repository. The manifest says which commit was saved. `--force` downloads again a corpus that is saved.
+**A corpus that is read where its authors distribute it** is not in the organisation of the benchmark on the Hub: its files are in the repository of its authors, or in an archive. The list `CORPORA` has the address of each file and the SHA-256 that the file has to have: the corpus is always made of the same files, and a file that changed since is refused. A converter of the package, in [drbenchmark/corpus/converters/](../drbenchmark/corpus/converters/), makes the three splits of these files. On a machine without the network, the corpus is carried in its directory of `corpora/`, or made of its files with `prepare <corpus> --from <directory>`: the directory has the files under the names of `CORPORA`, with the archives unpacked.
+
+`download` also saves a dataset of the Hub that is not a corpus of the benchmark, by the name of its repository: `download Someone/Dataset --subset fr`. `--revision` saves another revision of one corpus of the Hub than the last one: a branch, a tag or a commit of its repository. The manifest says which commit was saved. `--force` downloads again a corpus that is saved.
 
 ## A corpus of your own
 
@@ -90,4 +94,4 @@ corpus = load_corpus("QUAERO", "medline")
 corpus["test"][0]
 ```
 
-The modules are in [drbenchmark/corpus/](../drbenchmark/corpus/): `registry` (the corpora of the benchmark), `sources` (where a corpus comes from), `store` (the format, and what reads and saves a corpus), `formats` (the files), `converters` (DEFT-2019) and `cli` (the command).
+The modules are in [drbenchmark/corpus/](../drbenchmark/corpus/): `registry` (the corpora of the benchmark), `sources` (where a corpus comes from), `store` (the format, and what reads and saves a corpus), `formats` (the files), `converters` (what reads the files of a corpus that is not in the organisation of the benchmark on the Hub) and `cli` (the command).

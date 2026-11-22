@@ -18,13 +18,28 @@ class Corpus:
     subsets: tuple
     # Where it comes from: None for a corpus that is prepared from files, with `python -m drbenchmark.corpus.cli prepare`
     source: object
-    # The module of `converters` that reads its files, for a corpus that is not on the HuggingFace Hub
+    # The module of `converters` that reads its files, for a corpus that is not in the organisation of the benchmark on the HuggingFace Hub
     converter: str = None
 
 
 def on_the_hub(name, *subsets):
     """A corpus of the benchmark that is on the HuggingFace Hub: `DrBenchmark/<name>`."""
     return Corpus(name, subsets or (None,), sources.Hub(f"{ORGANISATION}/{name}"))
+
+
+def on_the_web(name, files, licence):
+    """A corpus of the benchmark that is read where its authors distribute it.
+
+    `files` are the files of each of its subsets, {subset: {name: (address, SHA-256)}}, with
+    the subset None for a corpus that has none. The module of `converters` that has the name
+    of the corpus, in lower case, makes the corpus of these files.
+    """
+    return Corpus(name, tuple(files), sources.Web(files, name.lower(), licence), converter=name.lower())
+
+
+def file_of_the_hub(repository, revision, path):
+    """The address of a file of a dataset of the HuggingFace Hub, at one commit of its repository."""
+    return f"https://huggingface.co/datasets/{repository}/resolve/{revision}/{path}"
 
 
 CORPORA = {corpus.name.lower(): corpus for corpus in (

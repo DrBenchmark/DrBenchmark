@@ -9,8 +9,9 @@ that has no subset):
   or the files and their SHA-256), when it was saved, its licence when the source gives it, the
   size of its splits, its columns, the names of its classes, and a fingerprint of its examples.
 
-The runs and the tools only read this format: a corpus of the HuggingFace Hub is saved first,
-once, unless it is asked not to use the network.
+The runs and the tools only read this format: a corpus that is downloaded, from the HuggingFace
+Hub or from where its authors distribute it, is saved first, once, unless it is asked not to
+use the network.
 """
 
 import datetime
@@ -194,7 +195,7 @@ def how_to_save(dataset, subset):
                 f"`python -m drbenchmark.corpus.cli prepare {corpus.name} --from <directory>` (see the README of its recipe).")
     # A dataset of the Hub that is not a corpus of the benchmark is saved by the name of its repository
     of_the_subset = f" --subset {subset}" if subset and not registry.is_of_the_benchmark(dataset) else ""
-    return f"Save it with `python -m drbenchmark.corpus.cli download {corpus.name}{of_the_subset}`, {sources.HUB}."
+    return f"Save it with `python -m drbenchmark.corpus.cli download {corpus.name}{of_the_subset}`, {corpus.source.reached}."
 
 
 def saved_directory(dataset, subset=None, root=None):
