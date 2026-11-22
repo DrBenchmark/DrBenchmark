@@ -34,11 +34,12 @@ import subprocess
 import sys
 import tempfile
 
-from . import arguments as recipe_arguments, slurm
+from . import arguments as recipe_arguments, display, slurm
 from .. import dependencies, paths
 from ..model.store import ModelsFileError, model_of_short_name, models_to_evaluate
 from ..task.registry import TASKS, command
 from .run import ALREADY_COMPUTED, STATUS_FILE, get_run_path
+from .runs import shown_scores
 
 # Options of the recipes that are not options of the command: it sets the first four itself for each run, the
 # directories of the runs are the ones of the repository, and it decides what each run is computed on
@@ -138,7 +139,7 @@ def log_of(task, model, seed):
 
 
 def do_run(task, model, seed, options, gpu=None, log=None):
-    """Start the script of a run and wait for it: its exit code, and whether its results existed already.
+    """Start the script of a run and wait for it: its exit code, whether its results existed already, and the file of its results when it says it.
 
     The script is started in the current directory: a model that is given by a relative path is looked for there.
     `gpu` is the GPU that the run is given, and `log` the file that gets what it prints.
@@ -155,11 +156,12 @@ def do_run(task, model, seed, options, gpu=None, log=None):
         else:
             with open(log, 'w', encoding='utf-8') as output:
                 returncode = subprocess.call(run, env=environ, stdout=output, stderr=subprocess.STDOUT)
-        already_computed = False
+        already_computed, results = False, None
         if returncode == 0 and os.path.exists(status_file):
             with open(status_file, encoding='utf-8') as f:
-                already_computed = json.load(f)['status'] == ALREADY_COMPUTED
-    return returncode, already_computed
+                status = json.load(f)
+            already_computed, results = status['status'] == ALREADY_COMPUTED, status.get('results')
+    return returncode, already_computed, results
 
 
 def shown_model(model):
@@ -182,7 +184,7 @@ def named(runs, args):
 
 
 def one_after_the_other(runs, names, args, options):
-    """Do the runs in turn: [(exit code, already computed)]. `names` has what names each run in the messages."""
+    """Do the runs in turn: [(exit code, already computed, results)]. `names` has what names each run in the messages."""
     done = []
     for (task, model, iteration), name in zip(runs, names):
         # Each run has its own seed, always the same: the recipe names its results after its
@@ -200,7 +202,7 @@ def one_after_the_other(runs, names, args, options):
 
 
 def at_the_same_time(runs, names, args, options):
-    """Do the runs on the GPUs, one run on each GPU at a time: [(exit code, already computed)], in the order of the runs."""
+    """Do the runs on the GPUs, one run on each GPU at a time: [(exit code, already computed, results)], in the order of the runs."""
     free = queue.Queue()
     for gpu in visible_gpus(args.devices):
         free.put(gpu)
@@ -213,12 +215,12 @@ def at_the_same_time(runs, names, args, options):
         try:
             log = log_of(task, model, seed)
             logging.info(f'{name}, on the GPU {gpu}: {log}')
-            returncode, already_computed = do_run(task, model, seed, options, gpu, log)
+            returncode, already_computed, results = do_run(task, model, seed, options, gpu, log)
             if returncode != 0:
                 logging.error(f'Evaluation of {model} on {task} (run {iteration}) failed with exit code {returncode}: see {log}')
             else:
                 logging.info(f'{name}: {"already computed" if already_computed else "computed"}')
-            return returncode, already_computed
+            return returncode, already_computed, results
         finally:
             free.put(gpu)
 
@@ -229,6 +231,30 @@ def at_the_same_time(runs, names, args, options):
             logging.info('KeyboardInterrupt Exiting...')
             workers.shutdown(wait=False, cancel_futures=True)
             sys.exit(130)
+
+
+def scores_of(task, results):
+    """What a run got on its test set, from the file of its results, as the cell of a table: `-` when the file is not known, or cannot be read."""
+    try:
+        with open(results, encoding='utf-8') as f:
+            scores = shown_scores(task, json.load(f)['metrics'])
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return '-'
+    return ', '.join(f'{display.title(name)} {display.number(score)}' for name, score in scores.items()) or '-'
+
+
+def recap(runs, done, args):
+    """The lines of a table of the runs that the command did: what each of them did, and what it got on its test set.
+
+    `done` has, for each run, its exit code, whether it was already computed, and the file of its results.
+    """
+    shown = {model: shown_model(model) for model in dict.fromkeys(model for _, model, _ in runs)}
+    rows = [['task', 'model', 'seed', 'run', 'test set']]
+    for (task, model, iteration), (returncode, already_computed, results) in zip(runs, done):
+        did = f'failed (exit code {returncode})' if returncode != 0 else 'already computed' if already_computed else 'computed'
+        rows.append([task, shown[model], str(args.seed + iteration), did, scores_of(task, results) if returncode == 0 else '-'])
+    widths = [max(len(row[column]) for row in rows) for column in range(len(rows[0]))]
+    return ['  '.join(cell.ljust(width) for cell, width in zip(row, widths)).rstrip() for row in rows]
 
 
 def write_job_array(runs, args, options):
@@ -314,10 +340,15 @@ def main():
     done = at_the_same_time(runs, names, args, recipe_options) if several_at_once else one_after_the_other(runs, names, args, recipe_options)
 
     # Runs that did not end properly: (task, model, iteration, exit code)
-    failures = [(task, model, iteration, returncode) for (task, model, iteration), (returncode, _) in zip(runs, done) if returncode != 0]
+    failures = [(task, model, iteration, returncode) for (task, model, iteration), (returncode, *_) in zip(runs, done) if returncode != 0]
     # Runs whose results existed: the recipe did not compute them again
-    already_computed = sum(already for _, already in done)
+    already_computed = sum(already for _, already, _ in done)
     computed = len(runs) - already_computed - len(failures)
+    if len(runs) > 1:
+        # What each run got, in one table: with several runs, the scores of the first ones are far above
+        display.write('')
+        for line in recap(runs, done, args):
+            display.write(line)
     logging.info(f'{len(runs)} run(s): {computed} computed, {already_computed} already computed, {len(failures)} failed')
 
     # A failed run does not stop the other ones, but it must not go unnoticed

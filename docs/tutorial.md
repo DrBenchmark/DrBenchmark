@@ -100,8 +100,14 @@ This configuration was already computed (seed: 0, model: Dr-BERT/DrBERT-7GB).
 ...
 2026-11-22 14:39:41 INFO::Run 2 of 2: quaero-ner_medline, Dr-BERT/DrBERT-7GB, seed 1
 ...
+
+task                model               seed  run               test set
+quaero-ner_medline  Dr-BERT/DrBERT-7GB  0     already computed  overall f1 0.5664, overall accuracy 0.8424
+quaero-ner_medline  Dr-BERT/DrBERT-7GB  1     computed          overall f1 0.5623, overall accuracy 0.8410
 2026-11-22 14:40:54 INFO::2 run(s): 1 computed, 1 already computed, 0 failed
 ```
+
+With several runs, the command ends with a table of them: what each run did, and what it got on its test set.
 
 A benchmark that was interrupted is resumed in the same way: the same command only computes the runs that are missing. A run with other options, `--epochs 15` for instance, is another run, with its own results and its own model.
 

@@ -455,6 +455,57 @@ def test_models_file_of_the_repository_is_read(fake_repository, elsewhere):
         assert fake_repository.models() == MODELS_OF_THE_FILE, cwd
 
 
+def test_runs_that_were_done_are_the_lines_of_a_table(tmp_path):
+    """What each run did, and what it got on its test set, from the file of its results: the scores that are kept of its task."""
+    def results(name, written):
+        path = tmp_path / f"{name}.json"
+        path.write_text(written)
+        return str(path)
+
+    questions = {"hamming_score": 0.3227491961414791, "exact_match": 0.13987138263665594, "other": 1.0}
+    runs = [("frenchmedmcqa-mcqa", MODEL, 0), ("frenchmedmcqa-mcqa", MODEL, 1), ("cas-pos", "other/model", 0), ("cas-cls", MODEL, 0), ("cas-cls", MODEL, 1)]
+    done = [
+        (0, True, results("first", json.dumps({"metrics": questions}))),
+        (0, False, results("second", json.dumps({"metrics": {"hamming_score": 0.5, "exact_match": 0.25}}))),
+        # A run that failed, one that did not say where its results are, and one whose results cannot be read
+        (3, False, results("failed", json.dumps({"metrics": {"overall_f1": 0.5, "overall_accuracy": 0.5}}))),
+        (0, False, None),
+        (0, True, results("empty", "")),
+    ]
+    assert cli.recap(runs, done, argparse.Namespace(seed=4)) == [
+        "task                model             seed  run                   test set",
+        "frenchmedmcqa-mcqa  some org/a model  4     already computed      hamming score 0.3227, exact match 0.1399",
+        "frenchmedmcqa-mcqa  some org/a model  5     computed              hamming score 0.5000, exact match 0.2500",
+        "cas-pos             other/model       4     failed (exit code 3)  -",
+        "cas-cls             some org/a model  4     computed              -",
+        "cas-cls             some org/a model  5     already computed      -",
+    ]
+    # Scores that are not the ones of the kind of the task: the numbers that the results have
+    assert cli.scores_of("cas-pos", results("other", json.dumps({"metrics": {"accuracy": 0.5, "labels": ["a"]}}))) == "accuracy 0.5000"
+    assert cli.scores_of("cas-pos", results("none", json.dumps({"metrics": {}}))) == "-" and cli.scores_of("cas-pos", str(tmp_path / "nothing.json")) == "-"
+
+
+def test_command_ends_with_a_table_of_its_runs(fake_repository):
+    """With several runs, the scores of the first ones are far above: one line for each run, before the last message."""
+    fake_repository.create_scripts({"cas-pos": 0, "cas-cls": 3})
+    completed = fake_repository.run("--tasks", "cas-pos", "cas-cls", "--models", MODEL)
+    assert completed.returncode == 1
+    # The scripts of the test write no results: the table says what each run did
+    assert completed.stdout.splitlines()[-4:] == [
+        "",
+        "task     model             seed  run                   test set",
+        "cas-pos  some org/a model  0     computed              -",
+        "cas-cls  some org/a model  0     failed (exit code 3)  -",
+    ]
+    assert "INFO::2 run(s): 1 computed, 0 already computed, 1 failed" in completed.stderr
+    # One run has its scores just above: no table
+    completed = fake_repository.run("--tasks", "cas-pos", "--models", MODEL)
+    assert completed.returncode == 0 and "test set" not in completed.stdout and completed.stdout == "Training cas-pos with the seed 0\n"
+    # Nor has the job of a job array, which does one run
+    completed = fake_repository.run("--tasks", "cas-pos", "cas-cls", "--models", MODEL, "--job", "0")
+    assert completed.returncode == 0 and "test set" not in completed.stdout
+
+
 def test_run_is_named_with_the_model_that_its_short_name_stands_for(fake_repository):
     """A message names a run by the model of `models.yaml`, as its results do: the script is still given what is typed."""
     fake_repository.create_scripts({"cas-pos": 0})
@@ -644,6 +695,13 @@ def test_run_already_computed_is_not_computed_again(small_repository, tiny_bert,
     completed, second = run("--nb-run", "3", *options)
     assert sorted(second) == [0, 1, 2]
     assert completed.stdout.count("This configuration was already computed") == 2
+    # The command ends with what each of its runs did and got on its test set, from the results of the run
+    table = [re.split(r"  +", line) for line in completed.stdout.splitlines()[-4:]]
+    assert table[0] == ["task", "model", "seed", "run", "test set"]
+    for row, seed in zip(table[1:], (0, 1, 2)):
+        metrics = read_json(second[seed])["metrics"]
+        assert row == ["cas-pos", str(tiny_bert), str(seed), "computed" if seed == 2 else "already computed",
+                       f"overall f1 {metrics['overall_f1']:.4f}, overall accuracy {metrics['overall_accuracy']:.4f}"]
     assert "INFO::3 run(s): 1 computed, 2 already computed, 0 failed" in completed.stderr
     # The two first runs were left as they were
     assert {seed: second[seed] for seed in (0, 1)} == first
