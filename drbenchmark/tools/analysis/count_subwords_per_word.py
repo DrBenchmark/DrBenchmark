@@ -50,11 +50,12 @@ tasks = [
     {"model": "DrBenchmark/CAS", "subset": "ner_spec"},
     {"model": "DrBenchmark/CAS", "subset": "cls"},
 
-    # The corpora that were added since the paper: "texts" are the columns of the texts of their examples
+    # The corpora that were added since the paper: "texts" are the columns of the texts of their examples, "words" the one of the words of their sentences
     {"model": "DrBenchmark/MediQAl", "subset": "mcqu", "texts": ("clinical_case", "question", "answer_a", "answer_b", "answer_c", "answer_d", "answer_e")},
     {"model": "DrBenchmark/MediQAl", "subset": "mcqm", "texts": ("clinical_case", "question", "answer_a", "answer_b", "answer_c", "answer_d", "answer_e")},
     {"model": "DrBenchmark/MedExpQA", "subset": None, "texts": ("question", "answer_a", "answer_b", "answer_c", "answer_d", "answer_e")},
     {"model": "DrBenchmark/PARHAF", "subset": None, "texts": ("text",)},
+    {"model": "DrBenchmark/FRACCO", "subset": None, "words": "tokens"},
 ]
 
 
@@ -118,6 +119,13 @@ def main():
                 if task["model"].lower().find("frenchmedmcqa") != -1:
                     text = f"{e['question']} {between} " + f" {between} ".join([e[f"answer_{letter}"] for letter in ["a", "b", "c", "d", "e"]])
                     tokens = text.split(" ")
+                    output = sub_tokens(tokenizer, tokens)
+                    nbr_tokens = float(len(output) / len(tokens))
+
+                if "words" in task:
+                    tokens = e[task["words"]]
+                    if len(tokens) <= 0:
+                        continue
                     output = sub_tokens(tokenizer, tokens)
                     nbr_tokens = float(len(output) / len(tokens))
 

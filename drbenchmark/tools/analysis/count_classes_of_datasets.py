@@ -55,6 +55,7 @@ tasks = [
     {"corpus": "DrBenchmark/MediQAl", "subset": "mcqm", "task": None, "column": "correct_answers"},
     {"corpus": "DrBenchmark/MedExpQA", "subset": None, "task": None, "column": "correct_answers"},
     {"corpus": "DrBenchmark/PARHAF", "subset": None, "task": None, "column": "specialty"},
+    {"corpus": "DrBenchmark/FRACCO", "subset": None, "task": None, "column": "ner_tags"},
 ]
 
 

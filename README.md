@@ -211,8 +211,9 @@ The predictions of `--input` are written on the standard output, or in the file 
 | MediQAl - MCQM         |  5767 |       1466 | 3384 | Multiple-Choice Question Answering (MCQA)  | Hamming Score / EMR | [LINK](https://huggingface.co/datasets/ANR-MALADES/MediQAl)       |
 | MedExpQA               |   434 |         63 |  125 | Multiple-Choice Question Answering (MCQA)  | Hamming Score / EMR | [LINK](https://huggingface.co/datasets/HiTZ/MedExpQA)             |
 | PARHAF                 |  4309 |        621 | 1255 | Multi-class Classification (CLS)           | F1                  | [LINK](https://huggingface.co/datasets/HealthDataHub/PARHAF)      |
+| FRACCO                 | 39521 |       5556 | 11174 | Named Entity Recognition (NER)            | F1                  | [LINK](https://zenodo.org/records/17284817)                       |
 
-The tasks 2, 3 and 4 of CAS and ESSAI, and DEFT-2019, are additional tasks: they are not part of the 20 tasks evaluated in the DrBenchmark paper. Neither are the tasks of the corpora that were added since, which are read where their authors distribute them: MediQAl, MedExpQA and PARHAF.
+The tasks 2, 3 and 4 of CAS and ESSAI, and DEFT-2019, are additional tasks: they are not part of the 20 tasks evaluated in the DrBenchmark paper. Neither are the tasks of the corpora that were added since, which are read where their authors distribute them: MediQAl, MedExpQA, PARHAF and FRACCO.
 
 ## Datasets
 
@@ -247,6 +248,8 @@ The tasks 2, 3 and 4 of CAS and ESSAI, and DEFT-2019, are additional tasks: they
 [MedExpQA](https://huggingface.co/datasets/HiTZ/MedExpQA) is a multilingual benchmark for medical question answering, made of the commented examinations of the Spanish medical residency (MIR), in English, French, Italian and Spanish: each question comes with the explanation that medical doctors wrote of its right answer. The benchmark has the 622 questions of its French part, which have four or five answers and one right answer.
 
 [PARHAF](https://huggingface.co/datasets/HealthDataHub/PARHAF) is an open corpus of clinical reports of fictional patients, written and reviewed by senior medical residents of twenty specialties in the PARTAGES project. What is published has 6,185 reports of 4,254 patients, and no test set: the benchmark splits it, by patient. The task is to find the specialty that a report was written in, among the twenty, from its text without its title.
+
+[FRACCO](https://zenodo.org/records/17284817) (French Annotated Corpus for Clinical Oncology) is a corpus of 1,301 synthetic clinical cases of oncology, translated from the Spanish corpus CANTEMIST and annotated by hand with the entities of the International Classification of Diseases for Oncology (ICD-O-3). The task of the benchmark is the recognition of three of them, the morphology of a tumour, its site and its histological differentiation, in the 56,251 sentences of the cases, which the benchmark splits by document.
 
 ## Tests
 
@@ -552,6 +555,18 @@ PARHAF:
   year={2026},
   eprint={2603.20494},
   archivePrefix={arXiv}
+}
+```
+
+FRACCO:
+
+```bibtex
+@dataset{pignat2025fracco,
+  title={FRACCO dataset - ICD-O standardised annotation for French oncology NLP},
+  author={Pignat, Johann and Vucetic, Milena and Gaudet-Blavignac, Christophe and Zaghir, Jamil and Stettler, Amandine and Amrein, Fanny and Bonjour, Jonatan and Goldman, Jean-Philippe and Lovis, Christian and Michielin, Olivier and Bjelogrlic, Mina},
+  year={2025},
+  publisher={Zenodo},
+  doi={10.5281/zenodo.17284817}
 }
 ```
 

@@ -20,6 +20,7 @@ dataset2pretty = {
     "diamed": "DiaMED",
     "e3c": "E3C",
     "essai": "ESSAI",
+    "fracco": "FRACCO",
     "frenchmedmcqa": "FrenchMedMCQA",
     "mantragsc": "MantraGSC",
     "medexpqa": "MedExpQA",
@@ -91,6 +92,7 @@ order = [
     ('medexpqa', 'mcqa', 'hamming_score'),
     ('medexpqa', 'mcqa', 'exact_match'),
     ('parhaf', 'cls', 'weighted_f1'),
+    ('fracco', 'ner', 'overall_f1'),
 
     # not displayed on the drbenchmark website
     ('cas', 'cls', 'weighted_f1'),

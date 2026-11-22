@@ -258,3 +258,125 @@ def test_text_of_a_report_without_its_title():
     assert parhaf.without_header("Monsieur X. Compte rendu", "Compte rendu") == "Monsieur X. Compte rendu"
     assert parhaf.without_header("  Monsieur X.  ", "") == "Monsieur X."
     assert task_of("parhaf-cls").encode({"text": "Monsieur X."}, lambda text, **options: {"read": text}, 512)["text"] == "Monsieur X."
+
+
+# ---------------------------------------------------------------------------------------------
+# The documents in the BRAT standoff format, and FRACCO
+# ---------------------------------------------------------------------------------------------
+
+def test_words_of_a_text_have_their_positions():
+    from drbenchmark.corpus import brat
+
+    text = "L'adénopathie sous-carinaire (2,5 cm) : pT2N0."
+    words = brat.words_of(text)
+    assert [word for _, _, word in words] == ["L'", "adénopathie", "sous", "-", "carinaire", "(", "2,5", "cm", ")", ":", "pT2N0", "."]
+    assert all(text[start:end] == word for start, end, word in words)
+    # A typographic apostrophe, a number before a full stop, and a number with its separators
+    assert [word for _, _, word in brat.words_of("d’un poids de 70 kg. 1.000,5 mg\naujourd'hui")] == ["d’", "un", "poids", "de", "70", "kg", ".", "1.000,5", "mg", "aujourd'", "hui"]
+    assert brat.words_of(" \n ") == []
+
+
+def test_entities_of_an_annotation_file():
+    """The lines `T` that have one of the labels, a fragment at a time: the notes, the attributes and the other labels are not read."""
+    from drbenchmark.corpus import brat
+
+    annotations = ("T1\tmorphologie 3 14\tadénopathie\n#1\tICD-O T1\t8000/6\nT2\ttopographie 15 19;20 29\tsous carinaire\n"
+                   "T3\texpression_CIM 3 29\tadénopathie sous-carinaire\nA1\tNegation T1\n\nT4\tmorphologie 40 40\t\nT5\n")
+    assert brat.entities_of(annotations, ("morphologie", "topographie")) == [(3, 14, "morphologie"), (15, 19, "topographie"), (20, 29, "topographie")]
+    assert brat.entities_of(annotations, ("expression_CIM",)) == [(3, 29, "expression_CIM")]
+    assert brat.tag_names(("first", "second")) == ["O", "B-first", "I-first", "B-second", "I-second"]
+
+
+def test_sentences_of_a_document_and_labels_of_their_words():
+    from drbenchmark.corpus import brat
+
+    text = "Carcinome du sein gauche. Pas de métastase\nhépatique ni osseuse ! Tumeur bien différenciée"
+
+    def span(words, label):
+        return text.index(words), text.index(words) + len(words), label
+
+    # An entity in another one is left out, and an entity over the end of a line keeps its words in one sentence
+    fragments = [span("Carcinome", "morphologie"), span("sein", "topographie"), span("sein gauche", "topographie"), span("métastase\nhépatique", "morphologie"),
+                 span("Tumeur", "morphologie"), span("bien différenciée", "differenciation")]
+    assert brat.sentences_of(text, fragments) == [
+        (["Carcinome", "du", "sein", "gauche", "."], ["B-morphologie", "O", "B-topographie", "I-topographie", "O"]),
+        (["Pas", "de", "métastase", "hépatique", "ni", "osseuse", "!"], ["O", "O", "B-morphologie", "I-morphologie", "O", "O", "O"]),
+        (["Tumeur", "bien", "différenciée"], ["B-morphologie", "B-differenciation", "I-differenciation"]),
+    ]
+    # Without the entity, a sentence ends with the line; two entities that follow each other are two entities
+    assert [words for words, _ in brat.sentences_of("Pas de métastase\nhépatique", [])] == [["Pas", "de", "métastase"], ["hépatique"]]
+    assert brat.sentences_of("sein gauche", [(0, 4, "topographie"), (5, 11, "topographie")])[0][1] == ["B-topographie", "B-topographie"]
+    # An entity over a full stop keeps its words in one sentence: without it, the sentence ends there
+    text = "Un ca. du sein. Fin."
+    assert brat.sentences_of(text, [span("ca. du sein", "morphologie")]) == [(["Un", "ca", ".", "du", "sein", "."], ["O"] + ["B-morphologie"] + ["I-morphologie"] * 3 + ["O"]), (["Fin", "."], ["O", "O"])]
+    assert [words for words, _ in brat.sentences_of(text, [span("du sein", "topographie")])] == [["Un", "ca", "."], ["du", "sein", "."], ["Fin", "."]]
+    # Of two entities that have a word in common, the longest one is kept, and the one that begins first when they have the same length
+    assert brat.sentences_of("abc def ghi", [(0, 7, "first"), (4, 11, "second")]) == brat.sentences_of("abc def ghi", [(4, 11, "second"), (0, 7, "first")]) == [
+        (["abc", "def", "ghi"], ["B-first", "I-first", "O"])]
+    assert brat.sentences_of("abc def ghi", [(0, 7, "first"), (4, 12, "second")]) == [(["abc", "def", "ghi"], ["O", "B-second", "I-second"])]
+    # A part of a word is the word
+    assert brat.sentences_of("hypoderme", [(4, 9, "topographie")]) == [(["hypoderme"], ["B-topographie"])]
+    assert brat.sentences_of("", []) == []
+
+
+def fracco_files(directory, documents=10):
+    """The files of FRACCO, as its archive unpacks: a text file and an annotation file for each clinical case."""
+    files = directory / "FRACCO" / "ann_txt_files"
+    for number in range(documents):
+        text = f"ANAMNÈSE\nPatient {number} : carcinome pulmonaire bien différencié. Pas d'adénopathie sous-carinaire.\n"
+        annotations = [("morphologie", "carcinome"), ("topographie", "pulmonaire"), ("differenciation", "bien différencié"), ("expression_CIM", "carcinome pulmonaire bien différencié"),
+                       ("morphologie", "adénopathie"), ("topographie", "sous-carinaire")]
+        lines = [f"T{rank}\t{label} {text.index(words)} {text.index(words) + len(words)}\t{words}" for rank, (label, words) in enumerate(annotations, start=1)]
+        write(files / f"cc_onco{number}.txt", text)
+        write(files / f"cc_onco{number}.ann", "\n".join(lines + ["#1\tICD-O T1\t8010/3"]) + "\n")
+    write(directory / "FRACCO" / "GuideAnnotation.docx", "a guide")
+    return directory
+
+
+def test_fracco_is_read_from_its_documents(tmp_path):
+    import collections
+
+    from drbenchmark.corpus import splits
+    from drbenchmark.corpus.converters import fracco
+
+    directory = fracco_files(tmp_path / "fracco")
+    dataset = fracco.convert(str(directory))
+    # Three sentences for a document, and seven documents out of ten in the training set
+    assert {split: len(dataset[split]) for split in dataset} == {"train": 21, "validation": 3, "test": 6}
+    assert dataset["train"].features["ner_tags"].feature.names == ["O", "B-morphologie", "I-morphologie", "B-topographie", "I-topographie", "B-differenciation", "I-differenciation"]
+    where = splits.split([f"cc_onco{number}" for number in range(10)])
+    for split in SPLITS:
+        assert set(dataset[split]["document_id"]) == {name for name, found in where.items() if found == split}
+    assert_same_columns(dataset, "fracco", None)
+    # The sentences of the first document, in the order of the names of the documents: the whole expression that has a code is not an entity of the task
+    names = dataset["train"].features["ner_tags"].feature.names
+    first = [row for split in SPLITS for row in dataset[split] if row["document_id"] == "cc_onco0"]
+    assert [(row["id"], row["tokens"], [names[tag] for tag in row["ner_tags"]]) for row in first] == [
+        ("0", ["ANAMNÈSE"], ["O"]),
+        ("1", ["Patient", "0", ":", "carcinome", "pulmonaire", "bien", "différencié", "."], ["O", "O", "O", "B-morphologie", "B-topographie", "B-differenciation", "I-differenciation", "O"]),
+        ("2", ["Pas", "d'", "adénopathie", "sous", "-", "carinaire", "."], ["O", "O", "B-morphologie", "B-topographie", "I-topographie", "I-topographie", "O"]),
+    ]
+    assert collections.Counter(len(row["tokens"]) for split in SPLITS for row in dataset[split]) == {1: 10, 8: 10, 7: 10}
+    assert sorted(int(row["id"]) for split in SPLITS for row in dataset[split]) == list(range(30))
+
+    with pytest.raises(FileNotFoundError) as error:
+        fracco.convert(str(tmp_path / "missing"))
+    assert str(error.value) == f"{tmp_path}/missing/FRACCO/ann_txt_files does not exist: the directory of FRACCO has FRACCO/ann_txt_files/, as its archive FRACCO.zip unpacks"
+
+
+def test_fracco_is_read_from_its_archive(tmp_path):
+    """As the command that downloads does: the archive is checked, unpacked, and its documents are read."""
+    import hashlib
+    import shutil
+
+    from drbenchmark.corpus.converters import fracco
+
+    directory = fracco_files(tmp_path / "packed")
+    archive = shutil.make_archive(str(tmp_path / "FRACCO"), "zip", directory)
+    digest = hashlib.sha256(open(archive, "rb").read()).hexdigest()
+    source = sources.Web({None: {"FRACCO.zip": ("file://" + archive, digest)}}, "fracco", "cc-by-4.0")
+    dataset = source.fetch(None)
+    assert {split: list(dataset[split]) for split in SPLITS} == {split: list(fracco.convert(str(directory))[split]) for split in SPLITS}
+    # The address of the archive of the benchmark is the one of a record of Zenodo, which does not change
+    (name, (url, _)), = registry.FRACCO_FILES[None].items()
+    assert (name, url) == ("FRACCO.zip", "https://zenodo.org/records/17284817/files/FRACCO.zip?download=1")

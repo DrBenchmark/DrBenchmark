@@ -1,0 +1,9 @@
+epochs: 5
+model_name: "Dr-BERT/DrBERT-7GB"
+batch_size: 16
+weight_decay: 0.01
+learning_rate: 1.0e-4
+subset: null
+fewshot: 1.0
+task: "fracco-ner"
+dataset: "DrBenchmark/FRACCO"

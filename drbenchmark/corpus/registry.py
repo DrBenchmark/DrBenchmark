@@ -47,7 +47,13 @@ def files_of_the_hub(repository, revision, files):
     return {name: (file_of_the_hub(repository, revision, name), sha256) for name, sha256 in files.items()}
 
 
+def file_of_zenodo(record, name):
+    """The address of a file of a record of Zenodo: a record is one version of what is deposited, and does not change."""
+    return f"https://zenodo.org/records/{record}/files/{name}?download=1"
+
+
 # The files of the corpora that are read where their authors distribute them, for each of their subsets
+FRACCO_FILES = {None: {"FRACCO.zip": (file_of_zenodo(17284817, "FRACCO.zip"), "bdd1c949eaa7b2c90a1d9ffe39f0ef2537ef711b9dbc926485c3c84954d772a2")}}
 MEDIQAL = ("ANR-MALADES/MediQAl", "5af34948a74c7b8807c476204a21149ffb00ea2c")
 MEDIQAL_FILES = {
     "mcqu": files_of_the_hub(*MEDIQAL, {
@@ -82,6 +88,7 @@ CORPORA = {corpus.name.lower(): corpus for corpus in (
     on_the_hub("DiaMED"),
     on_the_hub("E3C", "French_clinical", "French_temporal"),
     on_the_hub("ESSAI", "pos", "cls", "ner_neg", "ner_spec"),
+    on_the_web("FRACCO", FRACCO_FILES, "cc-by-4.0"),
     on_the_hub("FrenchMedMCQA"),
     on_the_hub("MANTRAGSC", "fr_emea", "fr_medline", "fr_patents"),
     on_the_web("MedExpQA", MEDEXPQA_FILES, "cc-by-4.0"),

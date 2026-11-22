@@ -138,6 +138,12 @@ def french_med_mcqa():
     return build(columns, features)
 
 
+def sentences_of_documents(labels):
+    """The sentences of documents with the entities of some labels, as `drbenchmark.corpus.brat` gives them: three sentences for a document."""
+    names = ["O"] + [f"{prefix}-{label}" for label in labels for prefix in ("B", "I")]
+    return token_classification(names, extra_columns={"document_id": lambda i: f"document-{i // 3}"}, extra_features={"document_id": Value("string")})
+
+
 def questions(answers, columns=None, features=None):
     """Questions with five answers to choose among, as the converters of the corpora of questions give them: `answers` are the sets of right answers.
 
@@ -246,6 +252,7 @@ def build_all():
         "parhaf": {None: parhaf()},
         "pxcorpus": {None: px_corpus()},
         "diamed": {None: dia_med()},
+        "fracco": {None: sentences_of_documents(["morphologie", "topographie", "differenciation"])},
         "frenchmedmcqa": {None: french_med_mcqa()},
         "medexpqa": {None: med_exp_qa()},
         "mediqal": {
