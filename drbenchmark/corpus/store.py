@@ -23,7 +23,7 @@ import sys
 import uuid
 
 from . import registry, sources
-from .. import paths
+from .. import dependencies, paths
 
 MANIFEST = "corpus.json"
 DATASET = "dataset"
@@ -179,6 +179,9 @@ def fetch(corpus, subset, path, replace=True):
     try:
         dataset = corpus.source.fetch(subset)
     except Exception as error:
+        # A library that is not installed is not what the source did: the command says it, see `dependencies`
+        if dependencies.library_of(error) is not None:
+            raise
         raise CorpusError(f"The corpus {corpus.name}{f' (subset {subset})' if subset else ''} cannot be read from its source: {error}")
     source, licence = corpus.source.describe()
     return save(dataset, path, corpus.name, subset, source, licence, replace)

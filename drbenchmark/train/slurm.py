@@ -14,8 +14,6 @@ import os
 import shlex
 import subprocess
 
-import yaml
-
 from .. import paths
 
 # What the command writes itself in a job array: a profile does not give it
@@ -38,6 +36,9 @@ def read_profile(name):
     if not os.path.isfile(path):
         raise SlurmError(f"{name} is not a profile of {paths.SLURM_DIR}: its profiles are {', '.join(profiles()) or 'none'}. "
                          "A profile is a YAML file named after its cluster.")
+    # Imported where it is used: a command starts without the libraries, and says the one that is not installed (see `dependencies`)
+    import yaml
+
     with open(path, encoding="utf-8") as f:
         try:
             profile = yaml.safe_load(f) or {}

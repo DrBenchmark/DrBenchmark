@@ -38,6 +38,7 @@ import re
 import sys
 
 from .display import shown
+from .. import dependencies
 from ..metrics import as_text as scores_as_text
 from .files import FORMATS, read_examples, references_of, write_predictions
 from .predictor import PredictError, list_runs, load, what_is_loaded
@@ -145,6 +146,7 @@ def evaluate_file(model, args):
     print(scores_as_text(metrics, model.labels))
 
 
+@dependencies.said
 def main():
     args = arguments()
     if args.list:

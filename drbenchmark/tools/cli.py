@@ -10,6 +10,8 @@ Without a tool, the tools are listed. What follows the name of a tool is given t
 import importlib
 import sys
 
+from .. import dependencies
+
 # The name of each tool for the command, and its module in `drbenchmark.tools`
 TOOLS = {
     "report": "scores.report",
@@ -45,6 +47,7 @@ def usage():
     return "\n".join(lines)
 
 
+@dependencies.said
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else list(argv)
     if not argv or argv[0] in ("-h", "--help"):

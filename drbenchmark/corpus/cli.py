@@ -34,7 +34,7 @@ import os
 import sys
 
 from . import formats, registry, sources, store
-from .. import paths
+from .. import dependencies, paths
 
 
 def arguments():
@@ -271,6 +271,7 @@ def export(args):
         print(f"{target}: {len(examples)} examples")
 
 
+@dependencies.said
 def main():
     args = arguments()
     logging.basicConfig(

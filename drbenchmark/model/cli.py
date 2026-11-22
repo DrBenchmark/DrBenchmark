@@ -41,7 +41,7 @@ import shutil
 import sys
 
 from . import fine_tuned, store
-from .. import paths
+from .. import dependencies, paths
 from ..train import runs as runs_reader
 
 
@@ -449,6 +449,7 @@ def publish(args):
     print(f"Published in {address} ({'private' if args.private else 'public'}).")
 
 
+@dependencies.said
 def main():
     args = arguments()
     logging.basicConfig(

@@ -35,7 +35,7 @@ import sys
 import tempfile
 
 from . import arguments as recipe_arguments, slurm
-from .. import paths
+from .. import dependencies, paths
 from ..model.store import ModelsFileError, models_to_evaluate
 from ..task.registry import TASKS, command
 from .run import ALREADY_COMPUTED, STATUS_FILE, get_run_path
@@ -237,6 +237,7 @@ def write_job_array(runs, args, options):
         sys.exit(str(error))
 
 
+@dependencies.said
 def main():
     args, given_to_the_recipes = arguments()
     # The options that were typed, as the recipes read them: `--epochs 2`
@@ -281,6 +282,9 @@ def main():
         if args.job >= len(runs):
             logging.warning(f'There is no run {args.job}: {len(runs)} runs are asked for, numbered from 0')
         runs = runs[args.job:args.job + 1]
+
+    # Without the libraries that train, each of the runs would fail in the same way: it is said once, before the first one
+    dependencies.require(*dependencies.OF_A_RUN)
 
     several_at_once = args.devices not in ('cpu', 1) and args.strategy is None
     done = at_the_same_time(runs, args, recipe_options) if several_at_once else one_after_the_other(runs, args, recipe_options)

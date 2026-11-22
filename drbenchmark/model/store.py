@@ -25,8 +25,6 @@ import sys
 import time
 import uuid
 
-import yaml
-
 from .. import paths
 
 HUB = "on a machine that has access to the HuggingFace Hub"
@@ -95,6 +93,9 @@ def models_file():
 
     `FileNotFoundError` when the file is not there.
     """
+    # Imported where it is used: a command starts without the libraries, and says the one that is not installed (see `dependencies`)
+    import yaml
+
     with open(paths.MODELS_FILE, encoding="utf-8") as f:
         try:
             models = yaml.safe_load(f)
@@ -480,6 +481,9 @@ def trusted_code():
     repository has the code of its classes, and loading the model executes this code. Nothing
     is executed for a model that is not named there.
     """
+    # Imported where it is used: a command starts without the libraries, and says the one that is not installed (see `dependencies`)
+    import yaml
+
     try:
         with open(paths.CONFIG_FILE, encoding="utf-8") as f:
             values = yaml.safe_load(f)

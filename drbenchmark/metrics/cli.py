@@ -25,6 +25,7 @@ import os
 import sys
 
 from . import as_text
+from .. import dependencies
 from ..task import registry
 
 # The format of a file that `--format` does not give, from the end of its name
@@ -170,6 +171,7 @@ def scores(task, predictions, references, file_format=None, column=PREDICTION):
     return task.metrics(expected, predicted, labels, identifiers), labels, len(expected)
 
 
+@dependencies.said
 def main():
     args = arguments()
     if args.task not in registry.TASKS:

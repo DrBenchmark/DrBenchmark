@@ -14,6 +14,7 @@ import pytest
 
 from helpers import MODELS_FILE, MODELS_OF_THE_FILE, RECIPES, REPO, TASKS, Task, copy_package, python_m, read_json
 
+from drbenchmark import dependencies
 from drbenchmark.train import arguments as script_arguments, cli, run as run_module
 
 MODEL = "some org/a model"  # with a space, to check that it is given as one argument
@@ -317,10 +318,12 @@ def test_command_loads_neither_torch_nor_transformers():
         [sys.executable, "-X", "importtime", "-m", "drbenchmark.train.cli", "--help"], cwd=REPO, capture_output=True, text=True, timeout=120,
     )
     assert completed.returncode == 0, completed.stderr[-3000:]
-    # import time:       105 |        105 |   yaml.error
+    # import time:       105 |        105 |   drbenchmark.train.arguments
     imported = {name.split(".")[0] for name in re.findall(r"^import time:\s+\d+ \|\s+\d+ \|\s+(\S+)$", completed.stderr, re.M)}
-    assert "yaml" in imported
+    assert {"drbenchmark", "argparse"} <= imported
     assert not imported & {"torch", "transformers", "datasets"}
+    # Nor any other library: the command starts with a Python that has none, and says the one that it needs (see `drbenchmark.dependencies`)
+    assert not imported & set(dependencies.LIBRARIES)
 
 
 def test_failed_runs_are_reported(fake_repository):

@@ -217,6 +217,8 @@ class Web:
                 unpack(target, directory, url)
 
     def fetch(self, subset):
+        # The library that a converter makes the corpus with: when it is not installed, it is said before the files are downloaded
+        import datasets  # noqa: F401
         with tempfile.TemporaryDirectory(prefix="drbenchmark_") as directory:
             self.download(subset, directory)
             self.fetched = subset

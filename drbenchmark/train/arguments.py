@@ -7,12 +7,11 @@ import what is slow to load (`torch`, `transformers`, `numpy`).
 
 import os
 import sys
-import yaml
 import json
 import random
 import argparse
 
-from .. import paths
+from .. import dependencies, paths
 from ..model.store import TRUSTED_CODE, ModelsFileError, resolve
 from .run import ALREADY_COMPUTED, get_run_path, report_status
 
@@ -192,6 +191,8 @@ def stop_if_already_computed():
     `arguments_of_the_run`, which the training calls.
     """
     global _ARGUMENTS
+    # The script imports the libraries next: one that is not installed is said in one message
+    dependencies.say_at_the_end()
     _ARGUMENTS = read_or_stop()
 
 
@@ -223,6 +224,9 @@ def read_arguments(argv=None):
     # Load command line arguments
     args_cli = parser.parse_args(argv)
     args_cli = vars(args_cli)
+
+    # Imported where it is used: a command starts without the libraries, and says the one that is not installed (see `dependencies`)
+    import yaml
 
     args = {}
     # Load local config arguments is any
