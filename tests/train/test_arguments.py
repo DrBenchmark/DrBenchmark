@@ -776,6 +776,20 @@ def test_proportion_that_is_given_under_both_names_is_refused(parse, stores, tmp
     assert said() == []
 
 
+def test_options_of_a_command_line_are_shown_as_they_are_typed(said, monkeypatch):
+    """Under their names of today, without the YAML file of the task: what a run shows after the files that it reads."""
+    typed = script_arguments.typed_options(["--config", "pos.yaml", "--subset", "pos", "--model_name", "some org/a model", "--seed", "3", "--learning_rate", "2e-5",
+                                            "--offline", "False", "--keep_model", "true", "--devices", "cpu", "--epochs", "2"])
+    # In the order of the help, with a value that has a space as a shell reads it
+    assert typed == ["--model_name 'some org/a model'", "--seed 3", "--epochs 2", "--learning_rate 2e-05", "--subset pos", "--offline false", "--keep_model true", "--devices cpu"]
+    assert script_arguments.typed_options(["--config", "pos.yaml"]) == []
+    # An option that is typed under its earlier name is shown under the one of today
+    assert script_arguments.typed_options(["--config", "pos.yaml", "--fewshot", "0.5"]) == ["--train_ratio 0.5"]
+    # Without a command line, the one of the script
+    monkeypatch.setattr(sys, "argv", ["pos.py", "--config", "pos.yaml", "--epochs", "2", "--devices", "2", "--strategy", "ddp"])
+    assert script_arguments.typed_options() == ["--epochs 2", "--devices 2", "--strategy ddp"]
+
+
 def test_earlier_name_of_the_proportion_is_not_shown(capsys):
     """The options that a script shows are the ones of today: the help of the option says the name that it had."""
     parser = argparse.ArgumentParser()

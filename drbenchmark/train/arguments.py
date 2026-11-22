@@ -8,6 +8,7 @@ import what is slow to load (`torch`, `transformers`, `numpy`).
 import os
 import sys
 import json
+import shlex
 import random
 import argparse
 
@@ -210,6 +211,22 @@ def add_arguments(parser, but=()):
              "the batch size of the task is divided between them.")
 
     return names
+
+
+def typed_options(argv=None):
+    """The options that a command line gives to the script of a task, under their names of today: [`--epochs 2`].
+
+    A run shows them after the files that it reads, see `display.configuration`: they take the place of the
+    values of these files. `--config` is not one of them: it names the YAML file of the task.
+    """
+    parser = argparse.ArgumentParser()
+    names = add_arguments(parser)
+    values = renamed(vars(parser.parse_args(argv)))
+
+    def typed(value):
+        return str(value).lower() if isinstance(value, bool) else str(value)
+
+    return [shlex.join([f"--{name}", typed(values[name])]) for name in names if name != "config" and values[name] is not None]
 
 
 # The arguments of the run of the script that is started, when the script read them before

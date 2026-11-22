@@ -28,6 +28,8 @@ TRAINING = ["python", "-m", "drbenchmark.train.cli", "--tasks", TASK, "--models"
 OPTIONS = TRAINING[7:]
 # The runs of the tutorial, by seed: their names are built from the arguments of this command
 RUNS = ["DrBenchmark-quaero-ner_medline-988fab3d3f682c77", "DrBenchmark-quaero-ner_medline-21c0011d339ba72a"]
+# What the first run says of where its values come from: the files that it reads, typed at the root of the repository, then its options
+CONFIGURATION = "Configuration: recipes/quaero/yaml/ner.yaml, then config.yaml, then the command line (--model_name Dr-BERT/DrBERT-7GB --seed 0 --epochs 5 --subset medline --offline false)"
 # Where the tutorial says that the repository is, in the outputs that have its path
 REPOSITORY = "/path/to/DrBenchmark"
 # What is typed for each output that the tutorial shows: `python -m <module>`, and the tool for the command of the tools
@@ -124,6 +126,19 @@ def test_tutorial_says_what_the_repository_has():
     assert f"with {sizes[1]} titles to train on" in text and f"{sizes[2]} examples of the test set" in text
 
 
+def test_tutorial_shows_where_the_values_of_its_run_come_from():
+    """The line that the first run writes: the YAML file of its task, `config.yaml`, then the options that the command gives it."""
+    from drbenchmark.train import display
+
+    task = Task(TASK)
+    # What the command starts for the first run: the script of the task, with its seed and the options of the tutorial
+    options = script_arguments.typed_options([*task.command(MODEL)[2:], "--seed", "0", *OPTIONS])
+    written = []
+    display.configuration([str(task.config_path.relative_to(REPO)), "config.yaml"], options, write=written.append)
+    assert written == [CONFIGURATION] and tutorial().count(CONFIGURATION + "\n") == 1
+    assert "[recipes/quaero/yaml/ner.yaml](../recipes/quaero/yaml/ner.yaml)" in tutorial() and task.config["epochs"] == 15
+
+
 def test_runs_of_the_tutorial_have_the_names_it_shows(monkeypatch, tmp_path):
     """The name of a run is built from its arguments: the ones of the tutorial name the runs that it shows.
 
@@ -194,6 +209,8 @@ def test_commands_of_the_tutorial_print_what_it_shows(tiny_bert, synthetic_data,
         # by it, but when the command says which model predicts: by the name of its directory
         printed = (completed.stdout + completed.stderr).replace(str(tiny_bert), MODEL).replace(f"Model: {tiny_bert.name} ", f"Model: {MODEL} ")
         printed = printed.replace(str(repository), REPOSITORY)
+        # The options that a run shows are the ones of the tutorial, which is typed with the network and for five epochs
+        printed = printed.replace("--seed 0 --epochs 1 --subset medline --offline true)", "--seed 0 --epochs 5 --subset medline --offline false)")
         return [without_date(line) for line in printed.splitlines()]
 
     for number, (command, output) in enumerate(steps()):
@@ -211,7 +228,9 @@ def test_commands_of_the_tutorial_print_what_it_shows(tiny_bert, synthetic_data,
             assert [line for line in shown_of_the_run if shape(line).removesuffix(" *") not in shapes] == [], command
             if number == 0:
                 # The first run is the one whose training the tutorial shows: its five epochs, and its scores
-                assert [shape(line) for line in shown_of_the_run][:3] == [
+                # Where the values of the run come from, as the run writes it: the line is the one of the command of the tutorial
+                assert shown_of_the_run[0] == CONFIGURATION and CONFIGURATION in printed
+                assert [shape(line) for line in shown_of_the_run][1:4] == [
                     "Training: N examples, N epochs, N steps", "epoch train loss valid. loss precision recall fN accuracy macro fN", "N N N N N N N N *"]
                 assert len([line for line in shown_of_the_run if shape(line) == "N N N N N N N N *"]) == 5
                 assert [shape(line) for line in shown_of_the_run][-5:] == [

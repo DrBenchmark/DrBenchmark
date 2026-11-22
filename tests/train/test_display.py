@@ -188,6 +188,17 @@ def test_trainer_writes_the_lines_instead_of_its_dictionaries(terminal, monkeypa
     assert written == []
 
 
+def test_run_says_where_its_values_come_from():
+    """The files that it reads, in the order in which each takes the place of the values of the one before, then the options of its command line."""
+    written = []
+    display.configuration(["recipes/quaero/yaml/ner.yaml", "config.yaml"], ["--model_name Dr-BERT/DrBERT-7GB", "--seed 0", "--epochs 5"], write=written.append)
+    assert written == ["Configuration: recipes/quaero/yaml/ner.yaml, then config.yaml, then the command line (--model_name Dr-BERT/DrBERT-7GB --seed 0 --epochs 5)"]
+    # A script that is only given its YAML file has no option to show
+    written = []
+    display.configuration(["/somewhere/DrBenchmark/recipes/cas/yaml/pos.yaml", "/somewhere/DrBenchmark/config.yaml"], write=written.append)
+    assert written == ["Configuration: /somewhere/DrBenchmark/recipes/cas/yaml/pos.yaml, then /somewhere/DrBenchmark/config.yaml"]
+
+
 def test_scores_of_the_test_set_are_written_with_the_results():
     written = []
     display.test_scores({"hamming_score": 0.3227491961414791, "exact_match": 0.13987138263665594}, 622, "runs/frenchmedmcqa-mcqa/run.json", write=written.append)
@@ -245,15 +256,23 @@ def test_lines_are_printed_at_once(monkeypatch):
 # What a run really prints
 # ---------------------------------------------------------------------------------------------
 
-from helpers import ALL_TASKS  # noqa: E402
+from helpers import ALL_TASKS, REPO  # noqa: E402
 
 
 @pytest.mark.e2e
 @pytest.mark.parametrize("task", ALL_TASKS, ids=lambda task: task.name)
-def test_run_shows_a_line_for_its_epoch_then_the_scores_of_its_test_set(task, run_recipe, tiny_bert):
+def test_run_shows_a_line_for_its_epoch_then_the_scores_of_its_test_set(task, run_recipe, tiny_bert, synthetic_data):
     """The run of each task, as `test_recipe` does it: what it prints is the table, and none of the dictionaries of the Trainer."""
     run = run_recipe(task.name, tiny_bert)
     result, printed = run.result, run.log.splitlines()
+    # Where its values come from, first: the YAML file of its task, the file of every task, then its options as `run_recipe` gives them.
+    # The run was started from its directory, which the files are not in: their paths are whole
+    subset = f" --subset {task.cli_subset}" if task.cli_subset else ""
+    options = (f"--model_name {tiny_bert} --output_dir {run.directory / 'models'}/ --run_dir {run.directory / 'runs'}/ --data_dir {synthetic_data}/ "
+               f"--seed 0 --epochs 1{subset} --offline true")
+    configuration = f"Configuration: {task.config_path}, then {REPO / 'config.yaml'}, then the command line ({options})"
+    assert [line for line in printed if line.startswith("Configuration: ")] == [configuration]
+    assert printed.index(configuration) < printed.index(next(line for line in printed if line.startswith("Training: ")))
     state = result["trainer_state"]
     evaluation = next(entry for entry in state["log_history"] if "eval_loss" in entry)
     kind = registry.kind_of(task.name)

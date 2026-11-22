@@ -1,4 +1,4 @@
-"""What a run shows while it trains, and when it ends: one line for each epoch, then the scores of the test set.
+"""What a run shows when it starts, while it trains and when it ends: where its values come from, one line for each epoch, then the scores of the test set.
 
 The Trainer of transformers prints what it logs as it is: a dictionary for each evaluation, with
 the durations of the evaluation among its scores, and another one for the loss of the training.
@@ -169,6 +169,16 @@ def follow(trainer, shown=()):
     if on_a_terminal:
         trainer.add_callback(Bars())
     trainer.add_callback(Epochs(shown, steps=0 if on_a_terminal else STEPS))
+
+
+def configuration(files, options=(), write=write):
+    """Write where the values of a run come from: the files that it reads, then the options of its command line.
+
+    `files` are the YAML file of its task, then the file of the values of every task, and `options`
+    the options as they are typed: each one takes the place of the values that are before it.
+    """
+    typed = f", then the command line ({' '.join(options)})" if options else ""
+    write(f"Configuration: {', then '.join(files)}{typed}")
 
 
 def scores_of_types(metrics, write=write):

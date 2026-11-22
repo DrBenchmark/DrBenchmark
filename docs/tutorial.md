@@ -39,6 +39,8 @@ python -m drbenchmark.train.cli --tasks quaero-ner_medline --models Dr-BERT/DrBE
 2026-11-22 14:37:36 INFO::Evaluating Dr-BERT/DrBERT-7GB on quaero-ner_medline (run 0, seed 0)
 2026-11-22 14:37:36 INFO::=============================
 ...
+Configuration: recipes/quaero/yaml/ner.yaml, then config.yaml, then the command line (--model_name Dr-BERT/DrBERT-7GB --seed 0 --epochs 5 --subset medline --offline false)
+...
 Training: 833 examples, 5 epochs, 265 steps
 
  epoch  train loss  valid. loss  precision  recall      f1  accuracy  macro f1
@@ -56,6 +58,8 @@ Test set: 833 examples
 Results: runs/quaero-ner_medline/DrBenchmark-quaero-ner_medline-988fab3d3f682c77.json
 2026-11-22 14:38:46 INFO::1 run(s): 1 computed, 0 already computed, 0 failed
 ```
+
+The run first says where its values come from: the YAML file of its task, then `config.yaml`, whose values are the ones of every task, then the options of its command line, which the command gives it. Each one takes the place of the values before it: `--epochs 5` is here instead of the 15 epochs of the YAML file.
 
 The model is trained on the training set, and evaluated on the validation set after each epoch: each line of the table is an epoch, with the loss of the training, then the loss and the scores of the validation set. A star marks an epoch whose model is the best one so far, by the score that chooses the model of the task: the accuracy for this one. The best one is the model of the run: it is evaluated on the test set, whose scores come last, and kept. The run writes:
 

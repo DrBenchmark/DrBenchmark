@@ -97,6 +97,9 @@ def start(dataset_name, task=None):
         level=logging.INFO
     )
     logging.info(f"Working directory: {os.getcwd()}")
+    if not arguments.is_distributed_worker():
+        # Where the values of the run come from, once for a run: the processes of a distributed training read the same ones
+        display.configuration([shown_path(os.path.abspath(args.config)), shown_path(paths.CONFIG_FILE)], arguments.typed_options())
 
     set_seed(args.seed)
     check_copies(args, dataset_name)

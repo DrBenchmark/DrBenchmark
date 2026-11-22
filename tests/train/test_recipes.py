@@ -134,6 +134,10 @@ def test_recipe_started_from_another_directory(task_name, with_launcher, run_rec
     assert completed.returncode == 0, completed.stderr[-3000:]
     # The script stays in the directory it is started from
     assert f"Working directory: {tmp_path}" in completed.stderr
+    # It says where its values come from: the files are not in this directory, and their paths are whole, however the first one is typed
+    subset = f" --subset {task.cli_subset}" if task.cli_subset else ""
+    assert (f"Configuration: {task.config_path}, then {REPO / 'config.yaml'}, then the command line "
+            f"(--model_name model --output_dir models/ --run_dir runs/ --data_dir data/ --seed 0 --epochs 1{subset} --offline true)\n") in completed.stdout
 
     # The results are written in the directory given, which the run creates, and nothing in the repository
     (run_file,) = (tmp_path / "runs").glob("*.json")
@@ -195,6 +199,8 @@ def test_training_is_shared_between_processes(task_name, run_recipe, tiny_bert, 
     alone = run_recipe(task_name, tiny_bert, *options)
 
     assert result["hardware"] == {"device": "cpu", "gpus": [], "processes": 2, "strategy": "ddp"}
+    # The run says where its values come from, and not each of its processes
+    assert shared.log.count("Configuration: ") == 1 and "--devices 2 --strategy ddp)\n" in shared.log
     assert (result["hyperparameters"]["devices"], result["hyperparameters"]["strategy"], result["hyperparameters"]["batch_size"]) == (2, "ddp", 4)
     # It is the same run, which is not computed twice
     assert shared.run_files[0].name == alone.run_files[0].name
