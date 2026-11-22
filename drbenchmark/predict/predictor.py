@@ -9,6 +9,7 @@ import re
 
 from .. import paths
 from ..metrics import registry as metrics_registry
+from ..model import store as model_store
 from ..task import registry
 from ..train.run import DESCRIPTION
 from ..train.runs import best_run, described_limits, limits_of, on_the_whole_corpus, read_runs
@@ -169,10 +170,16 @@ class Predictor:
 
         self.task = task
         self.max_length = max_length
-        self.tokenizer = AutoTokenizer.from_pretrained(directory)
+        # A model that was fine-tuned from one that has the code of its own classes was kept with this code:
+        # it is executed when `config.yaml` names the model that was fine-tuned, as for a run
+        fine_tuned = model_store.Model(model_name or str(directory), str(directory), model_name)
+        if model_store.untrusted_code(fine_tuned) is not None:
+            raise PredictError(model_store.untrusted_code(fine_tuned))
+        code = model_store.code_options(fine_tuned)
+        self.tokenizer = AutoTokenizer.from_pretrained(directory, **code)
         # Without the name of the model that was fine-tuned, the one of its tokenizer says which model it is
         self.model_name = model_name or type(self.tokenizer).__name__
-        self.model = task.model_class.from_pretrained(directory)
+        self.model = task.model_class.from_pretrained(directory, **code)
         self.model.eval()
         # The names that the run gave to the outputs of the model
         self.labels = [self.model.config.id2label[index] for index in range(self.model.config.num_labels)]

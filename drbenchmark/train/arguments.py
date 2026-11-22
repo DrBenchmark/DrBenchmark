@@ -13,7 +13,7 @@ import random
 import argparse
 
 from .. import paths
-from ..model.store import ModelsFileError, resolve
+from ..model.store import TRUSTED_CODE, ModelsFileError, resolve
 from .run import ALREADY_COMPUTED, get_run_path, report_status
 
 
@@ -232,6 +232,8 @@ def read_arguments(argv=None):
         args_local = yaml.safe_load(open(args_cli["config"])) or {}
     # Load global config arguments
     args_global = yaml.safe_load(open(paths.CONFIG_FILE)) or {}
+    # What the file says of the models, and not of a run: the ones whose own code may be executed, see `model.store.trusted_code`
+    args_global.pop(TRUSTED_CODE, None)
 
     # Update args with local arguments (which contains great default for each task)
     args.update(args_local)

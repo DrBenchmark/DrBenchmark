@@ -469,6 +469,115 @@ def too_recent(model):
     return None
 
 
+# What names, in `config.yaml`, the models whose own code may be executed
+TRUSTED_CODE = "trust_remote_code"
+
+
+def trusted_code():
+    """The models whose own code may be executed: the ones that `config.yaml` names in `trust_remote_code`.
+
+    A model as EuroBERT, before transformers 5, is not made of classes of the library: its
+    repository has the code of its classes, and loading the model executes this code. Nothing
+    is executed for a model that is not named there.
+    """
+    try:
+        with open(paths.CONFIG_FILE, encoding="utf-8") as f:
+            values = yaml.safe_load(f)
+    except (OSError, yaml.YAMLError):
+        return []
+    listed = values.get(TRUSTED_CODE) if isinstance(values, dict) else None
+    if isinstance(listed, str):
+        listed = [listed]
+    return [name for name in listed if isinstance(name, str)] if isinstance(listed, list) else []
+
+
+def is_trusted(model):
+    """Whether `config.yaml` names a model among the ones whose own code may be executed: by its name, whatever its case for a model of `models.yaml`."""
+    listed = {as_in_the_file(name) for name in trusted_code()}
+    return bool({model.name, model.hub_name} & listed)
+
+
+def own_code(directory):
+    """The code that the configuration of a model names for its classes, `auto_map` in its config.json: [] for a model that has the classes of the library.
+
+    `modeling_eurobert.EuroBertModel` is the class `EuroBertModel` of modeling_eurobert.py, a file
+    of the directory: the file is named. `<repository>--<module>.<class>` is code of another
+    repository, which the library would download: it is named as it is written.
+    """
+    try:
+        with open(os.path.join(directory, "config.json"), encoding="utf-8") as f:
+            config = json.load(f)
+    except (OSError, ValueError, TypeError):
+        return []
+    references = config.get("auto_map") if isinstance(config, dict) else None
+    if not isinstance(references, dict):
+        return []
+    code = set()
+    for reference in references.values():
+        for written in reference if isinstance(reference, (list, tuple)) else [reference]:
+            if isinstance(written, str) and written:
+                code.add(written if "--" in written else written.split(".")[0] + ".py")
+    return sorted(code)
+
+
+def untrusted_code(model):
+    """What is said of a model whose own code is not executed: None for a model without such code, and for one whose code may be executed.
+
+    The code of a model is executed when `config.yaml` names the model, and only from a
+    directory: its copy, whose files of code are the ones that were saved, or a directory of
+    one's own. It is never code that the library would download when the model is loaded.
+    """
+    directory = model.location if os.path.isdir(model.location) else None
+    code = own_code(directory) if directory is not None else []
+    name = model.hub_name or model.name
+    if not code:
+        if directory is None and model.hub_name is not None and is_trusted(model):
+            # Named in the file, and read from the Hub: the code that would be executed is the one that the repository has that day
+            return (f"{paths.CONFIG_FILE} names {name} among the models whose own code may be executed (`{TRUSTED_CODE}`): this code is only executed "
+                    f"from the copy of the model, which is saved at one commit.\n`python -m drbenchmark.model.cli download {name}` saves it, {HUB}.")
+        return None
+    directory = os.path.abspath(directory)
+    elsewhere = [written for written in code if "--" in written]
+    if elsewhere:
+        return (f"The model {name} names code of another repository for its classes ({', '.join(elsewhere)}, in {os.path.join(directory, 'config.json')}): "
+                "the library would download this code to execute it, which a run does not do.")
+    if not is_trusted(model):
+        return (
+            f"The model {name} has the code of its own classes, {' and '.join(code)} in {directory}: they are not classes of transformers, "
+            f"and loading the model executes this code.\nThe code of a model is only executed when {paths.CONFIG_FILE} names the model. "
+            f"Read these files, then add the model there:\n\n{TRUSTED_CODE}:\n  - {name}"
+        )
+    # The copy of a model has the digests of its files: the code that is executed is the one that was saved, which could be read
+    files = (manifest_of(directory) or {}).get("files")
+    if model.hub_name is not None and isinstance(files, dict) and lists_its_files(files):
+        changed = []
+        for root, _, names in os.walk(directory):
+            for file in sorted(names):
+                if not file.endswith(".py"):
+                    continue
+                path = os.path.join(root, file)
+                relative = os.path.relpath(path, directory).replace(os.sep, "/")
+                if relative not in files:
+                    changed.append(f"{relative} was added")
+                elif digests_of(path)[1] != files[relative].get("sha256"):
+                    changed.append(f"{relative} changed")
+        if changed:
+            return (f"The code of the copy of {name} in {directory} is not the one that was saved: {', '.join(sorted(changed))}. "
+                    f"A run does not execute it.\n{how_to_save_again(model, CHANGED)}.")
+    return None
+
+
+def code_options(model):
+    """What `from_pretrained` is given about the code of a model: whether it may execute the one that the model has.
+
+    It is always said, so that the library never asks the question, which would stop a run until
+    somebody answers: true for a model whose code may be executed, see `untrusted_code`, and
+    false for every other model, whose classes are the ones of the library.
+    """
+    directory = model.location if os.path.isdir(model.location) else None
+    return {TRUSTED_CODE: bool(directory is not None and own_code(directory) and untrusted_code(model) is None)}
+
+
 def earlier_copy_name(name):
     """The name that the first scripts gave to the copy of a model of the Hub: in lower case, with `_` between the organisation and the model."""
     return name.lower().replace("/", "_")

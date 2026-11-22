@@ -4,3 +4,10 @@ offline: True
 #  beware of OutOfMemoryErrors, use larger GPUs or increase
 #  gradient_accumulation_steps and decrease batch size in yaml files.
 max_position_embeddings: 512
+
+# The models whose repository has the code of its own classes, which is executed when the model is loaded: only the
+# ones that are named here. EuroBERT is such a model before transformers 5. The code that is executed is the one of
+# the copy of the model, which `python -m drbenchmark.model.cli download` saves at one commit: see docs/model.md.
+trust_remote_code:
+  - EuroBERT/EuroBERT-210m
+  - EuroBERT/EuroBERT-610m

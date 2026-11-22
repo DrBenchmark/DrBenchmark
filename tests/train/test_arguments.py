@@ -103,8 +103,27 @@ def test_real_directories_are_at_the_root_of_the_repository():
 
 def test_global_config_is_applied(parse):
     args = parse("cas-pos")
+    assert set(GLOBAL_CONFIG) == {"offline", "max_position_embeddings", "trust_remote_code"}
     for name, value in GLOBAL_CONFIG.items():
-        assert getattr(args, name) == value, name
+        if name != "trust_remote_code":
+            assert getattr(args, name) == value, name
+
+
+def test_models_whose_code_may_be_executed_are_not_an_argument_of_a_run(parse, tmp_path, monkeypatch):
+    """`trust_remote_code` of `config.yaml` is about the models: a run has the same arguments, and the same name, whatever the file names there."""
+    assert GLOBAL_CONFIG["trust_remote_code"] == ["EuroBERT/EuroBERT-210m", "EuroBERT/EuroBERT-610m"]
+    with_the_models = parse("cas-pos", "--seed", "1")
+    assert not hasattr(with_the_models, "trust_remote_code")
+    names = {run_module.create_run_name(with_the_models)}
+    written = (REPO / "config.yaml").read_text()
+    for models in ("", "trust_remote_code: [Some-Org/Some-Model]\n", "trust_remote_code:\n"):
+        config = tmp_path / "config.yaml"
+        config.write_text(written[:written.index("trust_remote_code:")] + models)
+        monkeypatch.setattr(paths, "CONFIG_FILE", str(config))
+        args = parse("cas-pos", "--seed", "1")
+        assert vars(args) == vars(with_the_models), models
+        names.add(run_module.create_run_name(args))
+    assert len(names) == 1
 
 
 def test_command_line_overrides_the_yaml_file(parse):

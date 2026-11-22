@@ -39,7 +39,8 @@ def check_copies(args, dataset=None):
     Otherwise `load_from_disk` and `from_pretrained` fail on a directory that they do not
     find, without a word about the commands that save them. The copy of a model that lost
     one of its files stops the script too, as a model that the libraries which are installed
-    are too old to load, and a copy that an earlier version saved is said.
+    are too old to load and a model whose own code may not be executed. A copy that an earlier
+    version saved is said.
     """
     dataset = dataset or args.dataset
     missing, downloaded = [], []
@@ -59,6 +60,9 @@ def check_copies(args, dataset=None):
     elif model_store.too_recent(model) is not None:
         # The tokenizer of such a model, or its configuration, fails with an error that does not say so
         missing.append(model_store.too_recent(model))
+    elif model_store.untrusted_code(model) is not None:
+        # The library would ask whether to execute the code of the model, and wait for an answer
+        missing.append(model_store.untrusted_code(model))
     elif model_store.earlier(model) is not None:
         logging.warning(model_store.earlier(model))
     if not missing:
@@ -66,6 +70,11 @@ def check_copies(args, dataset=None):
     if downloaded:
         missing.append(f"To download {' and '.join(downloaded)} instead, give `--offline false` or set `offline: False` in {paths.CONFIG_FILE}.")
     sys.exit("\n\n".join(missing))
+
+
+def code_options(args):
+    """What `from_pretrained` is given about the code of the model of a run: see `model.store.code_options`."""
+    return model_store.code_options(model_store.Model(args.model, args.model_name, args.hub_model_name))
 
 
 def start(dataset_name, task=None):

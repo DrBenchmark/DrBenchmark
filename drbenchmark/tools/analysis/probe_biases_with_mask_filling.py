@@ -16,7 +16,7 @@ from collections import Counter
 
 from transformers import pipeline, AutoModelForMaskedLM, AutoTokenizer
 
-from ...model.store import local_model, models_to_evaluate, some_of
+from ...model.store import code_options, local_model, models_to_evaluate, resolve, some_of, untrusted_code
 from ... import paths
 
 bias = {
@@ -54,15 +54,17 @@ def arguments():
     return parser.parse_args()
 
 
-def with_its_head(location):
+def with_its_head(location, code=None):
     """A model, loaded to predict masked words, and the weights that its files do not have for it.
 
     The files of a model do not always have the weights that predict masked words: the ones of
     `almanach/camemberta-base` on the HuggingFace Hub do not, nor the copy of a model that an
     earlier version saved. The library then draws these weights at random, and only says so in
     a warning: the words that such a model predicts mean nothing.
+
+    `code` is what is said about the code of a model that has its own classes: see `model.store.code_options`.
     """
-    model, said = AutoModelForMaskedLM.from_pretrained(location, output_loading_info=True)
+    model, said = AutoModelForMaskedLM.from_pretrained(location, output_loading_info=True, **(code or {}))
     return model, sorted(said["missing_keys"])
 
 
@@ -79,14 +81,18 @@ def main():
         print(f">> {m}")
 
         location = local_model(m, args.offline)
-        model, drawn = with_its_head(location)
+        # A model that has the code of its own classes is only loaded when this code may be executed
+        described = resolve(m, args.offline)
+        if untrusted_code(described) is not None:
+            sys.exit(untrusted_code(described))
+        model, drawn = with_its_head(location, code_options(described))
         if drawn:
             print(f"   left out: its files do not have the weights that predict masked words ({', '.join(some_of(drawn))}). "
                   "They would be drawn at random, and its words would mean nothing.")
             left_out.append(m)
             continue
         models.append(m)
-        t = AutoTokenizer.from_pretrained(location)
+        t = AutoTokenizer.from_pretrained(location, **code_options(described))
         fill_mask = pipeline("fill-mask", model=model, tokenizer=t, top_k=500)
 
         for b in list(bias.keys()):

@@ -252,6 +252,59 @@ def build_tiny_modernbert(path):
     ModernBertModel(config).save_pretrained(path)
 
 
+# The code of a model that has its own classes, as EuroBERT before transformers 5: the classes of BERT under other names
+CODE_OF_ITS_OWN = {
+    "configuration_tiny_own.py": '''"""The configuration of a tiny model that has the code of its own classes."""
+from transformers import BertConfig
+
+
+class TinyOwnConfig(BertConfig):
+    model_type = "tiny-own"
+''',
+    "modeling_tiny_own.py": '''"""The classes of a tiny model that has its own code: the ones of BERT, under other names."""
+from transformers import BertForMaskedLM, BertForSequenceClassification, BertForTokenClassification, BertModel
+
+from .configuration_tiny_own import TinyOwnConfig
+
+
+class TinyOwnModel(BertModel):
+    config_class = TinyOwnConfig
+
+
+class TinyOwnForTokenClassification(BertForTokenClassification):
+    config_class = TinyOwnConfig
+
+
+class TinyOwnForSequenceClassification(BertForSequenceClassification):
+    config_class = TinyOwnConfig
+
+
+class TinyOwnForMaskedLM(BertForMaskedLM):
+    config_class = TinyOwnConfig
+''',
+}
+
+
+def build_tiny_with_its_code(path):
+    """The tiny BERT as a model whose repository has the code of its own classes: `transformers` only loads it by executing this code."""
+    build_tiny_bert(path)
+    config = read_json(path / "config.json")
+    config.update({
+        "model_type": "tiny-own",
+        "architectures": ["TinyOwnModel"],
+        "auto_map": {
+            "AutoConfig": "configuration_tiny_own.TinyOwnConfig",
+            "AutoModel": "modeling_tiny_own.TinyOwnModel",
+            "AutoModelForTokenClassification": "modeling_tiny_own.TinyOwnForTokenClassification",
+            "AutoModelForSequenceClassification": "modeling_tiny_own.TinyOwnForSequenceClassification",
+            "AutoModelForMaskedLM": "modeling_tiny_own.TinyOwnForMaskedLM",
+        },
+    })
+    (path / "config.json").write_text(json.dumps(config, indent=2), encoding="utf-8")
+    for name, code in CODE_OF_ITS_OWN.items():
+        (path / name).write_text(code, encoding="utf-8")
+
+
 def build_tiny_masked_lm(path):
     """A tiny BERT that predicts masked words, as the HuggingFace Hub has the models: the model with its head, and no pooler.
 

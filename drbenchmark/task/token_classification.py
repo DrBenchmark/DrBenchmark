@@ -180,9 +180,9 @@ class Task(base.Task):
             label_list = dataset["train"].features[tag_column][0].names
         run.labels = label_list
 
-        tokenizer = AutoTokenizer.from_pretrained(args.model_name)
+        tokenizer = AutoTokenizer.from_pretrained(args.model_name, **training.code_options(args))
 
-        model = AutoModelForTokenClassification.from_pretrained(args.model_name, num_labels=len(label_list))
+        model = AutoModelForTokenClassification.from_pretrained(args.model_name, num_labels=len(label_list), **training.code_options(args))
         base.name_outputs(model, label_list)
 
         # Every sub-token of a word learns its label when the words are tokenized one by one

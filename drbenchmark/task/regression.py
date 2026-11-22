@@ -62,8 +62,8 @@ class Task(base.Task):
         args, dataset = run.args, run.dataset
         model_name = base.model_of(args)
 
-        tokenizer = AutoTokenizer.from_pretrained(args.model_name, use_fast=True)
-        model = AutoModelForSequenceClassification.from_pretrained(args.model_name, num_labels=1)
+        tokenizer = AutoTokenizer.from_pretrained(args.model_name, use_fast=True, **training.code_options(args))
+        model = AutoModelForSequenceClassification.from_pretrained(args.model_name, num_labels=1, **training.code_options(args))
 
         def preprocess_function(e):
 

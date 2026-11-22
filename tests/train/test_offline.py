@@ -217,11 +217,13 @@ def test_model_whose_architecture_the_installed_library_does_not_know(trainer, a
     (mine / "config.json").write_text(json.dumps({"model_type": "futurebert"}))
     assert store.too_recent(store.resolve(str(mine))).startswith(f"The model {mine} is a `futurebert` model, ")
 
-    # An architecture that the library knows, a model that brings the code of its own classes, and a configuration that says nothing
-    for config in ({"model_type": "bert"}, {"model_type": "futurebert", "auto_map": {"AutoConfig": "configuration_futurebert.FutureBertConfig"}},
-                   {}, {"model_type": 3}, [], "{not json"):
+    # An architecture that the library knows, and a configuration that says nothing
+    for config in ({"model_type": "bert"}, {}, {"model_type": 3}, [], "{not json"):
         configured(config)
         assert trainer.check_copies(arguments()) is None, config
+    # A model that has the code of its own classes is not of an architecture of the library: this code says what it is
+    configured({"model_type": "futurebert", "auto_map": {"AutoConfig": "configuration_futurebert.FutureBertConfig"}})
+    assert store.too_recent(store.resolve("Some-Org/Some-Model")) is None
     # A model that is read from the Hub has no file to look at
     assert store.too_recent(store.Model("Another-Org/Model", "Another-Org/Model", "Another-Org/Model")) is None
 
@@ -253,6 +255,127 @@ def test_model_whose_tokenizer_the_installed_library_cannot_read(trainer, argume
     for tokenizer in (read, json.dumps(read)[:60], "{}", "not json", None):
         configured({"model_type": "roberta"}, tokenizer=tokenizer)
         assert trainer.check_copies(arguments()) is None, tokenizer
+
+
+@pytest.fixture
+def names(tmp_path, monkeypatch):
+    """A `config.yaml` that names the models whose own code may be executed: the ones that are given."""
+    from drbenchmark import paths
+
+    def names(*models, written=None):
+        config = tmp_path / "config.yaml"
+        listed = "trust_remote_code:\n" + "".join(f"  - {model}\n" for model in models) if models else ""
+        config.write_text("offline: True\n" + (listed if written is None else written))
+        monkeypatch.setattr(paths, "CONFIG_FILE", str(config))
+        return config
+
+    return names
+
+
+OWN_CLASSES = {"AutoConfig": "configuration_own.OwnConfig", "AutoModelForTokenClassification": "modeling_own.OwnForTokenClassification"}
+
+
+def test_model_that_has_the_code_of_its_own_classes(trainer, arguments, saved_corpus, saved_model, configured, names):
+    """EuroBERT before transformers 5: loading it executes the code of its repository. A run only does for the models that config.yaml names."""
+    from drbenchmark.model import store
+
+    model = store.Model("Some-Org/Some-Model", str(saved_model), "Some-Org/Some-Model")
+    for file in ("configuration_own.py", "modeling_own.py"):
+        (saved_model / file).write_text("# The classes of the model\n")
+    configured({"model_type": "own", "auto_map": OWN_CLASSES})
+    assert store.own_code(str(saved_model)) == ["configuration_own.py", "modeling_own.py"]
+
+    # Not named: the run stops before the library asks whether to execute the code, which would wait for an answer
+    config = names()
+    not_named = (
+        f"The model Some-Org/Some-Model has the code of its own classes, configuration_own.py and modeling_own.py in {saved_model}: "
+        "they are not classes of transformers, and loading the model executes this code.\n"
+        f"The code of a model is only executed when {config} names the model. Read these files, then add the model there:\n\n"
+        "trust_remote_code:\n  - Some-Org/Some-Model"
+    )
+    assert message_of(trainer, arguments()) == not_named and store.code_options(model) == {"trust_remote_code": False}
+    names("Another-Org/Model")
+    assert message_of(trainer, arguments()) == not_named
+    # Named: the run goes on, and the library is told to execute the code
+    names("Another-Org/Model", "Some-Org/Some-Model")
+    assert trainer.check_copies(arguments()) is None and store.code_options(model) == {"trust_remote_code": True}
+    assert trainer.code_options(arguments()) == {"trust_remote_code": True}
+    for written in ("trust_remote_code: Some-Org/Some-Model\n", "trust_remote_code: [Some-Org/Some-Model, 3]\n"):
+        names(written=written)
+        assert store.trusted_code() == ["Some-Org/Some-Model"] and trainer.check_copies(arguments()) is None
+    # What is not a list of names names no model, and so does a file that is not there or cannot be read
+    for written in ("trust_remote_code: true\n", "trust_remote_code:\n", "trust_remote_code: {Some-Org/Some-Model: yes}\n", "- a\n- list\n", "{not yaml"):
+        config = names(written=written)
+        assert store.trusted_code() == [] and message_of(trainer, arguments()).startswith("The model Some-Org/Some-Model has the code of its own classes, "), written
+    config.unlink()
+    assert store.trusted_code() == [] and store.code_options(model) == {"trust_remote_code": False}
+
+
+def test_code_of_a_copy_is_the_one_that_was_saved(trainer, arguments, saved_corpus, saved_model, configured, names):
+    """The code that a run executes is the one of the copy, with the digests of its manifest: what could be read when the model was named."""
+    from drbenchmark.model import store
+
+    model = store.Model("Some-Org/Some-Model", str(saved_model), "Some-Org/Some-Model")
+    for file in ("configuration_own.py", "modeling_own.py"):
+        (saved_model / file).write_text("# The classes of the model\n")
+    configured({"model_type": "own", "auto_map": OWN_CLASSES})
+    names("Some-Org/Some-Model")
+    assert trainer.check_copies(arguments()) is None
+
+    # Another content of the same size: the copy is not damaged for a run, which only looks at the sizes
+    (saved_model / "modeling_own.py").write_text("# The classes of THE model\n")
+    assert store.state_of(str(saved_model))[0] == store.WHOLE
+    again = f"`python -m drbenchmark.model.cli download Some-Org/Some-Model --force --revision {'0123456789abcdef' * 2}01234567` saves it again, {HUB}."
+    assert message_of(trainer, arguments()) == (
+        f"The code of the copy of Some-Org/Some-Model in {saved_model} is not the one that was saved: modeling_own.py changed. A run does not execute it.\n{again}")
+    assert store.code_options(model) == {"trust_remote_code": False}
+    # A file of code that was added, in a directory too: the code of the model may import it
+    (saved_model / "modeling_own.py").write_text("# The classes of the model\n")
+    (saved_model / "more").mkdir()
+    (saved_model / "more" / "layers.py").write_text("")
+    assert message_of(trainer, arguments()) == (
+        f"The code of the copy of Some-Org/Some-Model in {saved_model} is not the one that was saved: more/layers.py was added. A run does not execute it.\n{again}")
+    (saved_model / "more" / "layers.py").unlink()
+    assert trainer.check_copies(arguments()) is None
+
+    # A model that was put there by hand has no digests: it is the directory of whoever put it there
+    (saved_model / "model.json").unlink()
+    (saved_model / "modeling_own.py").write_text("# Other classes\n")
+    assert trainer.check_copies(arguments()) is None and store.code_options(model) == {"trust_remote_code": True}
+
+
+def test_code_that_is_not_in_the_directory_of_a_model_is_not_executed(trainer, arguments, saved_corpus, saved_model, configured, names):
+    """What the library would download when the model is loaded: the code of another repository, or the one of a model that has no copy."""
+    from drbenchmark.model import store
+
+    config = names("Some-Org/Some-Model")
+    configured({"model_type": "own", "auto_map": {"AutoConfig": "configuration_own.OwnConfig", "AutoModel": "Other-Org/Other--modeling_other.OtherModel"}})
+    assert message_of(trainer, arguments()) == (
+        f"The model Some-Org/Some-Model names code of another repository for its classes (Other-Org/Other--modeling_other.OtherModel, in {saved_model / 'config.json'}): "
+        "the library would download this code to execute it, which a run does not do.")
+    # Named, and read from the Hub: the code would be the one that its repository has that day
+    online = arguments(offline=False, model_name="Some-Org/Some-Model")
+    shutil_copy = saved_model.rename(saved_model.with_name("Moved"))
+    assert message_of(trainer, online) == (
+        f"{config} names Some-Org/Some-Model among the models whose own code may be executed (`trust_remote_code`): this code is only executed "
+        f"from the copy of the model, which is saved at one commit.\n`python -m drbenchmark.model.cli download Some-Org/Some-Model` saves it, {HUB}.")
+    assert store.code_options(store.Model("Some-Org/Some-Model", "Some-Org/Some-Model", "Some-Org/Some-Model")) == {"trust_remote_code": False}
+    # Another model that is read from the Hub is loaded as before: the library is told not to execute code, and does not ask
+    assert trainer.check_copies(arguments(offline=False, model="Another-Org/Model", model_name="Another-Org/Model", hub_model_name="Another-Org/Model")) is None
+    assert shutil_copy.name == "Moved"
+
+
+def test_model_without_code_of_its_own_is_loaded_as_before(trainer, arguments, saved_corpus, saved_model, configured, names):
+    """The models of the paper have the classes of the library: nothing is executed for them, named or not."""
+    from drbenchmark.model import store
+
+    model = store.Model("Some-Org/Some-Model", str(saved_model), "Some-Org/Some-Model")
+    for listed in ((), ("Some-Org/Some-Model",)):
+        names(*listed)
+        for config in ({"model_type": "bert"}, {"model_type": "bert", "auto_map": None}, {"model_type": "bert", "auto_map": {}}, {}, "{not json"):
+            configured(config)
+            assert store.own_code(str(saved_model)) == [] and trainer.check_copies(arguments()) is None
+            assert store.code_options(model) == {"trust_remote_code": False}
 
 
 def test_missing_corpus_and_model(trainer, arguments):

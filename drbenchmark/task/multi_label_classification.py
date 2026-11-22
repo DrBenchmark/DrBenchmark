@@ -87,8 +87,9 @@ class Task(base.Task):
         labels_list = dataset["train"].features["specialities"].feature.names
         run.labels = labels_list
 
-        tokenizer = AutoTokenizer.from_pretrained(args.model_name, use_fast=True)
-        model = AutoModelForSequenceClassification.from_pretrained(args.model_name, num_labels=len(labels_list), problem_type="multi_label_classification")
+        tokenizer = AutoTokenizer.from_pretrained(args.model_name, use_fast=True, **training.code_options(args))
+        model = AutoModelForSequenceClassification.from_pretrained(
+            args.model_name, num_labels=len(labels_list), problem_type="multi_label_classification", **training.code_options(args))
         base.name_outputs(model, labels_list)
 
         def preprocess_function(e):
