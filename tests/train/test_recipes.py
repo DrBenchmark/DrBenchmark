@@ -294,6 +294,28 @@ def test_part_of_the_training_set_that_keeps_no_example_is_said(run_recipe, tiny
     assert run.run_files == [] and not names(run.directory / "models")
 
 
+@pytest.mark.parametrize("task_name", ["cas-pos", "frenchmedmcqa-mcqa", "clister-regr", "morfitt-cls"])
+def test_run_already_computed_shows_what_it_showed_when_it_ended(task_name, run_recipe, tiny_bert, synthetic_data):
+    """Started again, a run trains nothing: it writes the scores of its test set as its first run did, and where its results are."""
+    run = run_recipe(task_name, tiny_bert)
+    printed = run.log.splitlines()
+    first = next(index for index, line in enumerate(printed) if line.startswith("Test set: "))
+    last = next(index for index, line in enumerate(printed) if line.startswith("Results: "))
+    assert first < last and printed[last] == f"Results: runs/{run.run_files[0].name}"
+    written = os.stat(run.run_files[0]).st_mtime_ns
+
+    arguments = ["--data_dir", f"{synthetic_data}/", "--output_dir", f"{run.directory / 'models'}/", "--run_dir", f"{run.directory / 'runs'}/",
+                 "--offline", "True", "--seed", "0", "--epochs", "1"]
+    again = run_command(Task(task_name).command(tiny_bert) + arguments, cwd=run.directory)
+    assert again.returncode == 0, again.stdout + again.stderr
+    # Where its values come from, as its first run said it, then that it is computed
+    configuration = next(line for line in printed if line.startswith("Configuration: "))
+    assert again.stdout.splitlines() == [configuration, f"This configuration was already computed (seed: 0, model: {tiny_bert}).", "", *printed[first:last + 1]]
+    # Neither its arguments as a dictionary, nor a training, and its results are the ones of its first run
+    assert "{" not in again.stdout and "Training: " not in again.stdout + again.stderr
+    assert os.stat(run.run_files[0]).st_mtime_ns == written
+
+
 def test_run_under_the_earlier_name_of_the_proportion_is_the_run_of_today(run_recipe, tiny_bert, synthetic_data):
     """`--fewshot 0.5`, as `--train_ratio` was named: the same run, which is not computed again under the name of today."""
     earlier = run_recipe("cas-pos", tiny_bert, "--devices", "cpu", "--fewshot", "0.5")

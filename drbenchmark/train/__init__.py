@@ -5,6 +5,8 @@
 - `run`: the name of a run, the files that it writes and what it is computed with
 - `runs`: the runs that were computed, read from their results
 - `trainer`: the steps that the kinds of tasks share
+- `display`: the lines that a run writes about itself, and the scores of its test set
+- `progress`: what a run shows while it trains, one line for each epoch
 - `distributed`: the training of a run on several GPUs
 
 The package is also the function that trains, for a program: `from drbenchmark import train`,

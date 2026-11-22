@@ -1,11 +1,12 @@
-"""Tests of what a run shows while it trains and when it ends: `drbenchmark.train.display`."""
+"""Tests of what a run shows when it starts, while it trains and when it ends: `drbenchmark.train.display` and `drbenchmark.train.progress`."""
 
+import sys
 import types
 
 import pytest
 
 from drbenchmark.metrics import registry
-from drbenchmark.train import display
+from drbenchmark.train import display, progress
 
 
 def arguments(chosen_by="accuracy", greater_is_better=True):
@@ -27,7 +28,7 @@ def evaluation(epoch, loss, **scores):
 def epochs_of(shown=(), **kwargs):
     """The lines of a training, and what they are written in."""
     written = []
-    return display.Epochs(shown, write=written.append), written
+    return progress.Epochs(shown, write=written.append), written
 
 
 def test_numbers_are_written_as_a_table_has_them():
@@ -86,7 +87,7 @@ def test_star_is_on_the_model_that_the_trainer_keeps():
             metrics[name if name.startswith("eval_") else f"eval_{name}"] = score
             epochs.on_evaluate(args, state_of(), None, metrics=metrics)
         epochs.on_train_end(args, state_of(), None)
-        return [line.endswith(display.KEPT) for line in written[2:-2]], written[-1]
+        return [line.endswith(progress.KEPT) for line in written[2:-2]], written[-1]
 
     kept, last = stars([0.2, 0.2, 0.1, 0.3, 0.3])
     assert kept == [True, False, False, True, False] and last == "* The model of epoch 4 is kept: accuracy 0.3000 on the validation set."
@@ -150,7 +151,7 @@ def test_step_is_written_between_two_epochs_where_no_bar_is_drawn():
     # The last step is the end of an epoch, which has its line
     assert steps_written(500, last=1000) == ["        step 500 of 1000"]
     assert steps_written(0) == [] and steps_written(500, first_process=False) == [] and steps_written(500, last=499) == []
-    assert display.Epochs().steps == 0
+    assert progress.Epochs().steps == 0
 
 
 class FakeTrainer:
@@ -171,18 +172,18 @@ def test_trainer_writes_the_lines_instead_of_its_dictionaries(terminal, monkeypa
     """The callbacks of the Trainer that print what it logs are removed: the bars are only drawn on a terminal."""
     from transformers.trainer_callback import DefaultFlowCallback, PrinterCallback, ProgressCallback
 
-    monkeypatch.setattr(display.sys, "stderr", types.SimpleNamespace(isatty=lambda: terminal))
+    monkeypatch.setattr(progress.sys, "stderr", types.SimpleNamespace(isatty=lambda: terminal))
     for printer in (ProgressCallback(), PrinterCallback()):
         trainer = FakeTrainer([DefaultFlowCallback(), printer])
-        display.follow(trainer, ("exact_match",))
+        progress.follow(trainer, ("exact_match",))
         kinds = [type(callback) for callback in trainer.callbacks]
-        assert kinds == [DefaultFlowCallback] + ([display.Bars] if terminal else []) + [display.Epochs]
+        assert kinds == [DefaultFlowCallback] + ([progress.Bars] if terminal else []) + [progress.Epochs]
         assert trainer.callbacks[-1].shown == ("exact_match",)
         # Without the bars, the step of the training is written from time to time
-        assert trainer.callbacks[-1].steps == (0 if terminal else display.STEPS) and display.STEPS == 500
+        assert trainer.callbacks[-1].steps == (0 if terminal else progress.STEPS) and progress.STEPS == 500
     # The bars are the ones of the Trainer, which write nothing of what it logs above them
-    assert issubclass(display.Bars, ProgressCallback)
-    bars, written = display.Bars(), []
+    assert issubclass(progress.Bars, ProgressCallback)
+    bars, written = progress.Bars(), []
     bars.training_bar = types.SimpleNamespace(write=written.append)
     bars.on_log(arguments(), state_of(), None, logs={"loss": 1.0, "epoch": 1.0})
     assert written == []
@@ -252,6 +253,21 @@ def test_lines_are_printed_at_once(monkeypatch):
     assert output.written == "     1      2.9970\n" and output.flushed[-1:] == ["     1      2.9970\n"]
 
 
+def test_line_is_written_above_a_progress_bar(monkeypatch, capsys):
+    """With the library of the bars, a bar that is being drawn stays below the line. A run that stops before it loads the library has no bar: the line is printed."""
+    import tqdm.auto
+
+    above = []
+    monkeypatch.setattr(tqdm.auto.tqdm, "write", classmethod(lambda cls, line: above.append(line)))
+    display.write("     1      2.9970")
+    assert above == ["     1      2.9970"] and capsys.readouterr().out == ""
+    # Without the library, which the script of a run that is already computed does not load
+    monkeypatch.delitem(sys.modules, "tqdm")
+    display.write("Results: runs/cas-pos/run.json")
+    assert above == ["     1      2.9970"] and capsys.readouterr().out == "Results: runs/cas-pos/run.json\n"
+    assert "tqdm" not in sys.modules
+
+
 # ---------------------------------------------------------------------------------------------
 # What a run really prints
 # ---------------------------------------------------------------------------------------------
@@ -272,7 +288,8 @@ def test_run_shows_a_line_for_its_epoch_then_the_scores_of_its_test_set(task, ru
                f"--seed 0 --epochs 1{subset} --offline true")
     configuration = f"Configuration: {task.config_path}, then {REPO / 'config.yaml'}, then the command line ({options})"
     assert [line for line in printed if line.startswith("Configuration: ")] == [configuration]
-    assert printed.index(configuration) < printed.index(next(line for line in printed if line.startswith("Training: ")))
+    # It is the first line that the script writes, before it loads what trains
+    assert printed[0] == configuration
     state = result["trainer_state"]
     evaluation = next(entry for entry in state["log_history"] if "eval_loss" in entry)
     kind = registry.kind_of(task.name)
@@ -280,12 +297,12 @@ def test_run_shows_a_line_for_its_epoch_then_the_scores_of_its_test_set(task, ru
     assert f"Training: 12 examples, 1 epochs, {state['max_steps']} steps" in printed
     header = next(line for line in printed if line.startswith(" epoch  train loss  valid. loss"))
     titles = [title.strip() for title in header.split("  ") if title.strip()][3:]
-    computed = [name[len("eval_"):] for name in evaluation if name.startswith("eval_") and name not in display.NOT_SCORES]
+    computed = [name[len("eval_"):] for name in evaluation if name.startswith("eval_") and name not in progress.NOT_SCORES]
     assert titles == [display.title(name) for name in (kind.validation or computed)] and titles
     # One epoch: its line has the loss of the training and what the evaluation logged, and its model is the one that is kept
     loss = next(entry["loss"] for entry in state["log_history"] if "loss" in entry)
     cells = ["1", display.number(loss), display.number(evaluation["eval_loss"])] + [display.number(evaluation[f"eval_{name}"]) for name in (kind.validation or computed)]
-    assert printed[printed.index(header) + 1].split() == cells + [display.KEPT]
+    assert printed[printed.index(header) + 1].split() == cells + [progress.KEPT]
     chosen_by = result["validation"]["metric"]
     assert f"* The model of epoch 1 is kept: {display.title(chosen_by)} {display.number(result['validation']['score'])} on the validation set." in printed
     # What the Trainer logs is not printed as it is

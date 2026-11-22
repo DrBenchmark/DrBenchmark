@@ -19,14 +19,14 @@ from packaging.version import parse as parse_version
 from transformers import Trainer, TrainingArguments
 from transformers import __version__ as transformers_version
 
-from . import arguments, display, distributed
+from . import arguments, display, distributed, progress
 from .. import paths
 from ..corpus import registry as corpus_registry, sources as corpus_sources, store as corpus_store
 from ..metrics import registry as scores_registry
 from ..model import store as model_store
 from ..task.base import model_of
 from .run import COMPUTED, DESCRIPTION, Run, create_run_name, environment, get_model_path, get_run_path, report_status
-from .runs import described_limits, limits_of
+from .runs import described_limits, limits_of, main_scores, shown_scores
 
 
 transformers_version = parse_version(transformers_version)
@@ -97,9 +97,6 @@ def start(dataset_name, task=None):
         level=logging.INFO
     )
     logging.info(f"Working directory: {os.getcwd()}")
-    if not arguments.is_distributed_worker():
-        # Where the values of the run come from, once for a run: the processes of a distributed training read the same ones
-        display.configuration([shown_path(os.path.abspath(args.config)), shown_path(paths.CONFIG_FILE)], arguments.typed_options())
 
     set_seed(args.seed)
     check_copies(args, dataset_name)
@@ -176,7 +173,7 @@ def training_arguments(run, metric_for_best_model, **kwargs):
         run.checkpoints,
         **{'eval_strategy' if transformers_version >= parse_version('4.41') else 'evaluation_strategy': 'epoch'},
         save_strategy="epoch",
-        # The loss of the training is logged with each evaluation: a line of what the run shows, see `display`
+        # The loss of the training is logged with each evaluation: a line of what the run shows, see `progress`
         logging_strategy="epoch",
         learning_rate=args.learning_rate,
         per_device_train_batch_size=train_batch_size,
@@ -235,7 +232,7 @@ def train(run, trainer):
     """
     logging.info("***** Starting Training *****")
     kind = scores_registry.kind_of(run.args.task or "")
-    display.follow(trainer, kind.validation if kind is not None else ())
+    progress.follow(trainer, kind.validation if kind is not None else ())
     if distributed.processes(run.args) > 1 and not distributed.is_worker():
         # The GPU of the run is left to the processes while they train
         device = trainer.model.device
@@ -260,34 +257,6 @@ def train(run, trainer):
 def np_encoder(object):
     if isinstance(object, np.generic):
         return object.item()
-
-
-def main_scores(metrics):
-    """The scores of a run that are numbers, and the averaged F1 of a classification: {name: score}."""
-    scores = {}
-    for name, value in metrics.items():
-        if isinstance(value, (int, float)) and not isinstance(value, bool):
-            scores[name] = value
-        elif isinstance(value, dict) and name in ("macro avg", "weighted avg") and "f1-score" in value:
-            scores[f"{name} f1-score"] = value["f1-score"]
-    return scores
-
-
-def shown_scores(run, metrics):
-    """The scores of the test set that a run shows when it ends: the ones that are kept of a task of its kind, or else its scores that are numbers."""
-    kind = scores_registry.kind_of(run.args.task or "")
-    if kind is not None:
-        try:
-            return {score.name: score.of(metrics) for score in kind.scores}
-        except (KeyError, TypeError):
-            pass
-    return main_scores(metrics)
-
-
-def shown_path(path):
-    """A path as a run shows it: from the current directory when it is in it, as `runs/cas-pos/<run>.json`."""
-    relative = os.path.relpath(path)
-    return path if relative.startswith(os.pardir) else relative
 
 
 def validation_score(trainer):
@@ -452,5 +421,5 @@ def save_results(run, trainer, metrics, identifiers, real_labels, system_predict
             },
             'trainer_state': dataclasses.asdict(trainer.state),
         }, f, ensure_ascii=False, indent=4, default=np_encoder)
-    display.test_scores(shown_scores(run, metrics), len(real_labels), shown_path(run.path))
+    display.test_scores(shown_scores(run.args.task, metrics), len(real_labels), display.shown_path(run.path))
     report_status(COMPUTED, run.path)

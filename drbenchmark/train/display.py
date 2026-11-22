@@ -1,41 +1,25 @@
-"""What a run shows when it starts, while it trains and when it ends: where its values come from, one line for each epoch, then the scores of the test set.
+"""The lines that a run writes about itself: where its values come from, and the scores of its test set.
 
-The Trainer of transformers prints what it logs as it is: a dictionary for each evaluation, with
-the durations of the evaluation among its scores, and another one for the loss of the training.
-A run shows a table instead, with one line for each epoch:
-
-     epoch  train loss  valid. loss  hamming score  exact match
-         1      3.1269       2.6726         0.2990       0.1314  *
-         2      2.9431       2.6581         0.3012       0.1378  *
-         3      2.8012       2.6776         0.2954       0.1282
-
-A star marks an epoch whose model is the one that the run keeps so far: the one that the score of
-`metric_for_best_model` chooses, as the Trainer does. The scores are the ones that the training
-computes on the validation set: the ones of the kind of the task when it names some
-(`metrics.registry`), or all of them.
-
-Nothing that is computed changes: the lines are written from what the Trainer logs. Where no
-progress bar is drawn, in the log of a job, the step of the training is written from time to time.
+Nothing here loads the libraries that train. A run whose results exist shows its scores and stops
+before they are loaded: see `arguments.parse_args`. What a run shows while it trains, one line
+for each epoch, is written by `progress` with the functions that are here.
 """
 
+import os
 import sys
-
-from transformers import TrainerCallback
-from transformers.trainer_callback import PrinterCallback, ProgressCallback
-
-# What an evaluation logs that is neither a score nor its loss
-NOT_SCORES = ("eval_loss", "eval_runtime", "eval_samples_per_second", "eval_steps_per_second", "eval_model_preparation_time", "epoch", "step")
-# The star of the model that is kept so far
-KEPT = "*"
-# Where no progress bar is drawn, the step of a training is written every so many steps: a long epoch is not silent
-STEPS = 500
 
 
 def write(line):
-    """Print a line on the standard output, at once: a progress bar that is being drawn is kept below it."""
-    from tqdm.auto import tqdm
+    """Print a line on the standard output, at once: a progress bar that is being drawn is kept below it.
 
-    tqdm.write(line)
+    A bar is only drawn once the library of the bars is loaded: a run that stops before it loads it writes without it.
+    """
+    if "tqdm" in sys.modules:
+        from tqdm.auto import tqdm
+
+        tqdm.write(line)
+    else:
+        print(line)
     sys.stdout.flush()
 
 
@@ -65,110 +49,10 @@ def row(cells, widths):
     return "  ".join(cell.rjust(width) for cell, width in zip(cells, widths)).rstrip()
 
 
-class Bars(ProgressCallback):
-    """The progress bars of the Trainer, without the dictionaries that it writes above them."""
-
-    def on_log(self, args, state, control, logs=None, **kwargs):
-        pass
-
-
-class Epochs(TrainerCallback):
-    """Writes one line for each evaluation of a training: its epoch, the losses and the scores of the validation set.
-
-    Args:
-        shown: the names of the scores to show, in their order: every score that the training computes when none is named.
-        write: what prints a line.
-        steps: the step of the training is written every `steps` steps, between the lines of two epochs: never when it is 0.
-    """
-
-    def __init__(self, shown=(), write=write, steps=0):
-        self.shown = tuple(shown)
-        self.write = write
-        self.steps = steps
-        # The loss of the training that was logged last: the one of the epoch that ends, with `logging_strategy="epoch"`
-        self.loss = None
-        # The names of the scores of the table and the widths of its columns, once the first evaluation gave them
-        self.names = None
-        self.widths = None
-        # The score and the epoch of the model that is kept so far
-        self.kept = None
-        self.kept_epoch = None
-        # An evaluation that follows the training is the one of the model that is kept: it is not an epoch
-        self.trained = False
-
-    def on_train_begin(self, args, state, control, **kwargs):
-        if not state.is_world_process_zero:
-            return
-        self.trained = False
-        examples = None
-        try:
-            examples = len(kwargs["train_dataloader"].dataset)
-        except (KeyError, AttributeError, TypeError):
-            pass
-        of_examples = f"{examples} examples, " if examples is not None else ""
-        self.write(f"Training: {of_examples}{epoch_number(state.num_train_epochs)} epochs, {state.max_steps} steps")
-
-    def on_step_end(self, args, state, control, **kwargs):
-        if self.steps and state.is_world_process_zero and state.global_step % self.steps == 0 and state.global_step < state.max_steps:
-            self.write(f"        step {state.global_step} of {state.max_steps}")
-
-    def on_log(self, args, state, control, logs=None, **kwargs):
-        if state.is_world_process_zero and logs and "loss" in logs:
-            self.loss = logs["loss"]
-
-    def is_kept(self, args, metrics):
-        """Whether the model of an evaluation takes the place of the one that is kept: as the Trainer decides it."""
-        chosen_by = args.metric_for_best_model
-        if not chosen_by:
-            return False
-        score = metrics.get(chosen_by if chosen_by.startswith("eval_") else f"eval_{chosen_by}")
-        if score is None:
-            return False
-        if self.kept is None or (score > self.kept if args.greater_is_better else score < self.kept):
-            self.kept = score
-            return True
-        return False
-
-    def on_evaluate(self, args, state, control, metrics=None, **kwargs):
-        if not state.is_world_process_zero or self.trained or not metrics:
-            return
-        if self.names is None:
-            computed = [name[len("eval_"):] for name in metrics if name.startswith("eval_") and name not in NOT_SCORES]
-            self.names = [name for name in self.shown if name in computed] or computed
-            titles = ["epoch", "train loss", "valid. loss"] + [title(name) for name in self.names]
-            self.widths = [max(len(text), 6) for text in titles]
-            self.write("")
-            self.write(row(titles, self.widths))
-        epoch = metrics.get("epoch", state.epoch)
-        cells = [epoch_number(epoch), number(self.loss), number(metrics.get("eval_loss"))] + [number(metrics.get(f"eval_{name}")) for name in self.names]
-        line = row(cells, self.widths)
-        if self.is_kept(args, metrics):
-            self.kept_epoch = epoch
-            line += f"  {KEPT}"
-        self.write(line)
-
-    def on_train_end(self, args, state, control, **kwargs):
-        if not state.is_world_process_zero:
-            return
-        self.trained = True
-        if self.kept_epoch is not None:
-            chosen_by = args.metric_for_best_model
-            self.write("")
-            self.write(f"{KEPT} The model of epoch {epoch_number(self.kept_epoch)} is kept: {title(chosen_by)} {number(self.kept)} on the validation set.")
-
-
-def follow(trainer, shown=()):
-    """Make a Trainer show its epochs as the lines of a table, instead of the dictionaries that it logs.
-
-    The progress bars are only drawn on a terminal: in a file, as the log of a job, each of their
-    states would be a line. The step of the training is written there instead, every `STEPS` steps.
-    """
-    for printer in (ProgressCallback, PrinterCallback):
-        trainer.remove_callback(printer)
-    on_a_terminal = sys.stderr.isatty()
-    if on_a_terminal:
-        trainer.add_callback(Bars())
-    trainer.add_callback(Epochs(shown, steps=0 if on_a_terminal else STEPS))
+def shown_path(path):
+    """A path as a run shows it: from the current directory when it is in it, as `runs/cas-pos/<run>.json`."""
+    relative = os.path.relpath(path)
+    return path if relative.startswith(os.pardir) else relative
 
 
 def configuration(files, options=(), write=write):

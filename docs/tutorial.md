@@ -70,7 +70,7 @@ The name of a run is built from what it computes: its task, its model, its seed 
 
 ## 2. Do a second run
 
-The same command, a second time, computes nothing: the results of its run exist.
+The same command, a second time, computes nothing: the results of its run exist. It shows the scores that the run got on its test set, and where its results are.
 
 ```bash
 python -m drbenchmark.train.cli --tasks quaero-ner_medline --models Dr-BERT/DrBERT-7GB --offline false --epochs 5
@@ -82,7 +82,11 @@ python -m drbenchmark.train.cli --tasks quaero-ner_medline --models Dr-BERT/DrBE
 2026-11-22 14:39:41 INFO::=============================
 ...
 This configuration was already computed (seed: 0, model: Dr-BERT/DrBERT-7GB).
-...
+
+Test set: 833 examples
+    overall f1        0.5664
+    overall accuracy  0.8424
+Results: runs/quaero-ner_medline/DrBenchmark-quaero-ner_medline-988fab3d3f682c77.json
 2026-11-22 14:39:41 INFO::1 run(s): 0 computed, 1 already computed, 0 failed
 ```
 

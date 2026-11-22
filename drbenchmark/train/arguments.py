@@ -12,9 +12,11 @@ import shlex
 import random
 import argparse
 
+from . import display
 from .. import dependencies, paths
 from ..model.store import TRUSTED_CODE, ModelsFileError, resolve
 from .run import ALREADY_COMPUTED, EARLIER_NAMES, get_run_path, report_status
+from .runs import shown_scores
 
 
 subset2task_detail = {
@@ -395,10 +397,32 @@ def read_arguments(argv=None):
     return args
 
 
+def show_computed(args):
+    """Show what a run that is already computed got on its test set, as the run did when it ended, and where its results are.
+
+    Results that cannot be read as the ones of a run are still said to be there: the run is not computed again.
+    """
+    path = get_run_path(args)
+    try:
+        with open(path, encoding="utf-8") as f:
+            results = json.load(f)
+        scores, examples = shown_scores(args["task"], results["metrics"]), len(results["predictions"]["real_labels"])
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        display.write(f"Results: {display.shown_path(path)}")
+        return
+    display.test_scores(scores, examples, display.shown_path(path))
+
+
 def parse_args():
-    """The arguments of the run that the script is started for: its seed is drawn when it has none, and the script stops when its results exist."""
+    """The arguments of the run that the script is started for: its seed is drawn when it has none, and the script stops when its results exist.
+
+    The script first says where the values of its run come from, as soon as they are read: a run that
+    is already computed says it too. The processes of a distributed training read the same ones, and say nothing.
+    """
     args = read_arguments()
     use_devices(args['devices'])
+    if not is_distributed_worker():
+        display.configuration([display.shown_path(os.path.abspath(args["config"])), display.shown_path(paths.CONFIG_FILE)], typed_options())
 
     if args["offline"]:
         os.environ["WANDB_DISABLED"] = "true"
@@ -416,9 +440,8 @@ def parse_args():
         # If a seed was provided: checl whether it was already computed
         if os.path.exists(get_run_path(args)):
             # If yes do nothing
-            print(f"This configuration was already computed (seed: {args['seed']}, model: {args['model']}).")
-            print(json.dumps(args))
-            print("Exiting...")
+            display.write(f"This configuration was already computed (seed: {args['seed']}, model: {args['model']}).")
+            show_computed(args)
             report_status(ALREADY_COMPUTED, get_run_path(args))
             exit(0)
 

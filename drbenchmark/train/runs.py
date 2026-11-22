@@ -34,6 +34,28 @@ def described_limits(limits):
     return ", ".join(f"{split} {limits[name]}" for name, split in LIMITS.items() if name in limits)
 
 
+def main_scores(metrics):
+    """The scores of a run that are numbers, and the averaged F1 of a classification: {name: score}."""
+    scores = {}
+    for name, value in metrics.items():
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            scores[name] = value
+        elif isinstance(value, dict) and name in ("macro avg", "weighted avg") and "f1-score" in value:
+            scores[f"{name} f1-score"] = value["f1-score"]
+    return scores
+
+
+def shown_scores(task, metrics):
+    """The scores of the test set that a run shows: the ones that are kept of a task of its kind, or else its scores that are numbers."""
+    kind = registry.kind_of(task or "")
+    if kind is not None:
+        try:
+            return {score.name: score.of(metrics) for score in kind.scores}
+        except (KeyError, TypeError):
+            pass
+    return main_scores(metrics)
+
+
 def train_ratio_of(hyperparameters):
     """The proportion of the training set that a run used, from the hyper-parameters of its results: 1.0 when they do not say it.
 

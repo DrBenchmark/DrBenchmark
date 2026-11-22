@@ -1,6 +1,7 @@
 """Tests of `drbenchmark.train.arguments` and `drbenchmark.train.run`: command line of a script, and names of the runs."""
 
 import argparse
+import json
 import os
 import re
 import subprocess
@@ -186,17 +187,66 @@ def test_run_of_the_repository_already_computed_is_skipped(parse, stores, capsys
     with pytest.raises(SystemExit) as exit_info:
         parse("cas-pos", "--seed", "1")
     assert exit_info.value.code == 0
-    assert capsys.readouterr().out.startswith(f"This configuration was already computed (seed: 1, model: {MODEL}).\n")
+    # The script first says where the values of its run come from, then that the run is computed
+    configuration, said = capsys.readouterr().out.splitlines()[:2]
+    assert configuration == f"Configuration: {Task('cas-pos').config_path}, then {REPO / 'config.yaml'}, then the command line (--model_name {MODEL} --seed 1)"
+    assert said == f"This configuration was already computed (seed: 1, model: {MODEL})."
     # The run of another task, or with another seed, is not this one
     assert parse("cas-cls", "--seed", "1").seed == 1 and parse("cas-pos", "--seed", "2").seed == 2
+
+
+def test_run_already_computed_shows_the_scores_of_its_test_set(parse, stores, capsys, tmp_path):
+    """What the run wrote when it ended, and not its arguments: the scores that are kept of its task, its test set and where its results are."""
+    args = parse("frenchmedmcqa-mcqa", "--seed", "1")
+    run_path = run_module.get_run_path(args)
+    os.makedirs(os.path.dirname(run_path))
+    results = {"metrics": {"hamming_score": 0.3227491961414791, "exact_match": 0.13987138263665594, "other": 1.0},
+               "hyperparameters": {"task": "frenchmedmcqa-mcqa", "seed": 1}, "predictions": {"real_labels": [[0, 1]] * 622}}
+    said = f"This configuration was already computed (seed: 1, model: {MODEL}).\n"
+
+    def started_again(written):
+        with open(run_path, "w") as f:
+            f.write(written)
+        capsys.readouterr()
+        with pytest.raises(SystemExit) as stopped:
+            parse("frenchmedmcqa-mcqa", "--seed", "1")
+        assert stopped.value.code == 0
+        # Where the values of the run come from, which a run that is computed says too, then what follows
+        configuration, _, following = capsys.readouterr().out.partition("\n")
+        assert configuration == (f"Configuration: {Task('frenchmedmcqa-mcqa').config_path}, then {REPO / 'config.yaml'}, "
+                                 f"then the command line (--model_name {MODEL} --seed 1)")
+        return following
+
+    # The run is started from the scripts of its recipe, which its results are not in: their path is whole
+    assert started_again(json.dumps(results)) == (
+        f"{said}\nTest set: 622 examples\n    hamming score  0.3227\n    exact match    0.1399\nResults: {run_path}\n")
+    # Results that are not the ones of a run, or that cannot be read: the run is not computed again, and where they are is said
+    for written in ("", "{}", "not JSON", json.dumps({"metrics": {"hamming_score": 0.5}}), json.dumps([1, 2]), json.dumps({"metrics": None, "predictions": None})):
+        assert started_again(written) == f"{said}Results: {run_path}\n", written
+    # Results whose scores are not the ones of their kind of task show the numbers that they have
+    results["metrics"] = {"accuracy": 0.5, "names": ["a"], "macro avg": {"f1-score": 0.25}}
+    assert started_again(json.dumps(results)) == f"{said}\nTest set: 622 examples\n    accuracy            0.5000\n    macro avg f1-score  0.2500\nResults: {run_path}\n"
+
+
+def test_scores_that_a_run_shows_are_the_ones_of_its_kind_of_task():
+    from drbenchmark.train import runs
+
+    report = {"macro avg": {"f1-score": 0.25, "precision": 0.5}, "weighted avg": {"f1-score": 0.75}, "accuracy": 0.5, "0": {"f1-score": 1.0}}
+    assert runs.shown_scores("cas-cls", report) == {"macro_f1": 0.25, "weighted_f1": 0.75}
+    assert runs.shown_scores("cas-pos", {"overall_f1": 0.5, "overall_accuracy": 0.75, "DISO": {"f1": 1.0}}) == {"overall_f1": 0.5, "overall_accuracy": 0.75}
+    # A task whose name does not say its kind, or whose scores are not the ones of its kind: the numbers, and the averaged F1 of a classification
+    assert runs.shown_scores("mycorpus-other", report) == runs.shown_scores(None, report) == runs.main_scores(report)
+    assert runs.main_scores(report) == {"macro avg f1-score": 0.25, "weighted avg f1-score": 0.75, "accuracy": 0.5}
+    assert runs.shown_scores("cas-pos", {"accuracy": 0.5, "kept": True}) == {"accuracy": 0.5}
 
 
 @pytest.mark.parametrize("task", ALL_TASKS, ids=task_ids)
 def test_run_already_computed_is_skipped_before_the_libraries_are_loaded(task, parse, tmp_path):
     """Loading torch and transformers takes seconds: the script of a run whose results exist stops before."""
     options = ["--seed", "0", "--run_dir", f"{tmp_path}/"]
-    # The results of the run, where its script looks for them
-    open(run_module.get_run_path(parse(task, *options)), "w").close()
+    # The results of the run, where its script looks for them: the script shows their scores
+    with open(run_module.get_run_path(parse(task, *options)), "w") as f:
+        json.dump({"metrics": {"accuracy": 0.5}, "predictions": {"real_labels": [0, 1, 0]}}, f)
 
     # The script, as the command that trains starts it: from any directory
     program, *arguments = task.command(MODEL)
@@ -204,9 +254,11 @@ def test_run_already_computed_is_skipped_before_the_libraries_are_loaded(task, p
         [program, "-X", "importtime", *arguments, *options], cwd=tmp_path, capture_output=True, text=True, timeout=120,
     )
     assert completed.returncode == 0, completed.stderr[-3000:]
-    assert completed.stdout.startswith(f"This configuration was already computed (seed: 0, model: {MODEL}).\n")
+    configuration, _, following = completed.stdout.partition("\n")
+    assert configuration.startswith(f"Configuration: {task.config_path}, then {REPO / 'config.yaml'}, then the command line (--model_name {MODEL} ")
+    assert following.startswith(f"This configuration was already computed (seed: 0, model: {MODEL}).\n\nTest set: 3 examples\n    accuracy  0.5000\nResults: ")
     imported = {line.split("|")[-1].strip().split(".")[0] for line in completed.stderr.splitlines() if line.startswith("import time:")}
-    assert "yaml" in imported and not imported & {"torch", "transformers", "datasets", "numpy"}
+    assert "yaml" in imported and not imported & {"torch", "transformers", "datasets", "numpy", "tqdm"}
 
 
 def test_arguments_of_a_run_are_read_once(parse, monkeypatch):
