@@ -342,6 +342,10 @@ def test_copy_has_the_files_that_a_load_reads(name):
       "checkpoint-500/config.json", "custom_generate/generate.py", "model.mlmodel"],
      ["checkpoint-500/config.json", "checkpoint-500/model.safetensors", "coreml/model.mlpackage/Manifest.json", "custom_generate/generate.py", "model.gguf",
       "model.mlmodel", "model.onnx", "model.tflite", "onnx/config.json", "onnx/model_quantized.onnx", "openvino/openvino_model.bin", "openvino_model.xml", "rust_model.ot"]),
+    # What a training left, whatever its name: the checkpoint of 1.7 GB of almanach/moderncamembert-base, the states of a training in a directory
+    (["config.json", "model.safetensors", "pytorch_model.bin", "p3_final_ckpt.pt", "vocab.txt", "last.pth", "states/optimizer.pt", "states/rng_state_3.pth",
+      "summaries/p2/events.out.tfevents.1740715213.jzxh001.3324161.52", "summaries/training_summary.txt"],
+     ["last.pth", "p3_final_ckpt.pt", "pytorch_model.bin", "states/optimizer.pt", "states/rng_state_3.pth", "summaries/p2/events.out.tfevents.1740715213.jzxh001.3324161.52"]),
     # The files of the tokenizers are never chosen by their names: whatever looks like one is copied
     (["config.json", "model.safetensors", "vocab.bin", "vocab.pkl", "spm.model", "tokenizer.model", "bpe.codes", "dict.txt", "source.spm", "merges.txt",
       "chat_template.jinja", "additional_chat_templates/tool.jinja", "generation_config.json", "1_Pooling/config.json", "sub/tf_model.h5", "MODEL.ONNX"], []),

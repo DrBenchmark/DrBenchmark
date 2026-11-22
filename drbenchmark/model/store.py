@@ -46,8 +46,8 @@ NOT_COPIED = (
     # The weights of other libraries, and the exports of the model
     "tf_model.h5", "flax_model.msgpack", "rust_model.ot", "*.onnx", "onnx/*", "openvino/*", "openvino_model.*", "coreml/*",
     "*.mlmodel", "*.tflite", "*.ckpt*", "*.gguf", "*.neuron",
-    # What a training left next to the model
-    "optimizer.pt", "scheduler.pt", "scaler.pt", "rng_state*.pth", "training_args.bin", "trainer_state.json", "*tfevents*", "checkpoint-*/*",
+    # What a training left next to the model: its states and its checkpoints, which are pickles that no load reads, and its logs
+    "*.pt", "*.pth", "training_args.bin", "trainer_state.json", "*tfevents*", "checkpoint-*/*",
     # Code that recent versions of `transformers` run from a directory without asking, and from the Hub only when it is asked
     "custom_generate/*",
     # The files and the directories whose names begin with a dot, as the `.gitattributes` that every repository has:
