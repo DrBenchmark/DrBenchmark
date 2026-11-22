@@ -21,7 +21,7 @@ from helpers import Task, copy_package, read_json, run_tool, use_repository
 
 N_TEST = synthetic.SPLIT_SIZES["test"]
 # The datasets of the benchmark, and their tasks, but the ones of DEFT-2019
-N_DATASETS, N_TASKS = 24, 26
+N_DATASETS, N_TASKS = 26, 28
 
 
 @pytest.fixture
@@ -256,6 +256,7 @@ def test_build_latex_table_of_scores(repository, elsewhere):
             "cas|cls|1.0": {"macro_f1": 0.5, "weighted_f1": 0.625},
             "clister|regr|1.0": {"edrm": 0.75, "spearman_correlation_coef": 0.8},
             "frenchmedmcqa|mcqa|1.0": {"hamming_score": 0.3, "exact_match": 0.125},
+            "mediqal|mcqa_mcqm|1.0": {"hamming_score": 0.5, "exact_match": 0.25},
         },
         "another/model": {"cas|pos|1.0": {"overall_f1": 0.8, "overall_accuracy": 0.85}},
     }))
@@ -275,7 +276,9 @@ def test_build_latex_table_of_scores(repository, elsewhere):
     assert " & CLS & 62.5 & - \\\\ " in table
     assert "\\multirow{2}{*}{CLISTER} & REGR & 0.75 / 0.8 & - \\\\ " in table
     assert "\\multirow{2}{*}{FRENCHMEDMCQA} & MCQA & 30.0 / 12.5 & - \\\\ " in table
-    assert table.count(" \\\\ ") == 5
+    # The two scores of every task whose questions have answers to choose among
+    assert "\\multirow{2}{*}{MEDIQAL} & MCQA_MCQM & 50.0 / 25.0 & - \\\\ " in table
+    assert table.count(" \\\\ ") == 6
 
 
 def test_build_latex_table_of_the_models_file(repository, elsewhere):

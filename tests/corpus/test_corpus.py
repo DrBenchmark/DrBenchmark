@@ -27,6 +27,8 @@ SPLITS = ("train", "validation", "test")
 REVISION = "0123456789abcdef0123456789abcdef01234567"
 # The subsets of the corpora of the benchmark that are on the HuggingFace Hub
 ON_THE_HUB = [(corpus.name, subset) for corpus in registry.CORPORA.values() if isinstance(corpus.source, sources.Hub) for subset in corpus.subsets]
+# The subsets of the ones that are read where their authors distribute them
+ON_THE_WEB = [(corpus.name, subset) for corpus in registry.CORPORA.values() if isinstance(corpus.source, sources.Web) for subset in corpus.subsets]
 
 
 def small_corpus(labels=("first", "second"), sizes=(4, 2, 2)):
@@ -52,7 +54,26 @@ def repository(tmp_path, monkeypatch):
 
 
 @pytest.fixture
-def hub(monkeypatch):
+def web(monkeypatch):
+    """The web: it gives the synthetic datasets of the corpora that are read where their authors distribute them, and records what it is asked for.
+
+    A source whose files are on the disk, the one of a test, is read as it is.
+    """
+    asked, read = [], sources.Web.fetch
+
+    def fetch(self, subset):
+        if all(url.startswith("file://") for files in self.files.values() for url, _ in files.values()):
+            return read(self, subset)
+        asked.append((self.converter, subset))
+        self.fetched = subset
+        return synthetic.dataset_of(self.converter, subset)
+
+    monkeypatch.setattr(sources.Web, "fetch", fetch)
+    return asked
+
+
+@pytest.fixture
+def hub(monkeypatch, web):
     """The HuggingFace Hub: it gives the synthetic datasets, and records what it is asked for."""
     asked = []
 
@@ -666,19 +687,25 @@ def test_files_of_a_subset_are_downloaded_under_their_names(tmp_path):
 # The command: download, list, info, verify
 # ---------------------------------------------------------------------------------------------
 
-def test_download_saves_every_corpus_of_the_hub(corpus_command, repository, hub):
+def test_download_saves_every_corpus_that_is_downloaded(corpus_command, repository, hub, web):
     corpus_command("download")
     assert hub == [(f"DrBenchmark/{corpus}", subset) for corpus, subset in ON_THE_HUB] and len(hub) == 24
+    # The corpora that are read where their authors distribute them are saved with the ones of the Hub
+    assert web == [(corpus.lower(), subset) for corpus, subset in ON_THE_WEB] and ("mediqal", "mcqu") in web
     saved = {(corpus, subset): manifest for corpus, subset, manifest in store.saved_corpora()}
-    assert set(saved) == {(corpus.lower(), subset or "default") for corpus, subset in ON_THE_HUB}
+    assert set(saved) == {(corpus.lower(), subset or "default") for corpus, subset in ON_THE_HUB + ON_THE_WEB}
     assert saved["quaero", "medline"]["source"] == {"type": "hub", "repository": "DrBenchmark/QUAERO", "revision": REVISION}
-    # DEFT-2019 is not on the Hub
+    files = {f"mcqm/{split}.json": registry.MEDIQAL_FILES["mcqm"][f"mcqm/{split}.json"] for split in ("train", "validation", "test")}
+    assert saved["mediqal", "mcqm"]["source"] == {"type": "web", "converter": "mediqal", "files": {name: {"url": url, "sha256": digest} for name, (url, digest) in files.items()}}
+    assert saved["mediqal", "mcqm"]["licence"] == "cc-by-4.0"
+    # DEFT-2019 is not downloaded
     assert not (repository / "corpora" / "deft2019").exists()
 
     # What is saved is not downloaded again, unless it is asked for
     hub.clear()
+    web.clear()
     corpus_command("download")
-    assert hub == []
+    assert hub == [] and web == []
     corpus_command("download", "quaero", "--force")
     assert hub == [("DrBenchmark/QUAERO", "emea"), ("DrBenchmark/QUAERO", "medline")]
 
@@ -727,8 +754,9 @@ def test_download_refuses_what_it_cannot_save(corpus_command, hub):
 def test_list_shows_the_corpora_and_whether_they_are_saved(corpus_command, repository, hub):
     lines = corpus_command("list").splitlines()
     assert lines[0].split() == ["corpus", "subset", "source", "saved", "train", "validation", "test"]
-    assert len(lines) == 1 + len(ON_THE_HUB) + 1
-    assert [line.split()[-4] for line in lines[1:]] == ["no"] * 25
+    assert len(lines) == 1 + len(ON_THE_HUB) + len(ON_THE_WEB) + 1
+    assert [line.split()[-4] for line in lines[1:]] == ["no"] * (25 + len(ON_THE_WEB))
+    assert next(line for line in lines if line.startswith("MediQAl")).split() == ["MediQAl", "mcqu", "the", "web", "no", "-", "-", "-"]
 
     corpus_command("download", "CAS")
     store.save(small_corpus(), store.directory("mycorpus"), "mycorpus", None, {"type": "files"})
@@ -737,7 +765,7 @@ def test_list_shows_the_corpora_and_whether_they_are_saved(corpus_command, repos
     assert lines[1].split() == ["CAS", "pos", "HuggingFace", "Hub", today, "12", "6", "6"]
     assert next(line for line in lines if line.startswith("DEFT2019")).split() == ["DEFT2019", "-", "its", "files", "(prepare)", "no", "-", "-", "-"]
     # A corpus that is not of the benchmark is listed after them
-    assert lines[-1].split() == ["mycorpus", "-", "files", today, "4", "2", "2"] and len(lines) == 27
+    assert lines[-1].split() == ["mycorpus", "-", "files", today, "4", "2", "2"] and len(lines) == 27 + len(ON_THE_WEB)
 
 
 def test_info_prints_the_manifest(corpus_command, repository, hub):

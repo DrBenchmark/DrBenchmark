@@ -15,7 +15,7 @@ import sys
 import pytest
 
 import synthetic
-from helpers import ALL_TASKS, RECIPES, REPO, Task, close, named, read_json, run_command
+from helpers import ALL_TASKS, RECIPES, REPO, Task, close, load_module, named, read_json, run_command
 
 from drbenchmark.train import run as run_module
 
@@ -363,8 +363,12 @@ def test_names_of_the_classes_are_saved_with_the_model(task, run_recipe, tiny_be
     config = read_json(run_recipe(task.name, tiny_bert).model_dir / "config.json")
     names = [config["id2label"][str(index)] for index in range(len(config["id2label"]))]
     if task.kind == "mcqa":
-        # Every set of answers among five
-        assert len(names) == 31 and sorted(names, key=lambda name: (len(name), name))[:6] == ["a", "b", "c", "d", "e", "ab"]
+        # The sets of answers that the script of the task gives as the classes of its model
+        script = load_module("drbenchmark_script_of_" + task.name.replace("-", "_"), task.scripts_dir / task.script)
+        assert names == list(script.TASK.labels) and len(names) == len(set(names))
+        if task.recipe == "frenchmedmcqa":
+            # Every set of answers among five
+            assert len(names) == 31 and sorted(names, key=lambda name: (len(name), name))[:6] == ["a", "b", "c", "d", "e", "ab"]
     else:
         assert names == expected_labels(task)
     assert config["label2id"] == {name: index for index, name in enumerate(names)}

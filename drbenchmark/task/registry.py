@@ -59,6 +59,9 @@ TASKS = {
 
     'quaero-ner_emea': Script('ner.py', 'ner.yaml', 'emea'),
     'quaero-ner_medline': Script('ner.py', 'ner.yaml', 'medline'),
+
+    'mediqal-mcqa_mcqu': Script('mcqu.py', 'mcqu.yaml'),
+    'mediqal-mcqa_mcqm': Script('mcqm.py', 'mcqm.yaml'),
 }
 
 

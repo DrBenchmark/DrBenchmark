@@ -42,6 +42,27 @@ def file_of_the_hub(repository, revision, path):
     return f"https://huggingface.co/datasets/{repository}/resolve/{revision}/{path}"
 
 
+def files_of_the_hub(repository, revision, files):
+    """Files of a dataset of the HuggingFace Hub, at one commit of its repository, from their SHA-256: {name: (address, SHA-256)}."""
+    return {name: (file_of_the_hub(repository, revision, name), sha256) for name, sha256 in files.items()}
+
+
+# The files of the corpora that are read where their authors distribute them, for each of their subsets
+MEDIQAL = ("ANR-MALADES/MediQAl", "5af34948a74c7b8807c476204a21149ffb00ea2c")
+MEDIQAL_FILES = {
+    "mcqu": files_of_the_hub(*MEDIQAL, {
+        "mcqu/train.json": "7c8f5bae0255e297955da633101bd0d43784be9fe4972572465c1285783f13f2",
+        "mcqu/validation.json": "ef0af56870fe1b958a066a14c2099a00d5a2e82d90b96d67fa90e2c270f37015",
+        "mcqu/test.json": "4801aee3e62f9e1d6ebc33c549f8f91767bd2ccc3be222d6c20db73abe078ed7",
+    }),
+    "mcqm": files_of_the_hub(*MEDIQAL, {
+        "mcqm/train.json": "de87e95e00d847f967cb1bd6b603dab2c7437915b2bd7037736fea0e3955dc02",
+        "mcqm/validation.json": "4ddda7ac6d097ec86db3050c50254fddf88a691a39166b862e178b1d7eee48d7",
+        "mcqm/test.json": "b331ddb4795285477fa21b7ffbb4480c7fa8e9786a96734ae5547808449c7f63",
+    }),
+}
+
+
 CORPORA = {corpus.name.lower(): corpus for corpus in (
     on_the_hub("CAS", "pos", "cls", "ner_neg", "ner_spec"),
     on_the_hub("CLISTER", "source"),
@@ -54,6 +75,7 @@ CORPORA = {corpus.name.lower(): corpus for corpus in (
     on_the_hub("ESSAI", "pos", "cls", "ner_neg", "ner_spec"),
     on_the_hub("FrenchMedMCQA"),
     on_the_hub("MANTRAGSC", "fr_emea", "fr_medline", "fr_patents"),
+    on_the_web("MediQAl", MEDIQAL_FILES, "cc-by-4.0"),
     on_the_hub("MORFITT", "source"),
     on_the_hub("PxCorpus"),
     on_the_hub("QUAERO", "emea", "medline"),

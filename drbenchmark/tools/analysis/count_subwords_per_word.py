@@ -49,6 +49,10 @@ tasks = [
     {"model": "DrBenchmark/CAS", "subset": "ner_neg"},
     {"model": "DrBenchmark/CAS", "subset": "ner_spec"},
     {"model": "DrBenchmark/CAS", "subset": "cls"},
+
+    # The corpora that were added since the paper: "texts" are the columns of the texts of their examples
+    {"model": "DrBenchmark/MediQAl", "subset": "mcqu", "texts": ("clinical_case", "question", "answer_a", "answer_b", "answer_c", "answer_d", "answer_e")},
+    {"model": "DrBenchmark/MediQAl", "subset": "mcqm", "texts": ("clinical_case", "question", "answer_a", "answer_b", "answer_c", "answer_d", "answer_e")},
 ]
 
 
@@ -111,6 +115,12 @@ def main():
 
                 if task["model"].lower().find("frenchmedmcqa") != -1:
                     text = f"{e['question']} {between} " + f" {between} ".join([e[f"answer_{letter}"] for letter in ["a", "b", "c", "d", "e"]])
+                    tokens = text.split(" ")
+                    output = sub_tokens(tokenizer, tokens)
+                    nbr_tokens = float(len(output) / len(tokens))
+
+                if "texts" in task:
+                    text = f" {between} ".join(e[column] for column in task["texts"] if e[column])
                     tokens = text.split(" ")
                     output = sub_tokens(tokenizer, tokens)
                     nbr_tokens = float(len(output) / len(tokens))

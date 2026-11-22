@@ -207,8 +207,10 @@ The predictions of `--input` are written on the standard output, or in the file 
 | DiaMED                 |   509 |         76 |  154 | Multi-class Classification (CLS)           | F1                  | [LINK](https://huggingface.co/datasets/DrBenchmark/DiaMED)        |
 | PxCorpus - Task 1      |  1386 |        198 |  397 | Named Entity Recognition (NER)             | F1                  | [LINK](https://huggingface.co/datasets/DrBenchmark/PxCorpus)      |
 | PxCorpus - Task 2      |  1386 |        198 |  397 | Multi-class Classification (CLS)           | F1                  | [LINK](https://huggingface.co/datasets/DrBenchmark/PxCorpus)      |
+| MediQAl - MCQU         | 10113 |       2561 | 4343 | Multiple-Choice Question Answering (MCQA)  | Hamming Score / EMR | [LINK](https://huggingface.co/datasets/ANR-MALADES/MediQAl)       |
+| MediQAl - MCQM         |  5767 |       1466 | 3384 | Multiple-Choice Question Answering (MCQA)  | Hamming Score / EMR | [LINK](https://huggingface.co/datasets/ANR-MALADES/MediQAl)       |
 
-The tasks 2, 3 and 4 of CAS and ESSAI, and DEFT-2019, are additional tasks: they are not part of the 20 tasks evaluated in the DrBenchmark paper.
+The tasks 2, 3 and 4 of CAS and ESSAI, and DEFT-2019, are additional tasks: they are not part of the 20 tasks evaluated in the DrBenchmark paper. Neither are the tasks of the corpora that were added since, which are read where their authors distribute them: MediQAl.
 
 ## Datasets
 
@@ -237,6 +239,8 @@ The tasks 2, 3 and 4 of CAS and ESSAI, and DEFT-2019, are additional tasks: they
 [DiaMED](https://huggingface.co/datasets/DrBenchmark/DiaMED) is a corpus of 739 clinical cases collected from an open-access journal (The Pan African Medical Journal) and manually annotated into the 22 chapters of the International Classification of Diseases, 10th Revision (ICD-10). These chapters give a general description of the type of disease or injury (infectious diseases, neoplasms, diseases of the nervous system, ...).
 
 [PxCorpus](https://zenodo.org/record/6524162) is the first open-sourced corpus of spoken language understanding on medical drug prescriptions. It contains 4 hours of transcribed and annotated dialogues of drug prescriptions in French acquired through an experiment with 55 experts and non-experts participants. In total, the dataset includes 1,981 recordings of 55 participants (38% non-experts, 25% doctors, 36% medical practitioners), manually transcribed and semantically annotated. The first task is a named entity recognition task where each word of a sequence is classified into one of the 38 classes and formatted at the IOB2 format. The second one consists of classifying the textual utterances into one of 4 intent classes (medical prescription, replace, negate or none).
+
+[MediQAl](https://huggingface.co/datasets/ANR-MALADES/MediQAl) is a French medical question answering dataset of 32,603 questions taken from French medical examinations, in 41 medical subjects. Each question is labelled as a question of understanding or of reasoning, and about four questions in ten are asked about a clinical case. The benchmark has its two multiple-choice tasks, whose questions give five answers: 17,017 questions with one right answer (MCQU) and 10,617 questions with several right answers (MCQM). Its open questions are not a task of the benchmark.
 
 ## Tests
 
@@ -503,6 +507,18 @@ PxCorpus:
   booktitle = "13th Language Resources and Evaluation Conference (LREC 2022)",
   year = "2022",
   location = "Marseille, France"
+}
+```
+
+MediQAl:
+
+```bibtex
+@article{bazoge2026mediqal,
+  title={MediQAl: A French Medical Question Answering Dataset for Knowledge and Reasoning Evaluation},
+  author={Bazoge, Adrien},
+  journal={Scientific Data},
+  year={2026},
+  publisher={Nature Publishing Group UK London}
 }
 ```
 

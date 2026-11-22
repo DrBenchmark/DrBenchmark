@@ -84,7 +84,7 @@ def main():
             elif t.find("deft2020|regr") != -1 or t.find("clister|regr") != -1:
                 metric = score(data, deviations, m, t, 'edrm') + " / " + score(data, deviations, m, t, 'spearman_correlation_coef')
 
-            elif t.find("frenchmedmcqa|mcqa") != -1:
+            elif t.find("|mcqa") != -1:
                 # metric = float(f"{round(data[m][t]['hamming_score'], 2)}")
                 metric = score(data, deviations, m, t, 'hamming_score', 100) + " / " + score(data, deviations, m, t, 'exact_match', 100)
 

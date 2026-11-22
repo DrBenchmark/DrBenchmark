@@ -138,6 +138,31 @@ def french_med_mcqa():
     return build(columns, features)
 
 
+def questions(answers, columns=None, features=None):
+    """Questions with five answers to choose among, as the converters of the corpora of questions give them: `answers` are the sets of right answers.
+
+    `columns` are the other columns of the corpus, and the ones that it has otherwise; `features` the types of the ones that are not texts.
+    """
+    letters = ["a", "b", "c", "d", "e"]
+    made = {"id": str, "question": text, "correct_answers": lambda i: answers[i % len(answers)]}
+    types = {"id": Value("string"), "question": Value("string"), "correct_answers": Sequence(ClassLabel(names=letters))}
+    for rank, letter in enumerate(letters):
+        made[f"answer_{letter}"] = lambda i, rank=rank: text(i + rank + 1)
+        types[f"answer_{letter}"] = Value("string")
+    made.update(columns or {})
+    types.update({name: Value("string") for name in made if name not in types})
+    types.update(features or {})
+    return build(made, types)
+
+
+def medi_qal(answers):
+    """MediQAl: a question out of two comes with a clinical case."""
+    return questions(answers, {
+        "clinical_case": lambda i: text(i + 7) if i % 2 else "",
+        "medical_subject": lambda i: ["Cardiology", "Neurology"][i % 2], "question_type": lambda i: ["Understanding", "Reasoning"][i % 2],
+    })
+
+
 def px_corpus():
     intents = ["medical_prescription", "negate", "none", "replace"]
     return token_classification(
@@ -198,6 +223,10 @@ def build_all():
         "pxcorpus": {None: px_corpus()},
         "diamed": {None: dia_med()},
         "frenchmedmcqa": {None: french_med_mcqa()},
+        "mediqal": {
+            "mcqu": medi_qal([[0], [1], [2], [3], [4]]),
+            "mcqm": medi_qal([[0, 1], [1, 2], [0, 3, 4], [0, 1, 2, 3], [0, 1, 2, 3, 4], [2, 3]]),
+        },
         "clister": {
             "source": build(
                 {"id": str, "text_1": text, "text_2": lambda i: text(i + 3), "label": lambda i: float(i % 6)},

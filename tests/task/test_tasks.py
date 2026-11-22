@@ -84,6 +84,9 @@ QUESTION = {"question": "q", "answer_a": "a", "answer_b": "b", "answer_c": "c", 
     ("deft2020-cls", {"source": "s", "cible_1": "a", "cible_2": "b", "cible_3": "c"}, "<s> s </s> (1) a </s> (2) b </s> (3) c </s>"),
     ("frenchmedmcqa-cls", QUESTION, "<s> q </s> a </s> b </s> c </s> d </s> e </s>"),
     ("frenchmedmcqa-mcqa", QUESTION, "<s> q </s> a </s> b </s> c </s> d </s> e </s>"),
+    # The clinical case that a question is about is written before it, for a question that has one
+    ("mediqal-mcqa_mcqu", {**QUESTION, "clinical_case": "un cas"}, "<s> un cas q </s> a </s> b </s> c </s> d </s> e </s>"),
+    ("mediqal-mcqa_mcqm", {**QUESTION, "clinical_case": ""}, "<s> q </s> a </s> b </s> c </s> d </s> e </s>"),
     ("clister-regr", {"text_1": "une toux", "text_2": "une fièvre"}, "<s> une toux </s>  une fièvre </s>"),
     ("deft2020-regr", {"source": "une toux", "cible": "une fièvre"}, "<s> une toux </s>  une fièvre </s>"),
 ])
@@ -113,6 +116,8 @@ def test_texts_are_joined_with_the_tokens_that_a_tokenizer_has(tokenizer, bert_t
                          "<|begin_of_text|> s <|end_of_text|> (1) a <|end_of_text|> (2) b <|end_of_text|> (3) c <|end_of_text|>"),
         "frenchmedmcqa-cls": (QUESTION, "<|begin_of_text|> q <|end_of_text|> a <|end_of_text|> b <|end_of_text|> c <|end_of_text|> d <|end_of_text|> e <|end_of_text|>"),
         "frenchmedmcqa-mcqa": (QUESTION, "<|begin_of_text|> q <|end_of_text|> a <|end_of_text|> b <|end_of_text|> c <|end_of_text|> d <|end_of_text|> e <|end_of_text|>"),
+        "mediqal-mcqa_mcqu": ({**QUESTION, "clinical_case": "un cas"},
+                              "<|begin_of_text|> un cas q <|end_of_text|> a <|end_of_text|> b <|end_of_text|> c <|end_of_text|> d <|end_of_text|> e <|end_of_text|>"),
     }
     for task_name, (example, text) in texts.items():
         encoded = task_of(task_name).encode(example, like_eurobert, 512, "some/model")

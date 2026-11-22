@@ -46,8 +46,10 @@ A recipe has nothing else. What the runs read and write is at the root of the re
 | [DiaMED](./diamed/)               | Multi-class Classification (CLS)                              | `diamed-cls`            | `./run_cls.sh <model>`             |
 | [PxCorpus](./pxcorpus/)           | Task 1 - Named Entity Recognition (NER)                       | `pxcorpus-ner`          | `./run_ner.sh <model>`             |
 |                                   | Task 2 - Multi-class Classification (CLS)                     | `pxcorpus-cls`          | `./run_cls.sh <model>`             |
+| [MediQAl](./mediqal/)             | Task 1 - Multiple-Choice Question Answering (MCQA), one right answer | `mediqal-mcqa_mcqu` | `./run_mcqu.sh <model>`            |
+|                                   | Task 2 - Multiple-Choice Question Answering (MCQA), several right answers | `mediqal-mcqa_mcqm` | `./run_mcqm.sh <model>`       |
 
-The tasks 2, 3 and 4 of CAS and ESSAI, and DEFT 2019, are not part of the 20 tasks evaluated in the [DrBenchmark paper](https://hal.science/hal-04470938).
+The tasks 2, 3 and 4 of CAS and ESSAI, and DEFT 2019, are not part of the 20 tasks evaluated in the [DrBenchmark paper](https://hal.science/hal-04470938). Neither are the tasks of the corpora that were added since: MediQAl.
 
 ## Running a recipe
 

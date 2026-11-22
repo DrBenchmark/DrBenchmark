@@ -22,6 +22,7 @@ dataset2pretty = {
     "essai": "ESSAI",
     "frenchmedmcqa": "FrenchMedMCQA",
     "mantragsc": "MantraGSC",
+    "mediqal": "MediQAl",
     "morfitt": "MorFITT",
     "pxcorpus": "PxCorpus",
     "quaero": "QUAERO"
@@ -31,6 +32,8 @@ task2pretty = {
     "cls": "CLS",
     "mcls": "Multi-Label CLS",
     "mcqa": "MCQA",
+    "mcqa_mcqu": "MCQA, one answer",
+    "mcqa_mcqm": "MCQA, several answers",
     "pos": "POS",
     "regr": "STS",
 
@@ -77,6 +80,12 @@ order = [
     ('diamed', 'cls', 'weighted_f1'),
     ('pxcorpus', 'ner', 'overall_f1'),
     ('pxcorpus', 'cls', 'weighted_f1'),
+
+    # the corpora that were added since the paper
+    ('mediqal', 'mcqa_mcqu', 'hamming_score'),
+    ('mediqal', 'mcqa_mcqu', 'exact_match'),
+    ('mediqal', 'mcqa_mcqm', 'hamming_score'),
+    ('mediqal', 'mcqa_mcqm', 'exact_match'),
 
     # not displayed on the drbenchmark website
     ('cas', 'cls', 'weighted_f1'),

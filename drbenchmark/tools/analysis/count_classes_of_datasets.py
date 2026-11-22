@@ -49,6 +49,10 @@ tasks = [
     {"corpus": "DrBenchmark/ESSAI", "subset": "cls", "task": None},
     {"corpus": "DrBenchmark/ESSAI", "subset": "ner_neg", "task": None},
     {"corpus": "DrBenchmark/ESSAI", "subset": "ner_spec", "task": None},
+
+    # The corpora that were added since the paper: "column" is the column of the classes of their examples
+    {"corpus": "DrBenchmark/MediQAl", "subset": "mcqu", "task": None, "column": "correct_answers"},
+    {"corpus": "DrBenchmark/MediQAl", "subset": "mcqm", "task": None, "column": "correct_answers"},
 ]
 
 
@@ -161,6 +165,12 @@ def main():
 
                 if task["corpus"].lower().find("clister") != -1:
                     current_classes = [e['label']]
+
+                if "column" in task:
+
+                    label_list = label_names(dataset.features[task["column"]])
+                    values = e[task["column"]]
+                    current_classes = [label_list[n] for n in (values if isinstance(values, list) else [values])]
 
                 tasks_classes[t_key][subset].extend(current_classes)
                 del current_classes

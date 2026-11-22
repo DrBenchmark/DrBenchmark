@@ -114,7 +114,8 @@ def test_tutorial_shows_the_output_of_its_commands():
 def test_tutorial_says_what_the_repository_has():
     """The numbers that the tutorial gives: the tasks, the epochs, the runs and the size of the training set."""
     text = tutorial()
-    assert len(TASKS) == 27 and "one of the 27 names" in text
+    # The tasks of the paper, with its additional ones, and the ones that were added since
+    assert len(TASKS) >= 27 and f"one of the {len(TASKS)} names" in text
     assert Task(TASK).config["epochs"] == 15 and "`--epochs 5`: 5 epochs instead of the 15 of the task" in text
     assert protocol.NB_RUNS == 4
     assert "4 runs in the paper" in text and "The table expects 4 runs for a task" in text and "`python -m drbenchmark.train.cli --tasks all --nb-run 4`" in text
