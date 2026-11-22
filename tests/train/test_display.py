@@ -225,6 +225,23 @@ def test_scores_of_the_test_set_are_written_with_the_results():
     assert written == ["", "Test set: 0 examples"]
 
 
+def test_scores_are_lines_under_a_heading():
+    """What a task computes on all the labels of its test set: one line for each score, and not a dictionary in a message of the log."""
+    written = []
+    scores = {"f1_macro": 0.27468131351402064, "f1_micro": 0.5536585365853659, "f1_weighted": 0.4771050077439564, "accuracy": 0.06481481481481481, "roc": 0.696415303811112}
+    display.scores_under("Test set, all labels:", scores, write=written.append)
+    assert written == [
+        "",
+        "Test set, all labels:",
+        "    f1 macro     0.2747",
+        "    f1 micro     0.5537",
+        "    f1 weighted  0.4771",
+        "    accuracy     0.0648",
+        "    roc          0.6964",
+    ]
+    assert display.lines_of({}) == [] and display.lines_of({"exact_match": 1}) == ["    exact match  1"]
+
+
 def test_scores_of_each_type_are_the_lines_of_a_table():
     metrics = {
         "DISO": {"precision": 0.5431323283082077, "recall": 0.5772140631953716, "f1": 0.5596548004314994, "number": 613},
@@ -394,6 +411,24 @@ def test_titles_of_the_table_of_the_classes_are_above_their_columns(task_name, r
     assert [" ".join(line.split()[:2]) for line in rows[-2:]] == (["weighted avg", "samples avg"] if "samples avg" in run.log else ["macro avg", "weighted avg"])
     # Nothing of the table is in a message of the log
     assert not [line for line in printed if " - INFO - " in line and ("precision" in line or "f1-score" in line)]
+
+
+@pytest.mark.e2e
+@pytest.mark.parametrize("task_name", ["morfitt-cls", "deft2021-cls"])
+def test_scores_of_all_the_labels_are_lines_and_not_a_dictionary(task_name, run_recipe, tiny_bert):
+    """A task that gives several labels to an example: the scores of its test set on all the labels, before the ones of each label."""
+    run = run_recipe(task_name, tiny_bert)
+    metrics, printed = run.result["metrics"], run.log.splitlines()
+    heading = printed.index("Test set, all labels:")
+    assert printed[heading - 1] == "" and [line.split()[:-1] for line in printed[heading + 1:heading + 6]] == [
+        ["f1", "macro"], ["f1", "micro"], ["f1", "weighted"], ["accuracy"], ["roc"]]
+    # The three averages of the F1 are the ones of the table of the labels, which the results keep
+    assert [line.split()[-1] for line in printed[heading + 1:heading + 4]] == [
+        display.number(metrics[average]["f1-score"]) for average in ("macro avg", "micro avg", "weighted avg")]
+    assert all(0.0 <= float(line.split()[-1]) <= 1.0 for line in printed[heading + 4:heading + 6])
+    # Then the table of the labels, and nothing of these scores in a message of the log
+    assert printed[heading + 6] == "" and printed[heading + 7].split() == ["precision", "recall", "f1-score", "support"]
+    assert "f1_macro" not in run.log and "{'" not in run.log
 
 
 @pytest.mark.e2e

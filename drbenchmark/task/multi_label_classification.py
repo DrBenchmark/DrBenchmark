@@ -116,7 +116,8 @@ class Task(base.Task):
 
         predictions = toLogits(predictions, THRESHOLD_VALUE)
 
-        logging.info(multi_label.validation(labels, predictions))
+        # The scores of all the labels together, then the ones of each label
+        display.scores_under("Test set, all labels:", multi_label.validation(labels, predictions))
         display.report(multi_label.report(labels, predictions, labels_list))
 
         training.save_results(

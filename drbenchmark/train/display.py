@@ -94,15 +94,25 @@ def report(text, write=write):
         write(line.rstrip())
 
 
+def lines_of(scores):
+    """One line for each score, its name then its value in a column: `scores` has each score by its name, {name: score}."""
+    width = max((len(title(name)) for name in scores), default=0)
+    return [f"    {title(name).ljust(width)}  {number(score)}" for name, score in scores.items()]
+
+
+def scores_under(heading, scores, write=write):
+    """Write scores under a heading, one line for each: the scores of the test set that are computed on all its labels, for instance."""
+    write("")
+    write(heading)
+    for line in lines_of(scores):
+        write(line)
+
+
 def test_scores(scores, examples, path=None, write=write):
     """Write the scores that a run computed on the test set, and where its results are.
 
     `scores` has each score by its name: {name: score}.
     """
-    width = max((len(title(name)) for name in scores), default=0)
-    write("")
-    write(f"Test set: {examples} examples")
-    for name, score in scores.items():
-        write(f"    {title(name).ljust(width)}  {number(score)}")
+    scores_under(f"Test set: {examples} examples", scores, write)
     if path is not None:
         write(f"Results: {path}")
