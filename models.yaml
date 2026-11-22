@@ -9,3 +9,22 @@ PubMedBERT: microsoft/BiomedNLP-PubMedBERT-base-uncased-abstract-fulltext
 DrBERT-FS: Dr-BERT/DrBERT-7GB
 DrBERT-CP: Dr-BERT/DrBERT-4GB-CP-PubMedBERT
 CamemBERT-BIO: almanach/camembert-bio-base
+# The models that were added since the paper. They need recent libraries: transformers knows ModernBERT since 4.48,
+# and EuroBERT has the code of its own classes, which is only executed for the models that config.yaml names in
+# `trust_remote_code`. See docs/model.md.
+DoctoBERT: doctolib-lab/doctobert-fr-base
+DoctoModernBERT-base: doctolib-lab/doctomodernbert-fr-base
+DoctoModernBERT-large: doctolib-lab/doctomodernbert-fr-large
+ModernCamemBERT-BIO-base: almanach/ModernCamemBERT-bio-base
+ModernCamemBERT-BIO-large: almanach/ModernCamemBERT-bio-large
+ModernCamemBERT-BIO-v2-base: almanach/ModernCamemBERT-bio-v2-base
+ModernCamemBERT-BIO-v2-large: almanach/ModernCamemBERT-bio-v2-large
+ModernCamemBERT: almanach/moderncamembert-base
+CamemBERTv2: almanach/camembertv2-base
+ModernBERT-BIO: almanach/ModernBERT-bio-base
+TransBERT-BIO: jknafou/TransBERT-bio-fr
+AliBERT: quinten-datalab/AliBERT-7GB
+EuroBERT-210m: EuroBERT/EuroBERT-210m
+EuroBERT-610m: EuroBERT/EuroBERT-610m
+ModernBERT: answerdotai/ModernBERT-base
+BioClinical-ModernBERT: thomas-sounack/BioClinical-ModernBERT-base

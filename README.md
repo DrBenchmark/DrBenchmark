@@ -112,6 +112,8 @@ DrBERT-CP: Dr-BERT/DrBERT-4GB-CP-PubMedBERT
 CamemBERT-BIO: almanach/camembert-bio-base
 ```
 
+`models.yaml` also has sixteen models that were added since the paper, as ModernBERT, EuroBERT and French or biomedical models that were built from them: [docs/model.md](./docs/model.md#the-models-of-the-file) lists them, with what they need.
+
 The short name of a model is its name in the tables and the figures. It also names the model on a command line, whatever its case: `--models drbert-fs` is `--models Dr-BERT/DrBERT-7GB`. The results of a run have the name of its model, not its short name: renaming a model in the file renames no run.
 
 `python -m drbenchmark.model.cli` manages the models: `list` shows the ones of the file and the copies that are saved, `download` saves copies for a machine without network access, which are the files that the HuggingFace Hub has for a model at one commit, `info`, `verify` and `remove` print, check and remove a copy. It also manages the models that the runs kept (`list --fine-tuned`, `remove --fine-tuned`), and sends one to the HuggingFace Hub (`publish`).

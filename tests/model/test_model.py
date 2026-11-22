@@ -122,12 +122,37 @@ def test_models_of_the_file_are_read_in_its_order(repository):
     assert store.models_file() == {} and store.models_to_evaluate() == []
 
 
+# The models that were added since the paper, as the HuggingFace Hub writes their names: its answers do not depend on their case, the copies and the runs do
+ADDED_MODELS = {
+    "DoctoBERT": "doctolib-lab/doctobert-fr-base", "DoctoModernBERT-base": "doctolib-lab/doctomodernbert-fr-base",
+    "DoctoModernBERT-large": "doctolib-lab/doctomodernbert-fr-large", "ModernCamemBERT-BIO-base": "almanach/ModernCamemBERT-bio-base",
+    "ModernCamemBERT-BIO-large": "almanach/ModernCamemBERT-bio-large", "ModernCamemBERT-BIO-v2-base": "almanach/ModernCamemBERT-bio-v2-base",
+    "ModernCamemBERT-BIO-v2-large": "almanach/ModernCamemBERT-bio-v2-large", "ModernCamemBERT": "almanach/moderncamembert-base",
+    "CamemBERTv2": "almanach/camembertv2-base", "ModernBERT-BIO": "almanach/ModernBERT-bio-base", "TransBERT-BIO": "jknafou/TransBERT-bio-fr",
+    "AliBERT": "quinten-datalab/AliBERT-7GB", "EuroBERT-210m": "EuroBERT/EuroBERT-210m", "EuroBERT-610m": "EuroBERT/EuroBERT-610m",
+    "ModernBERT": "answerdotai/ModernBERT-base", "BioClinical-ModernBERT": "thomas-sounack/BioClinical-ModernBERT-base",
+}
+
+
 def test_models_file_of_the_repository_has_the_models_of_the_paper():
+    """The eight models of the paper, in its order, then the ones that were added since."""
     models = read_models(REPO / "models.yaml")
-    assert list(models) == ["CamemBERT", "CamemBERTa", "FlauBERT", "XLM-RoBERTa", "PubMedBERT", "DrBERT-FS", "DrBERT-CP", "CamemBERT-BIO"]
-    assert models["DrBERT-FS"] == "Dr-BERT/DrBERT-7GB" and len(set(models.values())) == 8
+    assert list(models)[:8] == ["CamemBERT", "CamemBERTa", "FlauBERT", "XLM-RoBERTa", "PubMedBERT", "DrBERT-FS", "DrBERT-CP", "CamemBERT-BIO"]
+    assert models["DrBERT-FS"] == "Dr-BERT/DrBERT-7GB" and len(set(models.values())) == len(models) == 24
+    assert dict(list(models.items())[8:]) == ADDED_MODELS and list(models)[8:] == list(ADDED_MODELS)
     # A short name does not look like the name of a repository of the Hub, nor like a path
     assert not any("/" in short or " " in short for short in models)
+    # A model is named by its short name whatever its case, and by its name: none is taken for another one
+    assert len({short.lower() for short in models}) == len({model.lower() for model in models.values()}) == 24
+    assert not {short.lower() for short in models} & {model.lower() for model in models.values()}
+
+
+def test_models_whose_code_may_be_executed_are_models_of_the_file():
+    """`config.yaml` names the two EuroBERT models: the ones of the file that have the code of their own classes, before transformers 5."""
+    import yaml
+
+    named = yaml.safe_load((REPO / "config.yaml").read_text())["trust_remote_code"]
+    assert named == ["EuroBERT/EuroBERT-210m", "EuroBERT/EuroBERT-610m"] and set(named) <= set(read_models(REPO / "models.yaml").values())
 
 
 def read_models(path):
@@ -266,7 +291,7 @@ def test_copy_of_a_model_is_under_its_name(repository):
 TRAINING_STATE = ["optimizer.pt", "scaler.pt", "scheduler.pt", "trainer_state.json", "training_args.bin"] + [f"rng_state_{n}.pth" for n in range(128)]
 # The files whose names begin with a dot, as the ones of Git that every repository has: none of them is copied
 HIDDEN = [".gitattributes", ".gitignore", "runs/.gitkeep"]
-# The files of repositories of the models of the paper, as the HuggingFace Hub listed them in November 2026:
+# The files of repositories of models of `models.yaml`, as the HuggingFace Hub listed them in November 2026:
 # (files, the ones that are not copied, besides the ones whose names begin with a dot)
 REPOSITORIES = {
     # Only the weights of PyTorch that are a pickle, and what its training left: 887 MB of 1.3 GB
@@ -304,6 +329,60 @@ REPOSITORIES = {
         ["flax_model.msgpack"],
     ),
     "flaubert/flaubert_base_uncased": ([".gitattributes", "README.md", "config.json", "merges.txt", "pytorch_model.bin", "tokenizer_config.json", "vocab.json"], []),
+    # Models that were added since the paper, with two of the logs of a training that has thousands of them.
+    # The logs of two stages of its training, and a logo
+    "doctolib-lab/doctobert-fr-base": (
+        [".gitattributes", "LICENSE", "README.md", "assets/logo_doctobert.png", "config.json", "model.safetensors", "pytorch_model.bin",
+         "runs/stage1/events.out.tfevents.1781806019.jean-zay2.3226951.0", "runs/stage2/events.out.tfevents.1781806068.jean-zay2.3226951.1",
+         "special_tokens_map.json", "tokenizer.json", "tokenizer_config.json"],
+        ["pytorch_model.bin", "runs/stage1/events.out.tfevents.1781806019.jean-zay2.3226951.0", "runs/stage2/events.out.tfevents.1781806068.jean-zay2.3226951.1"],
+    ),
+    "almanach/ModernCamemBERT-bio-v2-large": (
+        [".gitattributes", "README.md", "camembert-bio-logo.png", "config.json", "model.safetensors", "pareto_doc_ner.png", "special_tokens_map.json",
+         "tokenizer.json", "tokenizer_config.json"],
+        [],
+    ),
+    # 6,278 files: a checkpoint of 1.7 GB that its training left, under a name of its own, and 6,268 logs in two levels of directories
+    "almanach/moderncamembert-base": (
+        [".gitattributes", "README.md", "config.json", "model.safetensors", "p3_final_ckpt.pt", "pytorch_model.bin", "special_tokens_map.json",
+         "summaries/camembertv3-base-p2/camembertv3-base-p2/events.out.tfevents.1740715213.jzxh001.3324161.52",
+         "summaries/camembertv3-base-p2/camembertv3-base-p2/events.out.tfevents.1740715213.jzxh001.3324162.1", "tokenizer.json", "tokenizer_config.json", "vocab.txt"],
+        ["p3_final_ckpt.pt", "pytorch_model.bin", "summaries/camembertv3-base-p2/camembertv3-base-p2/events.out.tfevents.1740715213.jzxh001.3324161.52",
+         "summaries/camembertv3-base-p2/camembertv3-base-p2/events.out.tfevents.1740715213.jzxh001.3324162.1"],
+    ),
+    # The summary of its training is a text, which is copied
+    "almanach/camembertv2-base": (
+        [".gitattributes", "README.md", "config.json", "model.safetensors", "pytorch_model.bin", "special_tokens_map.json",
+         "summaries/eval/p1/20240813-214605/events.out.tfevents.1723578365.jzxh279.203800.0.v2",
+         "summaries/eval/p1/20240814-120817/events.out.tfevents.1723630097.jzxh033.1616687.0.v2", "summaries/training_summary.txt", "tf_model.h5",
+         "tokenizer.json", "tokenizer_config.json"],
+        ["pytorch_model.bin", "summaries/eval/p1/20240813-214605/events.out.tfevents.1723578365.jzxh279.203800.0.v2",
+         "summaries/eval/p1/20240814-120817/events.out.tfevents.1723630097.jzxh033.1616687.0.v2", "tf_model.h5"],
+    ),
+    # The results and the log of its training are texts too
+    "jknafou/TransBERT-bio-fr": (
+        [".gitattributes", "README.md", "all_results.json", "assets/logo/transbert-dark.svg", "assets/logo/transbert.svg", "config.json", "french_log_final.out",
+         "model.safetensors", "pytorch_model.bin", "sentencepiece.bpe.model", "special_tokens_map.json", "test_set_results.json", "tokenizer.json",
+         "tokenizer_config.json", "training_args.bin"],
+        ["pytorch_model.bin", "training_args.bin"],
+    ),
+    # Only weights that are a pickle
+    "quinten-datalab/AliBERT-7GB": (
+        [".gitattributes", "README.md", "config.json", "pytorch_model.bin", "special_tokens_map.json", "tokenizer.json", "tokenizer_config.json"], []),
+    # The code of its own classes is copied: it is what loads the model, when config.yaml names it
+    "EuroBERT/EuroBERT-210m": (
+        [".gitattributes", "README.md", "config.json", "configuration_eurobert.py", "img/banner.png", "img/code_math.png", "img/long_context.png",
+         "img/multilingual.png", "model.safetensors", "modeling_eurobert.py", "pytorch_model.bin", "special_tokens_map.json", "tokenizer.json", "tokenizer_config.json"],
+        ["pytorch_model.bin"],
+    ),
+    # 1.9 GB of exports of the model
+    "answerdotai/ModernBERT-base": (
+        [".gitattributes", "README.md", "config.json", "model.safetensors", "onnx/model.onnx", "onnx/model_bnb4.onnx", "onnx/model_fp16.onnx", "onnx/model_int8.onnx",
+         "onnx/model_q4.onnx", "onnx/model_q4f16.onnx", "onnx/model_quantized.onnx", "onnx/model_uint8.onnx", "pytorch_model.bin", "special_tokens_map.json",
+         "tokenizer.json", "tokenizer_config.json"],
+        ["onnx/model.onnx", "onnx/model_bnb4.onnx", "onnx/model_fp16.onnx", "onnx/model_int8.onnx", "onnx/model_q4.onnx", "onnx/model_q4f16.onnx",
+         "onnx/model_quantized.onnx", "onnx/model_uint8.onnx", "pytorch_model.bin"],
+    ),
 }
 
 

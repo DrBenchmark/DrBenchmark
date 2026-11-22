@@ -17,6 +17,30 @@ Mine: /path/to/my_model
 - **A model is given** by its short name, by its name on the Hub, or by the path of its directory: from the current directory, or from the root of the repository. [drbenchmark/model/store.py](../drbenchmark/model/store.py) is the one place that says what a model is and where it is read (`resolve`): the runs, the command that predicts and the tools call it.
 - **A run names its model**, in its results and in its name: the name on the Hub, or the path of a directory, which is written from the root of the repository when it is in it. Neither the short name nor where the model is read are part of it: renaming a model in the file renames no run.
 
+### The models of the file
+
+`models.yaml` has the eight models of the paper, in its order, then sixteen models that were added since:
+
+| Short name                                                  | Model on the HuggingFace Hub                                  | Architecture | Language     |
+|:------------------------------------------------------------|:--------------------------------------------------------------|:-------------|:-------------|
+| DoctoBERT                                                   | `doctolib-lab/doctobert-fr-base`                              | RoBERTa      | French       |
+| DoctoModernBERT-base, DoctoModernBERT-large                 | `doctolib-lab/doctomodernbert-fr-base`, `-large`              | ModernBERT   | French       |
+| ModernCamemBERT-BIO-base, ModernCamemBERT-BIO-large         | `almanach/ModernCamemBERT-bio-base`, `-large`                 | ModernBERT   | French       |
+| ModernCamemBERT-BIO-v2-base, ModernCamemBERT-BIO-v2-large   | `almanach/ModernCamemBERT-bio-v2-base`, `-large`              | ModernBERT   | French       |
+| ModernCamemBERT                                             | `almanach/moderncamembert-base`                               | ModernBERT   | French       |
+| CamemBERTv2                                                 | `almanach/camembertv2-base`                                   | RoBERTa      | French       |
+| ModernBERT-BIO                                              | `almanach/ModernBERT-bio-base`                                | ModernBERT   | English      |
+| TransBERT-BIO                                               | `jknafou/TransBERT-bio-fr`                                    | RoBERTa      | French       |
+| AliBERT                                                     | `quinten-datalab/AliBERT-7GB`                                 | RoBERTa      | French       |
+| EuroBERT-210m, EuroBERT-610m                                | `EuroBERT/EuroBERT-210m`, `EuroBERT/EuroBERT-610m`            | EuroBERT     | 15 languages |
+| ModernBERT                                                  | `answerdotai/ModernBERT-base`                                 | ModernBERT   | English      |
+| BioClinical-ModernBERT                                      | `thomas-sounack/BioClinical-ModernBERT-base`                  | ModernBERT   | English      |
+
+- **They need recent libraries.** The versions that the tests are run with, the ones of `constraints.txt`, load all of them. With the lowest versions that `requirements.txt` allows, transformers 4.40 and tokenizers 0.19, only CamemBERTv2, TransBERT-BIO and AliBERT are loaded: `transformers` knows ModernBERT since 4.48, and the tokenizers of DoctoBERT and of EuroBERT are written as a later `tokenizers` writes them. A run says so, see below.
+- **EuroBERT has the code of its own classes** before transformers 5: `config.yaml` names its two models in `trust_remote_code`, see below.
+- **Five of them have a byte-level tokenizer**, ModernBERT, ModernBERT-BIO, BioClinical-ModernBERT and the two EuroBERT: [task.md](./task.md) says how the words of a sentence are given to such a tokenizer.
+- Their copies are 15 GB in all, from 0.45 GB for TransBERT-BIO or CamemBERTv2 to 3 GB for EuroBERT-610m.
+
 ## Copies, for a machine without network access
 
 ```bash
@@ -60,7 +84,7 @@ Its manifest, `model.json`, says which model it is, the commit of its repository
 - The copy that is given by its path is the model whose copy it is: its runs are the ones of this model. `download` only writes the copy of a model in its place, `models/pretrained/<organisation>/<model>/`: it does not save again a copy that is in another directory.
 - A copy may be a link to a directory of another disk: `download` saves the copy where the link leads, and `remove` does not follow the link.
 - `remove` only removes copies: a directory that is given by its path is somebody's model. Nothing is removed without `--yes`.
-- **Weights that are a pickle.** Four of the eight models of `models.yaml` have no `model.safetensors` on the Hub, only `pytorch_model.bin` (FlauBERT, PubMedBERT, DrBERT-FS, DrBERT-CP): their copies have this file, which is what a run reads with the network too. Recent versions of `transformers` only load a pickle with `torch>=2.6`.
+- **Weights that are a pickle.** Five of the models of `models.yaml` have no `model.safetensors` on the Hub, only `pytorch_model.bin` (FlauBERT, PubMedBERT, DrBERT-FS, DrBERT-CP and AliBERT): their copies have this file, which is what a run reads with the network too. Recent versions of `transformers` only load a pickle with `torch>=2.6`.
 
 ### Copies that an earlier version saved
 
