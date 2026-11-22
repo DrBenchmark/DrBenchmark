@@ -340,6 +340,44 @@ def test_few_shot_figure_has_one_line_for_each_model_of_the_models_file(reposito
     assert (repository / "reports" / "fewshot" / "cas@pos.pdf").is_file()
 
 
+def test_lines_of_a_figure_with_many_models_are_told_apart(repository, monkeypatch):
+    """24 models and 10 colours: two lines of one colour have two styles, the models of the paper keep theirs, and the legend is next to the figure."""
+    monkeypatch.setenv("MPLBACKEND", "Agg")
+    from drbenchmark.tools.scores import plot_few_shot_scores as tool
+
+    of_the_paper = list(tool.mapping_line)
+    others = [f"Model-{number}" for number in range(16)]
+    styles = tool.styles_of(of_the_paper + others, 10)
+    assert {name: styles[name] for name in of_the_paper} == tool.mapping_line
+    lines = [(index % 10, styles[name]) for index, name in enumerate(of_the_paper + others)]
+    assert len(set(lines)) == 24 and set(styles.values()) <= set(tool.STYLES)
+    # Whatever their order: the models of the paper may be drawn after the other ones
+    styles = tool.styles_of(others + of_the_paper, 10)
+    assert len({(index % 10, styles[name]) for index, name in enumerate(others + of_the_paper)}) == 24
+    assert {name: styles[name] for name in of_the_paper} == tool.mapping_line
+    # A model that is not one of the paper has a solid line when no line has its colour yet
+    assert tool.styles_of(["Mine", "DrBERT-FS", "Other"], 10) == {"Mine": "-", "DrBERT-FS": ":", "Other": "-"}
+    assert tool.styles_of(["Mine", "Other", "Third"], 2) == {"Mine": "-", "Other": "-", "Third": "--"}
+    assert tool.styles_of([], 10) == {}
+
+    # The figure of 12 models has its legend next to it, the one of 10 models on it
+    use_repository(monkeypatch, repository)
+    scores = {f"cas|pos|{proportion}": {"overall_f1": [proportion / 2], "overall_accuracy": [proportion]} for proportion in (0.25, 0.5, 0.75, 1.0)}
+    legends, drawn, fitted = [], [], []
+    monkeypatch.setattr(tool.plt, "plot", lambda proportions, values, **options: drawn.append((options["label"], options["linestyle"])))
+    monkeypatch.setattr(tool.plt, "legend", lambda **options: legends.append(options))
+    monkeypatch.setattr(tool.plt, "tight_layout", lambda: fitted.append(len(legends)))
+    monkeypatch.setattr(sys, "argv", ["plot-few-shot-scores"])
+    for number in (12, 10):
+        (repository / "models.yaml").write_text("".join(f"Model-{index}: some/model-{index}\n" for index in range(number)))
+        (repository / "reports" / "results.json").write_text(json.dumps({f"some/model-{index}": scores for index in range(number)}))
+        tool.main()
+    assert legends == [{"loc": "center left", "bbox_to_anchor": (1.02, 0.5), "prop": {"size": 9}, "ncol": 1}, {"loc": "lower right", "prop": {"size": 15}}]
+    assert drawn[:12] == [(f"Model-{index}", "--" if index >= 10 else "-") for index in range(12)]
+    # The figure does not shrink to leave its place to a legend that is next to it: only the second figure is fitted to its content
+    assert fitted == [2]
+
+
 def test_kinds_of_predictions_and_names_of_their_classes():
     """The predictions of a run say which kind they are, and the test set gives the names of the classes written as numbers."""
     from drbenchmark.tools.runs import show_prediction_errors as tool

@@ -93,7 +93,7 @@ Prints the LaTeX table of the averaged scores (`reports/overall_averaged_metrics
 
 ### plot-few-shot-scores
 
-Draws, for each task, the score of the models when they are trained on 25%, 50%, 75% and 100% of the training set: `reports/fewshot/<corpus>@<task>.pdf`. The runs on a part of the training set are the ones started with `--fewshot 0.25`, `0.5` or `0.75`; a run with another proportion makes the tool fail. Only the models of `models.yaml` are drawn, under their short names. `--results` gives another file than `reports/results.json`.
+Draws, for each task, the score of the models when they are trained on 25%, 50%, 75% and 100% of the training set: `reports/fewshot/<corpus>@<task>.pdf`. The runs on a part of the training set are the ones started with `--fewshot 0.25`, `0.5` or `0.75`; a run with another proportion makes the tool fail. Only the models of `models.yaml` are drawn, under their short names. With more models than a figure has colours, two lines of one colour have two styles, and with more than ten models the legend is written next to the figure. `--results` gives another file than `reports/results.json`.
 
 ### show-prediction-errors
 

@@ -3,6 +3,9 @@
 The scores are read in `reports/results.json`, which `collect_and_average_scores.py` writes, and
 averaged over the runs. One figure per task is written in `reports/fewshot/`, with one
 line per model of `models.yaml`, under its short name. The proportions are 0.25, 0.5, 0.75 and 1.0.
+
+With more models than a figure has colours, two lines of one colour have two styles, and the
+legend is written next to the figure.
 """
 
 import os
@@ -25,6 +28,36 @@ mapping_line = {
     "FlauBERT": "--",
     "XLM-RoBERTa": "-",
 }
+
+
+# The styles of a line, for a model that has none above
+STYLES = ["-", "--", "-.", ":"]
+# A figure has room for the names of this number of models: with more of them, the legend is next to it
+MODELS_OF_A_LEGEND = 10
+
+
+def styles_of(names, colours):
+    """The style of the line of each model of a figure, in the order of the lines: {name: style}.
+
+    matplotlib gives its colours to the lines in turn, and starts again after the last one: with
+    more models than `colours`, two lines have the same colour, and only their styles tell them
+    apart. A model of the paper keeps the style that it has above. Another one gets the first
+    style that no line of its colour has: a solid line, unless the figure has many models.
+    """
+    names = list(names)
+    taken = {}
+    for index, name in enumerate(names):
+        if name in mapping_line:
+            taken.setdefault(index % colours, set()).add(mapping_line[name])
+    styles = {}
+    for index, name in enumerate(names):
+        if name in mapping_line:
+            styles[name] = mapping_line[name]
+            continue
+        used = taken.setdefault(index % colours, set())
+        styles[name] = next((style for style in STYLES if style not in used), STYLES[0])
+        used.add(styles[name])
+    return styles
 
 
 def arguments():
@@ -115,14 +148,14 @@ def main():
         min_val = 100
         max_val = 0
 
-        for model in results_fewshot[key]:
-            # The models that are drawn are the ones of models.yaml, under their short names
-            if model not in drawn:
-                continue
+        # The models that are drawn are the ones of models.yaml, under their short names
+        models = [model for model in results_fewshot[key] if model in drawn]
+        styles = styles_of([drawn[model] for model in models], len(plt.rcParams["axes.prop_cycle"]))
+
+        for model in models:
             values = [float(v) for v in results_fewshot[key][model]]
             model_name = drawn[model]
-            # A model without a style of line is drawn with a solid one
-            model_linestyle = mapping_line.get(model_name, "-")
+            model_linestyle = styles[model_name]
 
             if min(values) < min_val:
                 min_val = min(values)
@@ -132,7 +165,12 @@ def main():
 
             plt.plot(bottom, values, label=model_name, linestyle=model_linestyle)
 
-        plt.legend(loc="lower right", prop={'size': 15})
+        next_to_the_figure = len(models) > MODELS_OF_A_LEGEND
+        if next_to_the_figure:
+            # The names of many models would hide the lines: they are written next to the figure
+            plt.legend(loc="center left", bbox_to_anchor=(1.02, 0.5), prop={'size': 9}, ncol=1 + (len(models) - 1) // 20)
+        else:
+            plt.legend(loc="lower right", prop={'size': 15})
 
         if max_val + 5 > 100:
             max_val = 100
@@ -142,7 +180,9 @@ def main():
         plt.ylim(min_val - 5, max_val)
         plt.xticks(bottom, [0.25, 0.50, 0.75, 1.0])
 
-        plt.tight_layout()
+        if not next_to_the_figure:
+            # With its legend next to it, the figure would shrink to leave it its place: the file that is saved has both
+            plt.tight_layout()
 
         output_name = os.path.join(paths.REPORTS_DIR, "fewshot", f"{corpus}@{task}.pdf")
         print(output_name)
