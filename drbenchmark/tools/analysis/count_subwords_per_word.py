@@ -54,6 +54,7 @@ tasks = [
     {"model": "DrBenchmark/MediQAl", "subset": "mcqu", "texts": ("clinical_case", "question", "answer_a", "answer_b", "answer_c", "answer_d", "answer_e")},
     {"model": "DrBenchmark/MediQAl", "subset": "mcqm", "texts": ("clinical_case", "question", "answer_a", "answer_b", "answer_c", "answer_d", "answer_e")},
     {"model": "DrBenchmark/MedExpQA", "subset": None, "texts": ("question", "answer_a", "answer_b", "answer_c", "answer_d", "answer_e")},
+    {"model": "DrBenchmark/PARHAF", "subset": None, "texts": ("text",)},
 ]
 
 

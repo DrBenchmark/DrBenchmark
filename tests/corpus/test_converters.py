@@ -164,3 +164,97 @@ def test_medexpqa_is_read_from_the_files_of_its_repository(tmp_path):
         medexpqa.convert(str(directory))
     assert str(error.value) == (f"{directory}/data/fr/dev.fr.casimedicos.rag.jsonl does not exist: the directory of MedExpQA has data/fr/train.fr.casimedicos.rag.jsonl, "
                                 "data/fr/dev.fr.casimedicos.rag.jsonl, data/fr/test.fr.casimedicos.rag.jsonl")
+
+
+# ---------------------------------------------------------------------------------------------
+# The splits of a corpus that is distributed without them, and PARHAF
+# ---------------------------------------------------------------------------------------------
+
+def test_split_of_a_document_only_depends_on_its_identifier():
+    """Neither on the order that the documents are given in, nor on a random generator: the splits are always the same ones."""
+    import collections
+    import hashlib
+
+    from drbenchmark.corpus import splits
+
+    identifiers = [f"doc-{number}" for number in range(100)]
+    found = splits.split(identifiers)
+    assert collections.Counter(found.values()) == {"train": 70, "validation": 10, "test": 20}
+    assert splits.split(reversed(identifiers)) == found and splits.split(sorted(identifiers, key=len)) == found
+    # The order is the one of the SHA-256 of the identifiers: the splits of these documents never change
+    assert splits.ordered(["b", "a", "c", "d"]) == sorted("abcd", key=lambda letter: hashlib.sha256(letter.encode()).hexdigest()) == ["d", "c", "b", "a"]
+    assert [found[f"doc-{number}"] for number in range(10)] == ["validation", "validation", "train", "test", "train", "train", "train", "train", "train", "validation"]
+    # A few documents: the training set first
+    assert splits.split(["a", "b", "c"]) == {"c": "train", "b": "train", "a": "test"}
+    assert splits.split([]) == {}
+    with pytest.raises(ValueError, match="given twice"):
+        splits.split(["a", "b", "a"])
+
+    # Each group is split on its own: a class of a corpus has its share of each split
+    groups = {"first": [f"first-{number}" for number in range(10)], "second": [f"second-{number}" for number in range(20)]}
+    stratified = splits.stratified(groups)
+    assert collections.Counter(split for identifier, split in stratified.items() if identifier.startswith("first")) == {"train": 7, "validation": 1, "test": 2}
+    assert collections.Counter(split for identifier, split in stratified.items() if identifier.startswith("second")) == {"train": 14, "validation": 2, "test": 4}
+    assert stratified == {**splits.split(groups["first"]), **splits.split(groups["second"])}
+
+
+def parhaf_file(directory, patients):
+    """The file of PARHAF, as its repository has it: a patient per row, with its reports as lists of types, of titles and of texts."""
+    from datasets import Dataset
+
+    rows = []
+    for specialty, number, kinds in patients:
+        header = f"Compte rendu du service de {specialty.capitalize()}"
+        rows.append({
+            "id": f"{specialty}-{number:05d}", "local_id": f"{number:05d}", "specialty": specialty, "author": "ABC", "reviewer": "DEF", "pool": "General",
+            "documents": {"type": list(kinds), "header": [header] * len(kinds), "text": [f"{header}\n\nMonsieur {number}, rapport {kind}.\n" for kind in kinds],
+                          "word_count": [8] * len(kinds)},
+        })
+    (directory / "data").mkdir(parents=True)
+    Dataset.from_list(rows).to_parquet(str(directory / "data" / "train-00000-of-00001.parquet"))
+    return directory
+
+
+def test_parhaf_is_split_by_patient_in_each_specialty(tmp_path):
+    import collections
+
+    from drbenchmark.corpus.converters import parhaf
+
+    patients = [("PNEUMOLOGIE", number, ["CRH"]) for number in range(10)] + [("UROLOGIE", number, ["CRC", "CRO", "CRH"]) for number in range(10)]
+    directory = parhaf_file(tmp_path / "parhaf", patients)
+    dataset = parhaf.convert(str(directory))
+    # Seven patients out of ten of each specialty are the training set, one the validation set and two the test set: a patient has one or three reports
+    assert {split: len(dataset[split]) for split in dataset} == {"train": 7 + 21, "validation": 1 + 3, "test": 2 + 6}
+    assert dataset["train"].features["specialty"].names == list(parhaf.SPECIALTIES) and len(parhaf.SPECIALTIES) == 20
+    for split in SPLITS:
+        assert collections.Counter(dataset[split]["specialty"]) == {17: len(dataset[split]) // 4, 19: 3 * len(dataset[split]) // 4}
+    # The reports of a patient are in one split
+    where = collections.defaultdict(set)
+    for split in SPLITS:
+        for row in dataset[split]:
+            where[row["patient_id"]].add(split)
+    assert len(where) == 20 and all(len(found) == 1 for found in where.values())
+    # An example is a report, without its title
+    report = next(row for split in SPLITS for row in dataset[split] if row["id"] == "UROLOGIE-00003-2")
+    assert report == {"id": "UROLOGIE-00003-2", "patient_id": "UROLOGIE-00003", "document_type": "CRO", "header": "Compte rendu du service de Urologie",
+                      "text": "Monsieur 3, rapport CRO.", "specialty": 19}
+    assert_same_columns(dataset, "parhaf", None)
+    # The splits do not depend on the order of the patients in the file
+    again = parhaf.convert(str(parhaf_file(tmp_path / "again", list(reversed(patients)))))
+    assert {split: sorted(again[split]["id"]) for split in SPLITS} == {split: sorted(dataset[split]["id"]) for split in SPLITS}
+
+    with pytest.raises(ValueError, match="PARHAF has a specialty that is not known: 'DERMATOLOGIE'"):
+        parhaf.convert(str(parhaf_file(tmp_path / "other", [("DERMATOLOGIE", 1, ["CRH"])])))
+    with pytest.raises(FileNotFoundError) as error:
+        parhaf.convert(str(tmp_path / "missing"))
+    assert str(error.value) == f"{tmp_path}/missing/data/train-00000-of-00001.parquet does not exist: the directory of PARHAF has data/train-00000-of-00001.parquet"
+
+
+def test_text_of_a_report_without_its_title():
+    from drbenchmark.corpus.converters import parhaf
+
+    assert parhaf.without_header("Compte rendu\n\nMonsieur X.\n", "Compte rendu") == "Monsieur X."
+    # A text that does not begin with its title, and a report without a title, are kept as they are
+    assert parhaf.without_header("Monsieur X. Compte rendu", "Compte rendu") == "Monsieur X. Compte rendu"
+    assert parhaf.without_header("  Monsieur X.  ", "") == "Monsieur X."
+    assert task_of("parhaf-cls").encode({"text": "Monsieur X."}, lambda text, **options: {"read": text}, 512)["text"] == "Monsieur X."

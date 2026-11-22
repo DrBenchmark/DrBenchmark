@@ -67,6 +67,9 @@ MEDEXPQA_FILES = {None: files_of_the_hub("HiTZ/MedExpQA", "78b57699763e00e38acd5
     "data/fr/dev.fr.casimedicos.rag.jsonl": "960b8e08345d7a28a5a88aca21232ced3769fbfc56ccb40cebb4184b15a84078",
     "data/fr/test.fr.casimedicos.rag.jsonl": "af484feba8c5af37aba3c9e21bafb769a1a72df4ce14eea081feafb7972f55e0",
 })}
+PARHAF_FILES = {None: files_of_the_hub("HealthDataHub/PARHAF", "60426ccdbbbb335e0281f2e5c236b89100ffbd42", {
+    "data/train-00000-of-00001.parquet": "e125c9e9726a3472227c94f54ec8a476c98b9dbabab4e52192021417985dfc85",
+})}
 
 
 CORPORA = {corpus.name.lower(): corpus for corpus in (
@@ -84,6 +87,7 @@ CORPORA = {corpus.name.lower(): corpus for corpus in (
     on_the_web("MedExpQA", MEDEXPQA_FILES, "cc-by-4.0"),
     on_the_web("MediQAl", MEDIQAL_FILES, "cc-by-4.0"),
     on_the_hub("MORFITT", "source"),
+    on_the_web("PARHAF", PARHAF_FILES, "cc-by-4.0 and etalab-2.0"),
     on_the_hub("PxCorpus"),
     on_the_hub("QUAERO", "emea", "medline"),
 )}

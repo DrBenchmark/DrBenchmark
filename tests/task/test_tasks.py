@@ -89,6 +89,8 @@ QUESTION = {"question": "q", "answer_a": "a", "answer_b": "b", "answer_c": "c", 
     ("mediqal-mcqa_mcqm", {**QUESTION, "clinical_case": ""}, "<s> q </s> a </s> b </s> c </s> d </s> e </s>"),
     # A question that has four answers has an empty fifth one
     ("medexpqa-mcqa", {**QUESTION, "answer_e": ""}, "<s> q </s> a </s> b </s> c </s> d </s>  </s>"),
+    # The text of a report, as the corpus has it
+    ("parhaf-cls", {"text": "Monsieur X est hospitalisé."}, "Monsieur X est hospitalisé."),
     ("clister-regr", {"text_1": "une toux", "text_2": "une fièvre"}, "<s> une toux </s>  une fièvre </s>"),
     ("deft2020-regr", {"source": "une toux", "cible": "une fièvre"}, "<s> une toux </s>  une fièvre </s>"),
 ])

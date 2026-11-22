@@ -173,6 +173,19 @@ def med_exp_qa():
     )
 
 
+def parhaf():
+    """PARHAF: reports of four of its twenty specialties, two for each patient."""
+    from drbenchmark.corpus.converters.parhaf import SPECIALTIES
+
+    kinds = ["CRH", "CRC", "CRO", "ANAPATH"]
+    return build(
+        {"id": lambda i: f"{SPECIALTIES[i % 4]}-{i // 2:05d}-{i % 2 + 1}", "patient_id": lambda i: f"{SPECIALTIES[i % 4]}-{i // 2:05d}", "document_type": lambda i: kinds[i % 4],
+         "header": lambda i: "Compte rendu", "text": text, "specialty": lambda i: i % 4},
+        {"id": Value("string"), "patient_id": Value("string"), "document_type": Value("string"), "header": Value("string"), "text": Value("string"),
+         "specialty": ClassLabel(names=list(SPECIALTIES))},
+    )
+
+
 def px_corpus():
     intents = ["medical_prescription", "negate", "none", "replace"]
     return token_classification(
@@ -230,6 +243,7 @@ def build_all():
         "morfitt": {
             "source": multi_label(["microbiology", "etiology", "virology", "physiology"], text_column="abstract"),
         },
+        "parhaf": {None: parhaf()},
         "pxcorpus": {None: px_corpus()},
         "diamed": {None: dia_med()},
         "frenchmedmcqa": {None: french_med_mcqa()},

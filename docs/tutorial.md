@@ -29,7 +29,7 @@ The commands of the tutorial are typed at the root of the repository. The first 
 python -m drbenchmark.train.cli --tasks quaero-ner_medline --models Dr-BERT/DrBERT-7GB --offline false --epochs 5
 ```
 
-- `--tasks`: the task, one of the 30 names that `python -m drbenchmark.train.cli --help` lists and that [recipes/README.md](../recipes/README.md) describes. Several names can be given, or `all`.
+- `--tasks`: the task, one of the 31 names that `python -m drbenchmark.train.cli --help` lists and that [recipes/README.md](../recipes/README.md) describes. Several names can be given, or `all`.
 - `--models`: the model to fine-tune, by its name on the HuggingFace Hub, by its short name of `models.yaml` (`DrBERT-FS`) or by the path of its directory. Without `--models`, the models are the ones of `models.yaml`.
 - `--offline false`: the network is used. The corpus is downloaded from the HuggingFace Hub and saved in `corpora/quaero/medline/`, where the next runs read it, and the model is read from the Hub. Without it nothing is downloaded: the corpus and the model have to be saved first. This is the default mode of the repository, for a machine without network access (see [Running the benchmark](../README.md#running-the-benchmark)).
 - `--epochs 5`: 5 epochs instead of the 15 of the task, to make the tutorial short. The hyper-parameters of a task are in its YAML file, [recipes/quaero/yaml/ner.yaml](../recipes/quaero/yaml/ner.yaml): a run of the benchmark is given none on its command line.

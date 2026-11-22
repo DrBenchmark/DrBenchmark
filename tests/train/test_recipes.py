@@ -351,7 +351,7 @@ def expected_labels(task):
         return features["pos_tags" if task.kind == "pos" else "ner_tags"].feature.names
     if task.kind == "regr":
         return ["LABEL_0"]
-    for column in ("label", "correct_cible", "icd-10", "number_correct_answers"):
+    for column in ("label", "correct_cible", "icd-10", "number_correct_answers", "specialty"):
         if column in features:
             return features[column].names
     return features["specialities"].feature.names

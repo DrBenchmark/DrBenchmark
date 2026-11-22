@@ -210,8 +210,9 @@ The predictions of `--input` are written on the standard output, or in the file 
 | MediQAl - MCQU         | 10113 |       2561 | 4343 | Multiple-Choice Question Answering (MCQA)  | Hamming Score / EMR | [LINK](https://huggingface.co/datasets/ANR-MALADES/MediQAl)       |
 | MediQAl - MCQM         |  5767 |       1466 | 3384 | Multiple-Choice Question Answering (MCQA)  | Hamming Score / EMR | [LINK](https://huggingface.co/datasets/ANR-MALADES/MediQAl)       |
 | MedExpQA               |   434 |         63 |  125 | Multiple-Choice Question Answering (MCQA)  | Hamming Score / EMR | [LINK](https://huggingface.co/datasets/HiTZ/MedExpQA)             |
+| PARHAF                 |  4309 |        621 | 1255 | Multi-class Classification (CLS)           | F1                  | [LINK](https://huggingface.co/datasets/HealthDataHub/PARHAF)      |
 
-The tasks 2, 3 and 4 of CAS and ESSAI, and DEFT-2019, are additional tasks: they are not part of the 20 tasks evaluated in the DrBenchmark paper. Neither are the tasks of the corpora that were added since, which are read where their authors distribute them: MediQAl and MedExpQA.
+The tasks 2, 3 and 4 of CAS and ESSAI, and DEFT-2019, are additional tasks: they are not part of the 20 tasks evaluated in the DrBenchmark paper. Neither are the tasks of the corpora that were added since, which are read where their authors distribute them: MediQAl, MedExpQA and PARHAF.
 
 ## Datasets
 
@@ -244,6 +245,8 @@ The tasks 2, 3 and 4 of CAS and ESSAI, and DEFT-2019, are additional tasks: they
 [MediQAl](https://huggingface.co/datasets/ANR-MALADES/MediQAl) is a French medical question answering dataset of 32,603 questions taken from French medical examinations, in 41 medical subjects. Each question is labelled as a question of understanding or of reasoning, and about four questions in ten are asked about a clinical case. The benchmark has its two multiple-choice tasks, whose questions give five answers: 17,017 questions with one right answer (MCQU) and 10,617 questions with several right answers (MCQM). Its open questions are not a task of the benchmark.
 
 [MedExpQA](https://huggingface.co/datasets/HiTZ/MedExpQA) is a multilingual benchmark for medical question answering, made of the commented examinations of the Spanish medical residency (MIR), in English, French, Italian and Spanish: each question comes with the explanation that medical doctors wrote of its right answer. The benchmark has the 622 questions of its French part, which have four or five answers and one right answer.
+
+[PARHAF](https://huggingface.co/datasets/HealthDataHub/PARHAF) is an open corpus of clinical reports of fictional patients, written and reviewed by senior medical residents of twenty specialties in the PARTAGES project. What is published has 6,185 reports of 4,254 patients, and no test set: the benchmark splits it, by patient. The task is to find the specialty that a report was written in, among the twenty, from its text without its title.
 
 ## Tests
 
@@ -537,6 +540,18 @@ MedExpQA:
   doi = {https://doi.org/10.1016/j.artmed.2024.102938},
   url = {https://www.sciencedirect.com/science/article/pii/S0933365724001805},
   author = {Iñigo Alonso and Maite Oronoz and Rodrigo Agerri},
+}
+```
+
+PARHAF:
+
+```bibtex
+@misc{tannier2026parhaf,
+  title={PARHAF, a human-authored corpus of clinical reports for fictitious patients in French},
+  author={Xavier Tannier and Salam Abbara and R{\'e}mi Flicoteaux and Youness Khalil and Aur{\'e}lie N{\'e}v{\'e}ol and Pierre Zweigenbaum and Emmanuel Bacry},
+  year={2026},
+  eprint={2603.20494},
+  archivePrefix={arXiv}
 }
 ```
 

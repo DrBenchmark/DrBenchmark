@@ -64,6 +64,8 @@ TASKS = {
     'mediqal-mcqa_mcqm': Script('mcqm.py', 'mcqm.yaml'),
 
     'medexpqa-mcqa': Script('mcqa.py', 'mcqa.yaml'),
+
+    'parhaf-cls': Script('cls.py', 'cls.yaml'),
 }
 
 
