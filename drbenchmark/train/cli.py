@@ -36,7 +36,7 @@ import tempfile
 
 from . import arguments as recipe_arguments, slurm
 from .. import dependencies, paths
-from ..model.store import ModelsFileError, models_to_evaluate
+from ..model.store import ModelsFileError, model_of_short_name, models_to_evaluate
 from ..task.registry import TASKS, command
 from .run import ALREADY_COMPUTED, STATUS_FILE, get_run_path
 
@@ -162,17 +162,33 @@ def do_run(task, model, seed, options, gpu=None, log=None):
     return returncode, already_computed
 
 
-def one_after_the_other(runs, args, options):
-    """Do the runs in turn: [(exit code, already computed)]."""
+def shown_model(model):
+    """A model as the messages of the command name it: the one of `models.yaml` for a short name, and what is typed otherwise."""
+    try:
+        return model_of_short_name(model)
+    except ModelsFileError:
+        # A file that cannot be read is said by what needs it
+        return model
+
+
+def named(runs, args):
+    """What names each run in the messages: its rank among the runs that are asked for, its task, its model and its seed."""
+    # The file of the models is read once for each model, and not for each run
+    shown = {model: shown_model(model) for model in dict.fromkeys(model for _, model, _ in runs)}
+    return [
+        f'Run {rank} of {len(runs)}: {task}, {shown[model]}, seed {args.seed + iteration}'
+        for rank, (task, model, iteration) in enumerate(runs, start=1)
+    ]
+
+
+def one_after_the_other(runs, names, args, options):
+    """Do the runs in turn: [(exit code, already computed)]. `names` has what names each run in the messages."""
     done = []
-    for task, model, iteration in runs:
+    for (task, model, iteration), name in zip(runs, names):
         # Each run has its own seed, always the same: the recipe names its results after its
         # arguments, and does not compute again a run whose results exist
         seed = args.seed + iteration
-        logging.info('=============================')
-        logging.info(f'Evaluating {model} on {task} (run {iteration}, seed {seed})')
-        logging.info('=============================')
-        logging.info('')
+        logging.info(name)
         try:
             done.append(do_run(task, model, seed, options))
         except KeyboardInterrupt:
@@ -183,32 +199,32 @@ def one_after_the_other(runs, args, options):
     return done
 
 
-def at_the_same_time(runs, args, options):
+def at_the_same_time(runs, names, args, options):
     """Do the runs on the GPUs, one run on each GPU at a time: [(exit code, already computed)], in the order of the runs."""
     free = queue.Queue()
     for gpu in visible_gpus(args.devices):
         free.put(gpu)
     os.makedirs(paths.LOGS_DIR, exist_ok=True)
 
-    def on_a_gpu(run):
-        task, model, iteration = run
+    def on_a_gpu(named_run):
+        (task, model, iteration), name = named_run
         seed = args.seed + iteration
         gpu = free.get()
         try:
             log = log_of(task, model, seed)
-            logging.info(f'Evaluating {model} on {task} (run {iteration}, seed {seed}) on the GPU {gpu}: {log}')
+            logging.info(f'{name}, on the GPU {gpu}: {log}')
             returncode, already_computed = do_run(task, model, seed, options, gpu, log)
             if returncode != 0:
                 logging.error(f'Evaluation of {model} on {task} (run {iteration}) failed with exit code {returncode}: see {log}')
             else:
-                logging.info(f'{model} on {task} (run {iteration}): {"already computed" if already_computed else "computed"}')
+                logging.info(f'{name}: {"already computed" if already_computed else "computed"}')
             return returncode, already_computed
         finally:
             free.put(gpu)
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=args.devices) as workers:
         try:
-            return list(workers.map(on_a_gpu, runs))
+            return list(workers.map(on_a_gpu, zip(runs, names)))
         except KeyboardInterrupt:
             logging.info('KeyboardInterrupt Exiting...')
             workers.shutdown(wait=False, cancel_futures=True)
@@ -275,6 +291,7 @@ def main():
 
     # The runs that are asked for, in the order they are done: (task, model, number of the run)
     runs = [(task, model, iteration) for task in args.tasks for model in args.models for iteration in range(args.nb_run)]
+    names = named(runs, args)
     if args.slurm is not None:
         write_job_array(runs, args, recipe_options)
         return
@@ -287,13 +304,14 @@ def main():
                 f'There is one job per run with --array=0-{len(runs) - 1}')
         if args.job >= len(runs):
             logging.warning(f'There is no run {args.job}: {len(runs)} runs are asked for, numbered from 0')
-        runs = runs[args.job:args.job + 1]
+        # The run of a job keeps its rank among the runs that are asked for
+        runs, names = runs[args.job:args.job + 1], names[args.job:args.job + 1]
 
     # Without the libraries that train, each of the runs would fail in the same way: it is said once, before the first one
     dependencies.require(*dependencies.OF_A_RUN)
 
     several_at_once = args.devices not in ('cpu', 1) and args.strategy is None
-    done = at_the_same_time(runs, args, recipe_options) if several_at_once else one_after_the_other(runs, args, recipe_options)
+    done = at_the_same_time(runs, names, args, recipe_options) if several_at_once else one_after_the_other(runs, names, args, recipe_options)
 
     # Runs that did not end properly: (task, model, iteration, exit code)
     failures = [(task, model, iteration, returncode) for (task, model, iteration), (returncode, _) in zip(runs, done) if returncode != 0]

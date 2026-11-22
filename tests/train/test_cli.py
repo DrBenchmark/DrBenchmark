@@ -217,8 +217,10 @@ def test_seed_of_the_first_run_can_be_chosen(fake_repository):
     assert [call.arguments for call in fake_repository.recorded_calls()] == [
         [MODEL, "--seed", "40"], [MODEL, "--seed", "41"], [MODEL, "--seed", "42"],
     ]
-    for iteration, seed in enumerate((40, 41, 42)):
-        assert f"(run {iteration}, seed {seed})" in completed.stderr
+    # One message for each run: its rank among the runs that are asked for, its task, its model and its seed
+    messages = [line.split("INFO::")[1] for line in completed.stderr.splitlines() if "INFO::" in line]
+    assert messages == [*(f"Run {rank} of 3: cas-pos, {MODEL}, seed {seed}" for rank, seed in enumerate((40, 41, 42), start=1)),
+                        "3 run(s): 3 computed, 0 already computed, 0 failed"]
 
 
 def test_job_is_one_of_the_runs(fake_repository):
@@ -236,6 +238,9 @@ def test_job_is_one_of_the_runs(fake_repository):
         assert completed.returncode == 0, completed.stderr
         assert fake_repository.recorded_calls() == [run], job
         assert "There is no run" not in completed.stderr
+        # The run keeps its rank among the eight runs that are asked for
+        model, seed = run.arguments[0], run.arguments[run.arguments.index("--seed") + 1]
+        assert f"INFO::Run {job + 1} of 8: {run.task}, {model}, seed {seed}\n" in completed.stderr
 
     # The job of a job array that is larger than the number of runs has nothing to do
     fake_repository.calls.write_text("")
@@ -409,7 +414,7 @@ def test_models_file_is_only_needed_without_models(fake_repository):
     completed = fake_repository.run("--tasks", "cas-pos", "--models", MODEL)
     assert completed.returncode == 0
     assert "models.yaml" not in completed.stderr
-    assert f"INFO::Evaluating {MODEL} on cas-pos (run 0, seed 0)" in completed.stderr
+    assert f"INFO::Run 1 of 1: cas-pos, {MODEL}, seed 0\n" in completed.stderr
 
     completed = fake_repository.run("--tasks", "cas-pos")
     assert completed.returncode == 0
@@ -448,6 +453,22 @@ def test_models_file_of_the_repository_is_read(fake_repository, elsewhere):
         completed = fake_repository.run("--tasks", "cas-pos", cwd=cwd)
         assert completed.returncode == 0, completed.stderr
         assert fake_repository.models() == MODELS_OF_THE_FILE, cwd
+
+
+def test_run_is_named_with_the_model_that_its_short_name_stands_for(fake_repository):
+    """A message names a run by the model of `models.yaml`, as its results do: the script is still given what is typed."""
+    fake_repository.create_scripts({"cas-pos": 0})
+    (fake_repository.directory / "models.yaml").write_text(MODELS_FILE)
+    completed = fake_repository.run("--tasks", "cas-pos", "--models", "second", "another/model", "--seed", "4")
+    assert completed.returncode == 0, completed.stderr
+    assert fake_repository.models() == ["second", "another/model"]
+    assert "INFO::Run 1 of 2: cas-pos, second/model, seed 4\n" in completed.stderr and "INFO::Run 2 of 2: cas-pos, another/model, seed 4\n" in completed.stderr
+    # The messages are the ones of the runs, and nothing else announces them
+    assert "Evaluating" not in completed.stderr and "====" not in completed.stderr
+    # A file of the models that cannot be read does not stop the messages: the run says it
+    (fake_repository.directory / "models.yaml").write_text("not a file of models\n")
+    completed = fake_repository.run("--tasks", "cas-pos", "--models", "second")
+    assert "INFO::Run 1 of 1: cas-pos, second, seed 0\n" in completed.stderr
 
 
 @pytest.mark.parametrize("from_the_repository", [True, False])
@@ -521,8 +542,8 @@ def test_runs_are_done_at_the_same_time_on_several_gpus(fake_repository, elsewhe
     assert sorted(path.name for path in logs.iterdir()) == sorted(f"{task}_{name}_seed{seed}.log" for task in tasks for seed in (0, 1))
     assert (logs / f"cas-pos_{name}_seed1.log").read_text() == "Training cas-pos with the seed 1\n"
     messages = completed.stderr
-    assert re.search(rf"INFO::Evaluating {MODEL} on cas-pos \(run 1, seed 1\) on the GPU [35]: {logs}/cas-pos_{name}_seed1.log\n", messages)
-    assert f"INFO::{MODEL} on cas-pos (run 1): computed\n" in messages and f"INFO::{MODEL} on cas-cls (run 0): already computed\n" in messages
+    assert re.search(rf"INFO::Run 2 of 6: cas-pos, {MODEL}, seed 1, on the GPU [35]: {logs}/cas-pos_{name}_seed1.log\n", messages)
+    assert f"INFO::Run 2 of 6: cas-pos, {MODEL}, seed 1: computed\n" in messages and f"INFO::Run 3 of 6: cas-cls, {MODEL}, seed 0: already computed\n" in messages
     assert "Training cas-pos" not in completed.stdout + messages
     assert "INFO::6 run(s): 4 computed, 2 already computed, 0 failed" in messages
     assert list(elsewhere.iterdir()) == []

@@ -35,9 +35,7 @@ python -m drbenchmark.train.cli --tasks quaero-ner_medline --models Dr-BERT/DrBE
 - `--epochs 5`: 5 epochs instead of the 15 of the task, to make the tutorial short. The hyper-parameters of a task are in its YAML file, [recipes/quaero/yaml/ner.yaml](../recipes/quaero/yaml/ner.yaml): a run of the benchmark is given none on its command line.
 
 ```plain
-2026-11-22 14:37:36 INFO::=============================
-2026-11-22 14:37:36 INFO::Evaluating Dr-BERT/DrBERT-7GB on quaero-ner_medline (run 0, seed 0)
-2026-11-22 14:37:36 INFO::=============================
+2026-11-22 14:37:36 INFO::Run 1 of 1: quaero-ner_medline, Dr-BERT/DrBERT-7GB, seed 0
 ...
 Configuration: recipes/quaero/yaml/ner.yaml, then config.yaml, then the command line (--model_name Dr-BERT/DrBERT-7GB --seed 0 --epochs 5 --subset medline --offline false)
 ...
@@ -78,9 +76,7 @@ python -m drbenchmark.train.cli --tasks quaero-ner_medline --models Dr-BERT/DrBE
 ```
 
 ```plain
-2026-11-22 14:39:41 INFO::=============================
-2026-11-22 14:39:41 INFO::Evaluating Dr-BERT/DrBERT-7GB on quaero-ner_medline (run 0, seed 0)
-2026-11-22 14:39:41 INFO::=============================
+2026-11-22 14:39:41 INFO::Run 1 of 1: quaero-ner_medline, Dr-BERT/DrBERT-7GB, seed 0
 ...
 This configuration was already computed (seed: 0, model: Dr-BERT/DrBERT-7GB).
 
@@ -98,11 +94,11 @@ python -m drbenchmark.train.cli --tasks quaero-ner_medline --models Dr-BERT/DrBE
 ```
 
 ```plain
-2026-11-22 14:39:41 INFO::Evaluating Dr-BERT/DrBERT-7GB on quaero-ner_medline (run 0, seed 0)
+2026-11-22 14:39:41 INFO::Run 1 of 2: quaero-ner_medline, Dr-BERT/DrBERT-7GB, seed 0
 ...
 This configuration was already computed (seed: 0, model: Dr-BERT/DrBERT-7GB).
 ...
-2026-11-22 14:39:41 INFO::Evaluating Dr-BERT/DrBERT-7GB on quaero-ner_medline (run 1, seed 1)
+2026-11-22 14:39:41 INFO::Run 2 of 2: quaero-ner_medline, Dr-BERT/DrBERT-7GB, seed 1
 ...
 2026-11-22 14:40:54 INFO::2 run(s): 1 computed, 1 already computed, 0 failed
 ```
