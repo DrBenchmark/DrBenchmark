@@ -89,6 +89,9 @@ QUESTION = {"question": "q", "answer_a": "a", "answer_b": "b", "answer_c": "c", 
     ("mediqal-mcqa_mcqm", {**QUESTION, "clinical_case": ""}, "<s> q </s> a </s> b </s> c </s> d </s> e </s>"),
     # A question that has four answers has an empty fifth one
     ("medexpqa-mcqa", {**QUESTION, "answer_e": ""}, "<s> q </s> a </s> b </s> c </s> d </s>  </s>"),
+    # The candidates of a question come after their numbers, and the missing entity is the token of a masked word
+    ("frbmedqa-mcqa", {"question": "le @placeholder et l'hypoderme", "candidates": "Peau | Derme", "passage": "Un passage."},
+     "<s> le <mask> et l'hypoderme </s> 0 : Peau </s> 1 : Derme </s> Un passage. </s>"),
     # The text of a report, as the corpus has it
     ("parhaf-cls", {"text": "Monsieur X est hospitalisé."}, "Monsieur X est hospitalisé."),
     ("clister-regr", {"text_1": "une toux", "text_2": "une fièvre"}, "<s> une toux </s>  une fièvre </s>"),
@@ -122,6 +125,8 @@ def test_texts_are_joined_with_the_tokens_that_a_tokenizer_has(tokenizer, bert_t
         "frenchmedmcqa-mcqa": (QUESTION, "<|begin_of_text|> q <|end_of_text|> a <|end_of_text|> b <|end_of_text|> c <|end_of_text|> d <|end_of_text|> e <|end_of_text|>"),
         "mediqal-mcqa_mcqu": ({**QUESTION, "clinical_case": "un cas"},
                               "<|begin_of_text|> un cas q <|end_of_text|> a <|end_of_text|> b <|end_of_text|> c <|end_of_text|> d <|end_of_text|> e <|end_of_text|>"),
+        "frbmedqa-mcqa": ({"question": "le @placeholder", "candidates": "Peau | Derme", "passage": "Un passage."},
+                          "<|begin_of_text|> le <|mask|> <|end_of_text|> 0 : Peau <|end_of_text|> 1 : Derme <|end_of_text|> Un passage. <|end_of_text|>"),
     }
     for task_name, (example, text) in texts.items():
         encoded = task_of(task_name).encode(example, like_eurobert, 512, "some/model")

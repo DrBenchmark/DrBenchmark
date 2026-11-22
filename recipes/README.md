@@ -52,8 +52,9 @@ A recipe has nothing else. What the runs read and write is at the root of the re
 | [PARHAF](./parhaf/)               | Multi-class Classification (CLS)                              | `parhaf-cls`            | `./run_cls.sh <model>`             |
 | [FRACCO](./fracco/)               | Named Entity Recognition (NER), oncology                      | `fracco-ner`            | `./run_ner.sh <model>`             |
 | [FRASIMED](./frasimed/)           | Named Entity Recognition (NER), diseases                      | `frasimed-ner`          | `./run_ner.sh <model>`             |
+| [FrBMedQA](./frbmedqa/)           | Multiple-Choice Question Answering (MCQA), missing entity     | `frbmedqa-mcqa`         | `./run_mcqa.sh <model>`            |
 
-The tasks 2, 3 and 4 of CAS and ESSAI, and DEFT 2019, are not part of the 20 tasks evaluated in the [DrBenchmark paper](https://hal.science/hal-04470938). Neither are the tasks of the corpora that were added since: MediQAl, MedExpQA, PARHAF, FRACCO and FRASIMED.
+The tasks 2, 3 and 4 of CAS and ESSAI, and DEFT 2019, are not part of the 20 tasks evaluated in the [DrBenchmark paper](https://hal.science/hal-04470938). Neither are the tasks of the corpora that were added since: MediQAl, MedExpQA, PARHAF, FRACCO, FRASIMED and FrBMedQA.
 
 ## Running a recipe
 

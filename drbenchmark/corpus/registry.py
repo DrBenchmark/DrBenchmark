@@ -69,6 +69,12 @@ MEDIQAL_FILES = {
         "mcqm/test.json": "b331ddb4795285477fa21b7ffbb4480c7fa8e9786a96734ae5547808449c7f63",
     }),
 }
+# One of its two directories: the other one has the same examples in other splits
+FRBMEDQA_FILES = {None: files_of_the_hub("abdellahennajari/FrBMedQA", "284c4394327f694784e58998e6a35b1799a766fb", {
+    "FrBMedQA/Setting_a/train.json": "17479a0bc907f946535690fd13d8289feddf00df2543f65076abcb0115cbb487",
+    "FrBMedQA/Setting_a/val.json": "6f5d88d5f3df40d2b1a1e2474c0272b97bd5e034479916c0a2b15db3e1f942c7",
+    "FrBMedQA/Setting_a/test.json": "d4407237ab149ec246f7344922866d595fa2c27a8481438f81684c89eb9e9c43",
+})}
 # Its French part
 MEDEXPQA_FILES = {None: files_of_the_hub("HiTZ/MedExpQA", "78b57699763e00e38acd550f28de24d8a65f1643", {
     "data/fr/train.fr.casimedicos.rag.jsonl": "a3d6c868c4e7f3a015c57ab73d22de00f24c3c6960f08dac782e1082185a527b",
@@ -92,6 +98,7 @@ CORPORA = {corpus.name.lower(): corpus for corpus in (
     on_the_hub("ESSAI", "pos", "cls", "ner_neg", "ner_spec"),
     on_the_web("FRACCO", FRACCO_FILES, "cc-by-4.0"),
     on_the_web("FRASIMED", FRASIMED_FILES, "cc-by-4.0"),
+    on_the_web("FrBMedQA", FRBMEDQA_FILES, "cc-by-4.0"),
     on_the_hub("FrenchMedMCQA"),
     on_the_hub("MANTRAGSC", "fr_emea", "fr_medline", "fr_patents"),
     on_the_web("MedExpQA", MEDEXPQA_FILES, "cc-by-4.0"),

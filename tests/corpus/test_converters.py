@@ -425,3 +425,103 @@ def test_frasimed_is_read_from_the_documents_of_one_subset(tmp_path):
     assert registry.subset_of("DrBenchmark/FRASIMED") == "distemist" and registry.CORPORA["frasimed"].subsets == ("distemist",)
     (name, (url, _)), = registry.FRASIMED_FILES["distemist"].items()
     assert (name, url) == ("FRASIMED.zip", "https://zenodo.org/records/8355629/files/FRASIMED.zip?download=1")
+
+
+# ---------------------------------------------------------------------------------------------
+# FrBMedQA
+# ---------------------------------------------------------------------------------------------
+
+def frbmedqa_example(number, answer=1, entities=("Peau", "Épiderme", "Derme")):
+    return {"passage": f". L'@entity1 {number} est une couche de la @entity0 (@entity{len(entities) - 1}, @entity7).",
+            "question": f" La @entity0 a trois couches : l'@entity1, le @placeholder et l'hypo@entity{len(entities) - 1} ",
+            "entities_list": [{f"@entity{rank}": name} for rank, name in enumerate(entities)], "answer": f"@entity{answer}"}
+
+
+def frbmedqa_files(directory, splits=None):
+    """The files of FrBMedQA, as its repository has them: a list of examples for each split, with the same example in several places."""
+    splits = splits or {
+        "train": [frbmedqa_example(0), frbmedqa_example(1, answer=2), frbmedqa_example(0), frbmedqa_example(2, answer=0, entities=("Sodium", "Calcium"))],
+        "val": [frbmedqa_example(1, answer=2), frbmedqa_example(3)],
+        "test": [frbmedqa_example(3), frbmedqa_example(0), frbmedqa_example(4, answer=11, entities=[f"Entité {rank}" for rank in range(12)])],
+    }
+    for name, rows in splits.items():
+        write(directory / "FrBMedQA" / "Setting_a" / f"{name}.json", json.dumps(rows, ensure_ascii=False))
+    return directory
+
+
+def test_frbmedqa_has_the_names_of_its_entities_and_each_example_once(tmp_path):
+    from drbenchmark.corpus.converters import frbmedqa
+
+    directory = frbmedqa_files(tmp_path / "frbmedqa")
+    dataset = frbmedqa.convert(str(directory))
+    # An example that is already in its set, in the training set or in the validation set is left out
+    assert {split: len(dataset[split]) for split in dataset} == {"train": 3, "validation": 1, "test": 1}
+    assert [row["id"] for split in SPLITS for row in dataset[split]] == ["0", "1", "2", "3", "4"]
+    assert dataset["train"].features["answer"].names == [str(number) for number in range(39)]
+    # The entities are their names in the texts: one that the example does not name is left as it is, and the missing one stays where it is
+    assert dataset["train"][0] == {
+        "id": "0", "passage": ". L'Épiderme 0 est une couche de la Peau (Derme, @entity7).", "question": "La Peau a trois couches : l'Épiderme, le @placeholder et l'hypoDerme",
+        "candidates": "Peau | Épiderme | Derme", "answer": 1}
+    assert (dataset["train"][2]["candidates"], dataset["train"][2]["answer"]) == ("Sodium | Calcium", 0)
+    assert (dataset["test"][0]["answer"], dataset["test"][0]["candidates"].split(" | ")[11]) == (11, "Entité 11")
+    assert_same_columns(dataset, "frbmedqa", None)
+
+    # What the files are expected to have
+    with pytest.raises(ValueError, match="whose answer is not one of its entities: '@entity5'"):
+        frbmedqa.convert(str(frbmedqa_files(tmp_path / "answer", {"train": [frbmedqa_example(0, answer=5)], "val": [], "test": []})))
+    gap = {**frbmedqa_example(0), "entities_list": [{"@entity0": "Peau"}, {"@entity2": "Derme"}]}
+    with pytest.raises(ValueError, match="whose entities are not numbered from 0 to at most 38: @entity0, @entity2"):
+        frbmedqa.convert(str(frbmedqa_files(tmp_path / "gap", {"train": [gap], "val": [], "test": []})))
+    (directory / "FrBMedQA" / "Setting_a" / "val.json").unlink()
+    with pytest.raises(FileNotFoundError) as error:
+        frbmedqa.convert(str(directory))
+    assert str(error.value) == (f"{directory}/FrBMedQA/Setting_a/val.json does not exist: the directory of FrBMedQA has FrBMedQA/Setting_a/train.json, "
+                                "FrBMedQA/Setting_a/val.json, FrBMedQA/Setting_a/test.json")
+
+
+def test_frbmedqa_reads_the_number_of_an_entity_before_the_digits_of_the_text(tmp_path):
+    """`@entity33` is the entity 3 and the digit 3 in an example that has six entities: the files do not always have a space after a number."""
+    from drbenchmark.corpus.converters import frbmedqa
+
+    six = ["Protéines", "Cellules", "Auto-immunité", "Vitamine D", "Glycosylation", "Sang"]
+    # The digits that follow the number of an entity are the ones of the text, which keeps them
+    assert frbmedqa.with_names("la @entity33 et le @entity5", six) == "la Vitamine D3 et le Sang"
+    assert frbmedqa.with_names("< ref name=Thyroide@entity11999/ >", six) == "< ref name=ThyroideCellules1999/ >"
+    # The number is the longest one that the example has an entity for
+    twelve = ["zéro", "un", "deux", "trois", "quatre", "cinq", "six", "sept", "huit", "neuf", "dix", "onze"]
+    assert frbmedqa.with_names("@entity1 @entity11 @entity10 @entity119 @entity12", twelve) == "un onze dix onze9 un2"
+    # A number is written without a zero before it: what follows the entity 0 is text
+    assert frbmedqa.with_names("< ref name=Saturnisme@entity094/ > @entity01 @entity0 @entity00", twelve) == "< ref name=Saturnismezéro94/ > zéro1 zéro zéro0"
+    # An entity that the example does not name, whatever the number that is read, is left as it is
+    assert frbmedqa.with_names("@entity7 et @entity94", six) == "@entity7 et @entity94"
+
+    # In the corpus: the passage, the question and the candidates of an example whose numbers are followed by digits
+    row = {"passage": "Le @entity01 % du @entity1.", "question": "@placeholder, ou @entity22", "entities_list": [{"@entity0": "Calcium"}, {"@entity1": "Sang"}, {"@entity2": "Vitamine D"}],
+           "answer": "@entity2"}
+    dataset = frbmedqa.convert(str(frbmedqa_files(tmp_path / "digits", {"train": [row], "val": [frbmedqa_example(1)], "test": [frbmedqa_example(2)]})))
+    assert dataset["train"][0] == {"id": "0", "passage": "Le Calcium1 % du Sang.", "question": "@placeholder, ou Vitamine D2", "candidates": "Calcium | Sang | Vitamine D", "answer": 2}
+
+
+def test_task_of_frbmedqa_gives_the_number_of_the_right_candidate(tmp_path):
+    """The model reads the question, the candidates after their numbers and the passage; its classes are the numbers, and its scores the ones of the questions."""
+    import types
+
+    from drbenchmark.corpus.converters import frbmedqa
+
+    task = task_of("frbmedqa-mcqa")
+    example = {"question": "le @placeholder et l'hypoderme", "candidates": "Peau | Épiderme | Derme", "passage": "Un passage."}
+    with_mask = types.SimpleNamespace(cls_token="<s>", sep_token="</s>", eos_token="</s>", bos_token="<s>", special_tokens_map={"mask_token": "<mask>"})
+    assert task.build_text(example, with_mask) == "<s> le <mask> et l'hypoderme </s> 0 : Peau </s> 1 : Épiderme </s> 2 : Derme </s> Un passage. </s>"
+    # A tokenizer that has no token for a masked word reads the missing entity as the corpus writes it
+    without_mask = types.SimpleNamespace(cls_token="<s>", sep_token="</s>", eos_token="</s>", bos_token="<s>", special_tokens_map={})
+    assert task.build_text(example, without_mask) == "<s> le @placeholder et l'hypoderme </s> 0 : Peau </s> 1 : Épiderme </s> 2 : Derme </s> Un passage. </s>"
+
+    dataset = frbmedqa.convert(str(frbmedqa_files(tmp_path / "frbmedqa")))
+    labels, features = task.label_names(dataset), dataset["train"].features
+    assert labels == [str(number) for number in range(39)] and task.labels is None
+    assert [task.target(row, labels, features) for row in dataset["train"]] == [1, 2, 0]
+    assert task.reference(dataset["test"][0], labels, features) == "11"
+    # An answer is one number: `11` is neither `1` nor two answers
+    assert task.metrics(["11", "1", "0"], ["1", "1", "10"], labels) == {"hamming_score": pytest.approx(1 / 3), "exact_match": pytest.approx(1 / 3)}
+    scores, references, predictions = task.results([11, 1], [11, 0], labels)
+    assert (scores, references, predictions) == ({"hamming_score": 0.5, "exact_match": 0.5}, ["11", "1"], ["11", "0"])

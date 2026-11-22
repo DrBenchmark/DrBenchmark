@@ -22,6 +22,7 @@ dataset2pretty = {
     "essai": "ESSAI",
     "fracco": "FRACCO",
     "frasimed": "FRASIMED",
+    "frbmedqa": "FrBMedQA",
     "frenchmedmcqa": "FrenchMedMCQA",
     "mantragsc": "MantraGSC",
     "medexpqa": "MedExpQA",
@@ -95,6 +96,8 @@ order = [
     ('parhaf', 'cls', 'weighted_f1'),
     ('fracco', 'ner', 'overall_f1'),
     ('frasimed', 'ner', 'overall_f1'),
+    ('frbmedqa', 'mcqa', 'hamming_score'),
+    ('frbmedqa', 'mcqa', 'exact_match'),
 
     # not displayed on the drbenchmark website
     ('cas', 'cls', 'weighted_f1'),

@@ -213,8 +213,9 @@ The predictions of `--input` are written on the standard output, or in the file 
 | PARHAF                 |  4309 |        621 | 1255 | Multi-class Classification (CLS)           | F1                  | [LINK](https://huggingface.co/datasets/HealthDataHub/PARHAF)      |
 | FRACCO                 | 39521 |       5556 | 11174 | Named Entity Recognition (NER)            | F1                  | [LINK](https://zenodo.org/records/17284817)                       |
 | FRASIMED - DISTEMIST-FR |  8534 |       1227 | 2602 | Named Entity Recognition (NER)            | F1                  | [LINK](https://zenodo.org/records/8355629)                        |
+| FrBMedQA               | 16310 |       1776 | 1755 | Multiple-Choice Question Answering (MCQA)  | Hamming Score / EMR | [LINK](https://huggingface.co/datasets/abdellahennajari/FrBMedQA) |
 
-The tasks 2, 3 and 4 of CAS and ESSAI, and DEFT-2019, are additional tasks: they are not part of the 20 tasks evaluated in the DrBenchmark paper. Neither are the tasks of the corpora that were added since, which are read where their authors distribute them: MediQAl, MedExpQA, PARHAF, FRACCO and FRASIMED.
+The tasks 2, 3 and 4 of CAS and ESSAI, and DEFT-2019, are additional tasks: they are not part of the 20 tasks evaluated in the DrBenchmark paper. Neither are the tasks of the corpora that were added since, which are read where their authors distribute them: MediQAl, MedExpQA, PARHAF, FRACCO, FRASIMED and FrBMedQA.
 
 ## Datasets
 
@@ -253,6 +254,8 @@ The tasks 2, 3 and 4 of CAS and ESSAI, and DEFT-2019, are additional tasks: they
 [FRACCO](https://zenodo.org/records/17284817) (French Annotated Corpus for Clinical Oncology) is a corpus of 1,301 synthetic clinical cases of oncology, translated from the Spanish corpus CANTEMIST and annotated by hand with the entities of the International Classification of Diseases for Oncology (ICD-O-3). The task of the benchmark is the recognition of three of them, the morphology of a tumour, its site and its histological differentiation, in the 56,251 sentences of the cases, which the benchmark splits by document.
 
 [FRASIMED](https://zenodo.org/records/8355629) is a corpus of 2,051 synthetic clinical cases in French, translated from two Spanish corpora whose annotations were projected on the French texts. The benchmark has its subset DISTEMIST-FR: the recognition of the mentions of diseases in the 12,363 sentences of 750 clinical cases, which the benchmark splits by document. The documents of its other subset, CANTEMIST-FR, are the ones of FRACCO.
+
+[FrBMedQA](https://huggingface.co/datasets/abdellahennajari/FrBMedQA) is a French biomedical question answering dataset in the cloze style, made automatically from the biomedical articles of the French Wikipedia: an example is a passage and a sentence in which a biomedical entity is missing, and the answer is one of the entities of the example. The benchmark has the 19,841 distinct examples of the files that it reads, and a model gives the number of the right entity among the candidates.
 
 ## Tests
 
@@ -582,6 +585,21 @@ FRASIMED:
   year={2023},
   eprint={2309.10770},
   archivePrefix={arXiv}
+}
+```
+
+FrBMedQA:
+
+```bibtex
+@article{kaddari2022frbmedqa,
+  title={FrBMedQA: the first French biomedical question answering dataset},
+  author={Kaddari, Zakaria and Bouchentouf, Toumi},
+  journal={IAES International Journal of Artificial Intelligence},
+  volume={11},
+  number={4},
+  pages={1588--1595},
+  year={2022},
+  doi={10.11591/ijai.v11.i4.pp1588-1595}
 }
 ```
 

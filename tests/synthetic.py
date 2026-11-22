@@ -192,6 +192,16 @@ def parhaf():
     )
 
 
+def fr_b_med_qa():
+    """FrBMedQA: a question in which an entity is missing, its three candidates and its passage."""
+    words = ["douleur", "fièvre", "toux"]
+    return build(
+        {"id": str, "passage": text, "question": lambda i: f"le patient présente une @placeholder depuis {i} jours", "candidates": lambda i: " | ".join(words[i % 3:] + words[:i % 3]),
+         "answer": lambda i: i % 3},
+        {"id": Value("string"), "passage": Value("string"), "question": Value("string"), "candidates": Value("string"), "answer": ClassLabel(names=[str(number) for number in range(39)])},
+    )
+
+
 def px_corpus():
     intents = ["medical_prescription", "negate", "none", "replace"]
     return token_classification(
@@ -254,6 +264,7 @@ def build_all():
         "diamed": {None: dia_med()},
         "fracco": {None: sentences_of_documents(["morphologie", "topographie", "differenciation"])},
         "frasimed": {"distemist": sentences_of_documents(["disease"])},
+        "frbmedqa": {None: fr_b_med_qa()},
         "frenchmedmcqa": {None: french_med_mcqa()},
         "medexpqa": {None: med_exp_qa()},
         "mediqal": {

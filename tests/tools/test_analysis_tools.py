@@ -21,7 +21,7 @@ from helpers import Task, copy_package, read_json, run_tool, use_repository
 
 N_TEST = synthetic.SPLIT_SIZES["test"]
 # The datasets of the benchmark, and their tasks, but the ones of DEFT-2019
-N_DATASETS, N_TASKS = 30, 32
+N_DATASETS, N_TASKS = 31, 33
 
 
 @pytest.fixture

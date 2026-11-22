@@ -70,6 +70,8 @@ TASKS = {
     'fracco-ner': Script('ner.py', 'ner.yaml'),
 
     'frasimed-ner': Script('ner.py', 'ner.yaml'),
+
+    'frbmedqa-mcqa': Script('mcqa.py', 'mcqa.yaml'),
 }
 
 
