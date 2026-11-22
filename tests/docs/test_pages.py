@@ -53,9 +53,10 @@ def test_links_of_a_page_lead_somewhere(page):
 
 
 def test_nothing_names_what_moved():
-    """The files and the commands of the earlier layout are only named by the page that says where they went."""
+    """The files and the commands of the earlier layout, and the earlier name of an option, are only named by the page that says where they went."""
     earlier = ("TUTORIAL.md", "ADDING_A_TASK.md", "tools/README.md", "models.txt", "run_all_slurm", "run_all_jean_zay", "run_one_jean_zay",
-               "save_models", "local_hf_", "remove-kept-models", "write-slurm-script", "python run.py", "python predict.py", "stats/")
+               "save_models", "local_hf_", "remove-kept-models", "write-slurm-script", "python run.py", "python predict.py", "stats/",
+               "fewshot", "few-shot", "few_shot")
     for page in PAGES + OTHER_PAGES:
         if page.name == "migration.md":
             continue
@@ -64,6 +65,10 @@ def test_nothing_names_what_moved():
             # The tool that moves the earlier layout says what it moves
             text = text[:text.index("### migrate-layout")] + text[text.index("## Analyses of the models"):]
         assert [name for name in earlier if name in text] == [], page_ids(page)
+    # The page says what the earlier names of the option and of its tool became
+    migration = (DOCS / "migration.md").read_text(encoding="utf-8")
+    assert "**`--fewshot`** is now `--train_ratio`, and `fewshot` is `train_ratio` in a YAML file" in migration
+    assert "`plot-few-shot-scores`, is now `plot-train-ratio-scores`" in migration and "`reports/train_ratio/` instead of `reports/fewshot/`" in migration
 
 
 def commands_of(page):

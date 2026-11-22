@@ -74,7 +74,7 @@ def main():
 
     for t in tasks:
 
-        corpus, task, fewshot = t.split("|")
+        corpus, task, train_ratio = t.split("|")
 
         runs_metrics = []
 

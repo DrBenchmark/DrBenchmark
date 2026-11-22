@@ -114,7 +114,7 @@ def runs(predict, tmp_path, monkeypatch):
 def test_runs_are_read_in_their_results(runs, predict):
     path = runs.write(seed=3, validation=0.25)
     [run] = predict.read_runs()
-    assert (run.task, run.model, run.seed, run.fewshot) == ("cas-pos", MODEL, 3, 1.0)
+    assert (run.task, run.model, run.seed, run.train_ratio) == ("cas-pos", MODEL, 3, 1.0)
     assert (run.validation, run.validation_metric) == (0.25, "f1")
     assert run.path == str(path)
     # The path that the run wrote is the one from the directory of its results
@@ -231,7 +231,7 @@ def test_best_run_is_the_best_one_on_the_validation_set(runs, predict):
     # A run that is better, but whose model is not there, or which read a part of the training set
     runs.write(seed=3, validation=0.875, kept=False)
     runs.write(seed=4, validation=0.9375, kept=None)
-    runs.write(seed=5, validation=0.96875, fewshot=0.5)
+    runs.write(seed=5, validation=0.96875, train_ratio=0.5)
     # Or a try, which was given a number of examples: its score is the one of 3 examples of the validation set
     runs.write(seed=6, validation=0.984375, max_val_samples=3)
     runs.write(seed=7, validation=0.984375, max_train_samples=8)
@@ -300,9 +300,37 @@ def test_list_of_the_runs(runs, predict):
     assert predict.list_runs(model="x/y") == f"No run in {runs.directory / '*'} for the model x/y."
 
 
+def test_run_that_wrote_the_earlier_name_of_the_proportion_is_read(runs, predict):
+    """`fewshot`, as `train_ratio` was named when the run was computed: its results are read as they are."""
+    runs.write(seed=0, validation=0.5)
+    whole = runs.write(seed=1, validation=0.75, earlier_name=True)
+    part = runs.write(seed=2, validation=0.875, train_ratio=0.25, earlier_name=True)
+    runs.write(seed=3, validation=0.9375, train_ratio=0.5, recent=False)
+    assert [set(read_json(path)["hyperparameters"]) & {"fewshot", "train_ratio"} for path in (whole, part)] == [{"fewshot"}, {"fewshot"}]
+    read = {run.seed: run for run in predict.read_runs()}
+    assert [read[seed].train_ratio for seed in range(4)] == [1.0, 1.0, 0.25, 0.5]
+    # The run that is taken is the best one on the whole training set, whatever the name that it wrote: not the ones of a part of it
+    run, among = predict.chosen_run("cas-pos", MODEL)
+    assert run.seed == 1 and [other.seed for other in among] == [0, 1]
+    lines = [re.split(r"  +", line) for line in predict.list_runs().splitlines()[:5]]
+    assert [line[2:4] for line in lines] == [["seed", "train"], ["0", "1"], ["1", "1"], ["2", "0.25"], ["3", "0.5"]]
+    # Results that have neither name, or a name without a value, are the ones of a run on the whole training set
+    for seed, value in ((4, ...), (5, None)):
+        path = runs.write(seed=seed, validation=0.25)
+        results = read_json(path)
+        del results["hyperparameters"]["train_ratio"]
+        if value is None:
+            results["hyperparameters"]["fewshot"] = None
+        path.write_text(json.dumps(results))
+    from drbenchmark.train.runs import on_the_whole_corpus
+
+    read = {run.seed: run for run in predict.read_runs()}
+    assert [(read[seed].train_ratio, on_the_whole_corpus(read[seed])) for seed in (4, 5)] == [(1.0, True), (1.0, True)]
+
+
 def test_list_says_which_part_of_the_training_set_a_run_read(runs, predict):
     runs.write(seed=0)
-    runs.write(seed=0, fewshot=0.25, validation=0.75)
+    runs.write(seed=0, train_ratio=0.25, validation=0.75)
     lines = predict.list_runs().splitlines()
     assert re.split(r"  +", lines[0]) == ["task", "model", "seed", "train", "validation", "test", "kept model"]
     # The run on a part of the training set is not the one that is taken
@@ -326,7 +354,7 @@ def test_list_says_which_numbers_of_examples_a_try_was_given(runs, predict):
     assert lines[-1] == ("max examples: the number of examples that a run was given for a split (`--max_train_samples`, `--max_val_samples`, "
                          "`--max_test_samples`). Such a run is a try: its model is not taken.")
     # With the runs on a part of the training set: each has its column, and the tries are the last ones
-    runs.write(seed=3, fewshot=0.25)
+    runs.write(seed=3, train_ratio=0.25)
     lines = predict.list_runs().splitlines()
     assert [re.split(r"  +", line)[2:5] for line in lines[:5]] == [
         ["seed", "train", "max examples"], ["0", "1", "-"], ["3", "0.25", "-"], ["1", "1", "train 8, validation 3, test 3"], ["2", "1", "test 1000000"]]
@@ -338,7 +366,7 @@ def test_list_says_which_numbers_of_examples_a_try_was_given(runs, predict):
 def test_model_of_a_try_is_said_to_be_one_when_its_directory_is_given(predict):
     """`--model-dir` takes any model that a run kept: the description of the one of a try has the numbers of examples that the run was given."""
     description = {"model": "Some-Org/Some-Model", "seed": 0, "directory": "/somewhere/kept", "validation": {"metric": "f1", "score": 0.5},
-                   "hyperparameters": {"epochs": 1, "fewshot": 1.0}}
+                   "hyperparameters": {"epochs": 1, "train_ratio": 1.0}}
     model = types.SimpleNamespace(name="cas-pos", description=description)
     line = "Model: Some-Org/Some-Model fine-tuned on cas-pos, seed 0 (validation f1: 0.5000)"
     assert predict.what_is_loaded(model) == line
@@ -396,21 +424,21 @@ def test_no_run_kept_its_model(runs, predict):
 
 
 def test_runs_on_a_part_of_the_training_set_are_not_used(runs, predict):
-    runs.write(seed=0, fewshot=0.5)
+    runs.write(seed=0, train_ratio=0.5)
     with pytest.raises(predict.PredictError, match="No run of cas-pos"):
         predict.chosen_run("cas-pos", MODEL)
 
 
 def test_tries_are_not_used(runs, predict):
     """A run that was given a number of examples is not the run of its task: neither the best one, nor the one of its seed."""
-    runs.write(seed=0, fewshot=0.5)
+    runs.write(seed=0, train_ratio=0.5)
     runs.write(seed=1, max_train_samples=8)
     runs.write(seed=2, max_test_samples=3)
     with pytest.raises(predict.PredictError) as error:
         predict.chosen_run("cas-pos", MODEL)
     assert str(error.value) == (
         f"No run of cas-pos for {MODEL} read the whole sets of its corpus: the ones of {runs.directory / 'cas-pos'} were given a part of the training set "
-        "(`--fewshot`) or a number of examples (`--max_train_samples`, `--max_val_samples`, `--max_test_samples`), and the model of such a run is not taken.\n"
+        "(`--train_ratio`) or a number of examples (`--max_train_samples`, `--max_val_samples`, `--max_test_samples`), and the model of such a run is not taken.\n"
         f"A run is computed with `python -m drbenchmark.train.cli --tasks cas-pos --models {MODEL}`. `--model-dir` gives the directory of the model of another run."
     )
     whole = runs.write(seed=3, validation=0.25)

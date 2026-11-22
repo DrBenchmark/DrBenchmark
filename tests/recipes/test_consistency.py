@@ -73,7 +73,7 @@ def test_training_script_uses_the_shared_code(task):
 @pytest.mark.parametrize("task", ALL_TASKS, ids=task_ids)
 def test_yaml_file(task):
     config = task.config
-    required = {"epochs", "model_name", "batch_size", "weight_decay", "learning_rate", "subset", "fewshot", "task", "dataset"}
+    required = {"epochs", "model_name", "batch_size", "weight_decay", "learning_rate", "subset", "train_ratio", "task", "dataset"}
     assert required <= set(config), required - set(config)
     # The directories of a run are the ones of the repository: `runs/<task>/`, `models/fine_tuned/<task>/` and `corpora/`
     assert not {"output_dir", "run_dir", "data_dir"} & set(config)
@@ -83,7 +83,9 @@ def test_yaml_file(task):
     assert task.name.startswith(config["task"])
     assert config["dataset"].startswith("DrBenchmark/")
     assert config["dataset"].split("/")[1].lower() == task.recipe
-    assert config["fewshot"] == 1.0
+    assert config["train_ratio"] == 1.0
+    # The name that the proportion of the training set had before is still read: the recipes of the repository have the one of today
+    assert "fewshot" not in config
 
 
 def test_recipes_only_have_their_scripts_and_their_yaml_files():

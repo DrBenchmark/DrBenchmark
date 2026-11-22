@@ -1,7 +1,7 @@
 """Draw the score of the models on each task, for the proportions of the training set they were trained on.
 
 The scores are read in `reports/results.json`, which `collect_and_average_scores.py` writes, and
-averaged over the runs. One figure per task is written in `reports/fewshot/`, with one
+averaged over the runs. One figure per task is written in `reports/train_ratio/`, with one
 line per model of `models.yaml`, under its short name. The proportions are 0.25, 0.5, 0.75 and 1.0.
 
 With more models than a figure has colours, two lines of one colour have two styles, and the
@@ -16,6 +16,9 @@ import matplotlib.pyplot as plt
 
 from ... import paths
 from ...model.store import short_names
+
+# The directory of the figures, in `reports/`
+DIRECTORY = "train_ratio"
 
 # The style of the line of a model, by its short name
 mapping_line = {
@@ -103,23 +106,23 @@ def main():
     bottom = [0.25, 0.50, 0.75, 1.0]
     # bottom = [0.0, 0.25, 0.50, 0.75, 1.0]
 
-    results_fewshot = {}
+    scores_of_tasks = {}
 
     for model in avg_results:
 
         for taskf in avg_results[model]:
 
-            corpus, task, fewshot = taskf.split("|")
-            idx_fewshot = bottom.index(float(fewshot))
+            corpus, task, train_ratio = taskf.split("|")
+            idx_ratio = bottom.index(float(train_ratio))
 
             key = f"{corpus}|{task}"
 
-            if key not in results_fewshot:
-                results_fewshot[key] = {}
+            if key not in scores_of_tasks:
+                scores_of_tasks[key] = {}
 
-            if model not in results_fewshot[key]:
-                results_fewshot[key][model] = [0.0] * len(bottom)
-                # results_fewshot[key][model] = [0.0] * len(bottom)
+            if model not in scores_of_tasks[key]:
+                scores_of_tasks[key][model] = [0.0] * len(bottom)
+                # scores_of_tasks[key][model] = [0.0] * len(bottom)
 
             if task.find("regr") != -1 or task.find("regr") != -1:
                 metric = float(f"{round(avg_results[model][taskf]['edrm'] * 100, 2)}")
@@ -137,11 +140,11 @@ def main():
                 metric = float(f"{round(avg_results[model][taskf]['weighted_f1'] * 100, 2)}")
                 # metric = f"{round(avg_results[model][taskf]['weighted_f1'] * 100, 2)}"
 
-            results_fewshot[key][model][idx_fewshot] = metric
+            scores_of_tasks[key][model][idx_ratio] = metric
 
-    os.makedirs(os.path.join(paths.REPORTS_DIR, "fewshot"), exist_ok=True)
+    os.makedirs(os.path.join(paths.REPORTS_DIR, DIRECTORY), exist_ok=True)
 
-    for key in results_fewshot:
+    for key in scores_of_tasks:
 
         corpus, task = key.split("|")
 
@@ -149,11 +152,11 @@ def main():
         max_val = 0
 
         # The models that are drawn are the ones of models.yaml, under their short names
-        models = [model for model in results_fewshot[key] if model in drawn]
+        models = [model for model in scores_of_tasks[key] if model in drawn]
         styles = styles_of([drawn[model] for model in models], len(plt.rcParams["axes.prop_cycle"]))
 
         for model in models:
-            values = [float(v) for v in results_fewshot[key][model]]
+            values = [float(v) for v in scores_of_tasks[key][model]]
             model_name = drawn[model]
             model_linestyle = styles[model_name]
 
@@ -184,7 +187,7 @@ def main():
             # With its legend next to it, the figure would shrink to leave it its place: the file that is saved has both
             plt.tight_layout()
 
-        output_name = os.path.join(paths.REPORTS_DIR, "fewshot", f"{corpus}@{task}.pdf")
+        output_name = os.path.join(paths.REPORTS_DIR, DIRECTORY, f"{corpus}@{task}.pdf")
         print(output_name)
         plt.savefig(output_name, bbox_inches='tight', pad_inches=0)
         plt.clf()

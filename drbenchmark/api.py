@@ -51,6 +51,8 @@ def train(task, model, seed=0, quiet=False, **options):
 
     if task not in TASKS:
         raise ValueError(f"{task} is not a task of the benchmark. Its tasks are: {', '.join(sorted(TASKS))}")
+    # An option that is given under its earlier name is read, `fewshot` for `train_ratio`: a line says its name of today
+    options = arguments.renamed(options, "the options of the run")
     unknown = sorted(set(options) - set(options_of_a_run()))
     if unknown:
         raise TypeError(f"{', '.join(unknown)}: not an option of a run. The options of a run are: {', '.join(options_of_a_run())}")

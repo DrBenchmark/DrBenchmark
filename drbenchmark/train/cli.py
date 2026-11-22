@@ -84,6 +84,12 @@ def arguments():
         'and of config.yaml.')
     given_to_the_recipes = recipe_arguments.add_arguments(recipes, but=NOT_OPTIONS_OF_THE_COMMAND)
     args = parser.parse_args()
+    # An option of the recipes that is typed under its earlier name is given to the runs under its name of today:
+    # it is said here, once, and not by each run
+    try:
+        args = argparse.Namespace(**recipe_arguments.renamed(vars(args)))
+    except recipe_arguments.Refused as error:
+        parser.error(str(error))
 
     # The seeds of the runs: `transformers.set_seed` accepts the ones below 2**32
     if args.seed < 0 or args.seed + args.nb_run > 2**32:

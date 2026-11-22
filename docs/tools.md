@@ -20,7 +20,7 @@ python -m drbenchmark.tools.cli collect-and-average-scores --help
 | [check-number-of-runs](../drbenchmark/tools/scores/check_number_of_runs.py)                           | Lists the tasks that do not have the expected number of runs              | printed                                                                                       |
 | [build-excel-table-of-scores](../drbenchmark/tools/scores/build_excel_table_of_scores.py)               | Builds the table of the benchmark                                         | `reports/overall_results_<n>runs.xlsx`, or CSV printed                                          |
 | [build-latex-table-of-scores](../drbenchmark/tools/scores/build_latex_table_of_scores.py)               | Builds the LaTeX table of the scores                                      | printed                                                                                       |
-| [plot-few-shot-scores](../drbenchmark/tools/scores/plot_few_shot_scores.py)                           | Draws the scores for each proportion of the training set                  | `reports/fewshot/<corpus>@<task>.pdf`                                                           |
+| [plot-train-ratio-scores](../drbenchmark/tools/scores/plot_train_ratio_scores.py)                     | Draws the scores for each proportion of the training set                  | `reports/train_ratio/<corpus>@<task>.pdf`                                                       |
 | [show-prediction-errors](../drbenchmark/tools/runs/show_prediction_errors.py)                     | Shows the test examples that a run got wrong, and the classes it confused | printed                                                                                       |
 | [migrate-layout](../drbenchmark/tools/runs/migrate_layout.py)                                     | Moves the runs, the corpora and the models of the earlier layout          | `runs/`, `models/`, `corpora/`                                                                |
 | [probe-biases-with-mask-filling](../drbenchmark/tools/analysis/probe_biases_with_mask_filling.py)         | Lists the words the models predict about groups of patients               | `reports/bias.json`, `reports/bias.tex`                                                           |
@@ -91,9 +91,9 @@ Builds the table of the benchmark: one column per model and one row per score of
 
 Prints the LaTeX table of the averaged scores (`reports/overall_averaged_metrics.json`, or `--results`): one row per task of the first model, one column per model of `models.yaml`, or of `--models`, in that order. With `--std`, each score is followed by the standard deviation of its runs (`85.12 ± 0.34`), read in `reports/overall_std_metrics.json` or in the file given after `--std`.
 
-### plot-few-shot-scores
+### plot-train-ratio-scores
 
-Draws, for each task, the score of the models when they are trained on 25%, 50%, 75% and 100% of the training set: `reports/fewshot/<corpus>@<task>.pdf`. The runs on a part of the training set are the ones started with `--fewshot 0.25`, `0.5` or `0.75`; a run with another proportion makes the tool fail. Only the models of `models.yaml` are drawn, under their short names. With more models than a figure has colours, two lines of one colour have two styles, and with more than ten models the legend is written next to the figure. `--results` gives another file than `reports/results.json`.
+Draws, for each task, the score of the models when they are trained on 25%, 50%, 75% and 100% of the training set: `reports/train_ratio/<corpus>@<task>.pdf`. The runs on a part of the training set are the ones started with `--train_ratio 0.25`, `0.5` or `0.75`; a run with another proportion makes the tool fail. Only the models of `models.yaml` are drawn, under their short names. With more models than a figure has colours, two lines of one colour have two styles, and with more than ten models the legend is written next to the figure. `--results` gives another file than `reports/results.json`.
 
 ### show-prediction-errors
 

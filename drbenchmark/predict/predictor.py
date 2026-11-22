@@ -92,14 +92,14 @@ def list_runs(task=None, model=None):
         if best is not None:
             taken.add(best.path)
 
-    few_shot, tries = any(run.fewshot != 1.0 for run in runs), any(run.limits for run in runs)
-    header = ["task", "model", "seed"] + (["train"] if few_shot else []) + (["max examples"] if tries else []) + ["validation", "test", "kept model"]
+    parts, tries = any(run.train_ratio != 1.0 for run in runs), any(run.limits for run in runs)
+    header = ["task", "model", "seed"] + (["train"] if parts else []) + (["max examples"] if tries else []) + ["validation", "test", "kept model"]
     rows = []
     for run in runs:
         validation = number(run.validation) + (f" ({run.validation_metric})" if run.validation_metric and run.validation is not None else "")
         test = ", ".join(f"{name} {number(score)}" for name, score in main_scores(run.metrics).items())
         kept = ("yes, taken" if run.path in taken else "yes") if run.model_dir is not None else run.missing
-        part = ([f"{run.fewshot:g}"] if few_shot else []) + ([described_limits(run.limits) or "-"] if tries else [])
+        part = ([f"{run.train_ratio:g}"] if parts else []) + ([described_limits(run.limits) or "-"] if tries else [])
         rows.append([run.task, run.model, str(run.seed)] + part + [validation, test, kept])
 
     widths = [max(len(row[column]) for row in [header] + rows) for column in range(len(header))]
@@ -120,7 +120,7 @@ def chosen_run(task, model, seed=None):
     if not runs and of_the_model:
         raise PredictError(
             f"No run of {task} for {model} read the whole sets of its corpus: the ones of {os.path.join(paths.RUNS_DIR, task)} were given a part of the "
-            "training set (`--fewshot`) or a number of examples (`--max_train_samples`, `--max_val_samples`, `--max_test_samples`), "
+            "training set (`--train_ratio`) or a number of examples (`--max_train_samples`, `--max_val_samples`, `--max_test_samples`), "
             "and the model of such a run is not taken.\n"
             f"A run is computed with `python -m drbenchmark.train.cli --tasks {task} --models {model}`. `--model-dir` gives the directory of the model of another run."
         )

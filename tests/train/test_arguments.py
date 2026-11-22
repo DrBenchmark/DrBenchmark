@@ -78,7 +78,7 @@ def test_task_name_and_subset(task, parse):
 def test_yaml_file_gives_the_default_values(parse):
     task = Task("cas-pos")
     args = parse(task)
-    for name in ("epochs", "batch_size", "weight_decay", "learning_rate", "fewshot"):
+    for name in ("epochs", "batch_size", "weight_decay", "learning_rate", "train_ratio"):
         assert getattr(args, name) == task.config[name], name
 
 
@@ -130,10 +130,10 @@ def test_command_line_overrides_the_yaml_file(parse):
     args = parse(
         "cas-pos",
         "--epochs", "3", "--batch_size", "2", "--learning_rate", "0.5", "--weight_decay", "0.25",
-        "--seed", "7", "--fewshot", "0.5", "--max_position_embeddings", "128", "--run_dir", "/tmp/somewhere/",
+        "--seed", "7", "--train_ratio", "0.5", "--max_position_embeddings", "128", "--run_dir", "/tmp/somewhere/",
     )
     assert (args.epochs, args.batch_size, args.learning_rate, args.weight_decay) == (3, 2, 0.5, 0.25)
-    assert (args.seed, args.fewshot, args.max_position_embeddings) == (7, 0.5, 128)
+    assert (args.seed, args.train_ratio, args.max_position_embeddings) == (7, 0.5, 128)
     assert args.run_dir == "/tmp/somewhere"
 
 
@@ -152,7 +152,7 @@ def test_run_name_depends_on_the_arguments(parse):
     assert run_module.create_run_name(parse("cas-pos", "--seed", "1", "--epochs", "3")) != reference
     assert run_module.create_run_name(parse("cas-pos", "--seed", "1", model="other/model")) != reference
     for option, value in (("--batch_size", "2"), ("--learning_rate", "0.5"), ("--weight_decay", "0.5"), ("--max_position_embeddings", "64"),
-                          ("--gradient_accumulation_steps", "2"), ("--fewshot", "0.5"), ("--max_train_samples", "4"),
+                          ("--gradient_accumulation_steps", "2"), ("--train_ratio", "0.5"), ("--max_train_samples", "4"),
                           ("--max_val_samples", "4"), ("--max_test_samples", "4")):
         assert run_module.create_run_name(parse("cas-pos", "--seed", "1", option, value)) != reference, option
 
@@ -227,9 +227,9 @@ def test_arguments_of_a_run_are_read_once(parse, monkeypatch):
 def test_argument_that_is_refused_stops_a_script_with_its_message(parse):
     """What reads the arguments for a script: the value that is refused is said, and the script stops. A program that reads them is given the error."""
     with pytest.raises(script_arguments.Refused) as error:
-        parse("cas-pos", "--seed", "1", "--fewshot", "2")
+        parse("cas-pos", "--seed", "1", "--train_ratio", "2")
     message = str(error.value)
-    assert message.startswith("`fewshot` must be a number above 0 and at most 1, got 2.0: ") and isinstance(error.value, ValueError)
+    assert message.startswith("`train_ratio` must be a number above 0 and at most 1, got 2.0: ") and isinstance(error.value, ValueError)
     # The command line of the script is still the one that `parse` gave it
     for read in (script_arguments.stop_if_already_computed, script_arguments.arguments_of_the_run):
         with pytest.raises(SystemExit) as stopped:
@@ -241,7 +241,7 @@ def test_argument_that_is_refused_stops_a_script_with_its_message(parse):
     ('gradient_accumulation_steps: "2"', [], "`gradient_accumulation_steps` must be a number, got '2': a YAML file reads a number as a text when it is written "
                                              "between quotes, or without a dot as 1e-5, which is written 1.0e-5."),
     ("batch_size: 16.0", [], "`batch_size` must be a whole number, got 16.0: a YAML file writes a whole number without a dot."),
-    ("", ["--fewshot", "2"], "`fewshot` must be a number above 0 and at most 1, got 2.0: it is the proportion of the training set that the run uses, 0.25 for a quarter of it."),
+    ("", ["--train_ratio", "2"], "`train_ratio` must be a number above 0 and at most 1, got 2.0: it is the proportion of the training set that the run uses, 0.25 for a quarter of it."),
     ("", ["--devices", "2"], "`--devices 2`: a run uses several GPUs with `--strategy ddp`. Without it, the command that trains, `python -m drbenchmark.train.cli`, gives one GPU to each run."),
 ])
 def test_script_of_a_task_says_what_is_refused_without_the_trace_of_an_error(line, options, message, tmp_path):
@@ -571,9 +571,9 @@ def test_arguments_of_a_run_are_read_without_doing_anything(parse, monkeypatch, 
         script_arguments.parse_args()
 
 
-def test_fewshot_and_max_train_samples_are_exclusive(parse):
+def test_train_ratio_and_max_train_samples_are_exclusive(parse):
     with pytest.raises(ValueError):
-        parse("cas-pos", "--fewshot", "0.5", "--max_train_samples", "10")
+        parse("cas-pos", "--train_ratio", "0.5", "--max_train_samples", "10")
     assert parse("cas-pos", "--max_train_samples", "10").max_train_samples == 10
 
 
@@ -584,12 +584,12 @@ def test_fewshot_and_max_train_samples_are_exclusive(parse):
     ("--max_val_samples", "-1", "`max_val_samples` must be a whole number, at least 1, got -1: "),
     ("--max_test_samples", "0", "`max_test_samples` must be a whole number, at least 1, got 0: "),
     ("--max_test_samples", "-1", "`max_test_samples` must be a whole number, at least 1, got -1: "),
-    ("--fewshot", "0", "`fewshot` must be a number above 0 and at most 1, got 0.0: it is the proportion of the training set that the run uses, 0.25 for a quarter of it."),
-    ("--fewshot", "1.5", "`fewshot` must be a number above 0 and at most 1, got 1.5: "),
+    ("--train_ratio", "0", "`train_ratio` must be a number above 0 and at most 1, got 0.0: it is the proportion of the training set that the run uses, 0.25 for a quarter of it."),
+    ("--train_ratio", "1.5", "`train_ratio` must be a number above 0 and at most 1, got 1.5: "),
     # A percentage, as the help of the option said for a long time
-    ("--fewshot", "50", "`fewshot` must be a number above 0 and at most 1, got 50.0: "),
-    ("--fewshot", "-0.5", "`fewshot` must be a number above 0 and at most 1, got -0.5: "),
-    ("--fewshot", "nan", "`fewshot` must be a number above 0 and at most 1, got nan: "),
+    ("--train_ratio", "50", "`train_ratio` must be a number above 0 and at most 1, got 50.0: "),
+    ("--train_ratio", "-0.5", "`train_ratio` must be a number above 0 and at most 1, got -0.5: "),
+    ("--train_ratio", "nan", "`train_ratio` must be a number above 0 and at most 1, got nan: "),
 ])
 def test_examples_that_no_run_can_use_are_refused(option, value, message, parse):
     """When the arguments are read: before the libraries are loaded, a model is trained or a job is submitted.
@@ -605,21 +605,21 @@ def test_examples_that_no_run_can_use_are_refused(option, value, message, parse)
 def test_examples_that_a_run_can_use_are_accepted(parse):
     """One example, or more examples than any split has: the size of a split is not known when the arguments are read."""
     args = parse("cas-pos", "--seed", "1", "--max_train_samples", "1", "--max_val_samples", "1", "--max_test_samples", "1000000")
-    assert (args.max_train_samples, args.max_val_samples, args.max_test_samples, args.fewshot) == (1, 1, 1000000, 1.0)
-    assert parse("cas-pos", "--seed", "1", "--fewshot", "1").fewshot == 1.0
-    assert parse("cas-pos", "--seed", "1", "--fewshot", "0.001").fewshot == 0.001
+    assert (args.max_train_samples, args.max_val_samples, args.max_test_samples, args.train_ratio) == (1, 1, 1000000, 1.0)
+    assert parse("cas-pos", "--seed", "1", "--train_ratio", "1").train_ratio == 1.0
+    assert parse("cas-pos", "--seed", "1", "--train_ratio", "0.001").train_ratio == 0.001
     # Without the options, the arguments of a run are what they were: its name does not change
     args = parse("cas-pos", "--seed", "1")
-    assert (args.max_train_samples, args.max_val_samples, args.max_test_samples, args.fewshot) == (None, None, None, 1.0)
+    assert (args.max_train_samples, args.max_val_samples, args.max_test_samples, args.train_ratio) == (None, None, None, 1.0)
 
 
 @pytest.mark.parametrize("line, message", [
     ("max_test_samples: 0", "`max_test_samples` must be a whole number, at least 1, got 0: "),
-    ("fewshot: 25", "`fewshot` must be a number above 0 and at most 1, got 25: "),
+    ("train_ratio: 25", "`train_ratio` must be a number above 0 and at most 1, got 25: "),
     # What is not a number: a text, which `1e3` and `5e-1` are for YAML, and true, which Python takes for 1
-    ('fewshot: "0.5"', "`fewshot` must be a number above 0 and at most 1, got '0.5': "),
-    ("fewshot: 5e-1", "`fewshot` must be a number above 0 and at most 1, got '5e-1': "),
-    ("fewshot: true", "`fewshot` must be a number above 0 and at most 1, got True: "),
+    ('train_ratio: "0.5"', "`train_ratio` must be a number above 0 and at most 1, got '0.5': "),
+    ("train_ratio: 5e-1", "`train_ratio` must be a number above 0 and at most 1, got '5e-1': "),
+    ("train_ratio: true", "`train_ratio` must be a number above 0 and at most 1, got True: "),
     ('max_train_samples: "10"', "`max_train_samples` must be a whole number, at least 1, got '10': "),
     ("max_train_samples: 1e3", "`max_train_samples` must be a whole number, at least 1, got '1e3': "),
     ("max_val_samples: true", "`max_val_samples` must be a whole number, at least 1, got True: "),
@@ -636,25 +636,160 @@ def test_examples_of_a_yaml_file_are_checked_too(line, message, parse, tmp_path,
     assert str(error.value).startswith(message)
 
 
-@pytest.mark.parametrize("line", ["", "fewshot:\n", "fewshot: null\n"])
+@pytest.mark.parametrize("line", ["", "train_ratio:\n", "train_ratio: null\n"])
 def test_run_of_a_yaml_file_without_a_proportion_uses_the_whole_training_set(line, stores, tmp_path):
-    """The YAML file of a recipe of one's own, without `fewshot` or with an empty one: the run of `fewshot: 1.0`, and not an error of Python once its corpus is read."""
+    """The YAML file of a recipe of one's own, without `train_ratio` or with an empty one: the run of `train_ratio: 1.0`, and not an error of Python once its corpus is read."""
     task = Task("cas-pos")
     written = task.config_path.read_text()
-    assert written.count("fewshot: 1.0\n") == 1
+    assert written.count("train_ratio: 1.0\n") == 1
     config = tmp_path / "pos.yaml"
-    config.write_text(written.replace("fewshot: 1.0\n", line))
-    assert yaml.safe_load(config.read_text()).get("fewshot") is None
+    config.write_text(written.replace("train_ratio: 1.0\n", line))
+    assert yaml.safe_load(config.read_text()).get("train_ratio") is None
 
     def read(path, *options):
         return script_arguments.read_arguments([f"--config={path}", "--model_name", MODEL, "--seed", "1", *options])
 
     args, expected = read(config), read(task.config_path)
-    assert args["fewshot"] == 1.0 and but(argparse.Namespace(**args), "config") == but(argparse.Namespace(**expected), "config")
+    assert args["train_ratio"] == 1.0 and but(argparse.Namespace(**args), "config") == but(argparse.Namespace(**expected), "config")
     assert run_module.create_run_name(args) == run_module.create_run_name(expected)
     # A proportion of the command line is the one of the run, and a number of examples is not refused for a proportion that is not there
-    assert read(config, "--fewshot", "0.5")["fewshot"] == 0.5
+    assert read(config, "--train_ratio", "0.5")["train_ratio"] == 0.5
     assert read(config, "--max_train_samples", "4")["max_train_samples"] == 4
+
+
+# ---------------------------------------------------------------------------------------------
+# The earlier name of the proportion of the training set: `fewshot`, for `train_ratio`
+# ---------------------------------------------------------------------------------------------
+
+OPTION_SAID = "`--fewshot` is now named `--train_ratio`: it is still read under its earlier name."
+
+
+@pytest.fixture
+def said(monkeypatch, capsys):
+    """The lines that were written about the earlier name of an option since the last call: a command writes each of them once."""
+    monkeypatch.setattr(script_arguments, "_SAID", set())
+
+    def lines():
+        return capsys.readouterr().err.splitlines()
+
+    return lines
+
+
+def test_name_of_a_run_does_not_change_with_the_name_of_the_proportion():
+    """A run is named with the name that the option had: the runs that were computed before are found, and not computed again.
+
+    The two names are the ones that the code gave before the option was renamed.
+    """
+    arguments = {"task": "cas-pos", "seed": 0, "epochs": 3}
+    for ratio, name in ((1.0, "DrBenchmark-cas-pos-261a37e7dc0e846f"), (0.25, "DrBenchmark-cas-pos-f97482199e3d9dba")):
+        assert run_module.create_run_name({**arguments, "train_ratio": ratio}) == name
+        # The arguments that the results of an earlier run have: the tool that moves the earlier layout names a run from them
+        assert run_module.create_run_name({**arguments, "fewshot": ratio}) == name
+        assert run_module.create_run_name(argparse.Namespace(**arguments, train_ratio=ratio)) == name
+    assert run_module.EARLIER_NAMES == {"train_ratio": "fewshot"} and script_arguments.RENAMED == {"fewshot": "train_ratio"}
+    # What the results of a run have, under one name or the other
+    assert run_module.written({"train_ratio": 0.5}, "train_ratio") == run_module.written({"fewshot": 0.5}, "train_ratio") == 0.5
+    assert run_module.written({"train_ratio": 0.5, "fewshot": None}, "train_ratio") == 0.5
+    assert run_module.written({"epochs": 3}, "train_ratio") is None and run_module.written({"epochs": 3}, "epochs") == 3
+
+
+def test_proportion_is_still_read_under_its_earlier_name(parse, said):
+    """`--fewshot 0.5` is `--train_ratio 0.5`: the same arguments, and so the same run, with a line that says the name of today."""
+    expected = parse("cas-pos", "--seed", "1", "--train_ratio", "0.5")
+    assert said() == []
+    args = parse("cas-pos", "--seed", "1", "--fewshot", "0.5")
+    assert said() == [OPTION_SAID]
+    assert vars(args) == vars(expected) and args.train_ratio == 0.5 and not hasattr(args, "fewshot")
+    assert run_module.create_run_name(args) == run_module.create_run_name(expected)
+    assert run_module.create_run_name(args) != run_module.create_run_name(parse("cas-pos", "--seed", "1"))
+    # The line is written once by a command, whatever the number of runs whose arguments it reads
+    assert parse("cas-pos", "--seed", "2", "--fewshot", "0.5").train_ratio == 0.5
+    assert said() == []
+    # What the option refuses is refused under its earlier name, with the name of today
+    with pytest.raises(ValueError, match="`train_ratio` must be a number above 0 and at most 1, got 2.0: "):
+        parse("cas-pos", "--seed", "1", "--fewshot", "2")
+    with pytest.raises(ValueError, match="Cannot use `max_train_samples` and `train_ratio` at the same time"):
+        parse("cas-pos", "--seed", "1", "--fewshot", "0.5", "--max_train_samples", "10")
+
+
+def test_processes_of_a_distributed_training_do_not_say_the_earlier_name_again(parse, said, monkeypatch):
+    """They are started with the command line of their run, which said it: one line, and not one for each GPU."""
+    monkeypatch.setenv(script_arguments.DISTRIBUTED_WORKER, "1")
+    assert parse("cas-pos", "--seed", "1", "--fewshot", "0.5").train_ratio == 0.5
+    assert said() == []
+    monkeypatch.delenv(script_arguments.DISTRIBUTED_WORKER)
+    assert parse("cas-pos", "--seed", "1", "--fewshot", "0.5").train_ratio == 0.5
+    assert said() == [OPTION_SAID]
+
+
+def test_earlier_name_of_the_proportion_is_read_in_a_yaml_file(stores, tmp_path, monkeypatch, said):
+    """In the YAML file of a recipe of one's own, and in `config.yaml`: the line names the file."""
+    task = Task("cas-pos")
+    config = tmp_path / "pos.yaml"
+    config.write_text(task.config_path.read_text().replace("train_ratio: 1.0\n", "fewshot: 0.5\n"))
+    assert yaml.safe_load(config.read_text())["fewshot"] == 0.5 and "train_ratio" not in yaml.safe_load(config.read_text())
+
+    def read(path, *options):
+        return script_arguments.read_arguments([f"--config={path}", "--model_name", MODEL, "--seed", "1", *options])
+
+    expected = read(task.config_path, "--train_ratio", "0.5")
+    assert said() == []
+    args = read(config)
+    assert said() == [f"`fewshot`, in {config}, is now named `train_ratio`: it is still read under its earlier name."]
+    assert args["train_ratio"] == 0.5 and "fewshot" not in args
+    assert but(argparse.Namespace(**args), "config") == but(argparse.Namespace(**expected), "config")
+    assert run_module.create_run_name(args) == run_module.create_run_name(expected)
+    # The command line takes the place of the value of a file, under one name or the other
+    assert read(config, "--train_ratio", "0.25")["train_ratio"] == 0.25
+    assert read(config, "--fewshot", "0.25")["train_ratio"] == 0.25
+    assert read(task.config_path, "--fewshot", "0.25")["train_ratio"] == 0.25
+    assert said() == [OPTION_SAID]
+    # An earlier name without a value gives none: the run of the whole training set, as before
+    config.write_text(task.config_path.read_text().replace("train_ratio: 1.0\n", "fewshot:\n"))
+    args, whole = read(config), read(task.config_path)
+    assert args["train_ratio"] == 1.0 and "fewshot" not in args and said() == []
+    assert run_module.create_run_name(args) == run_module.create_run_name(whole)
+
+    # `config.yaml` gives its values to every task: the earlier name is read there too
+    of_the_repository = tmp_path / "config.yaml"
+    of_the_repository.write_text((REPO / "config.yaml").read_text() + "\nfewshot: 0.75\n")
+    monkeypatch.setattr(paths, "CONFIG_FILE", str(of_the_repository))
+    assert read(task.config_path)["train_ratio"] == 0.75
+    assert said() == [f"`fewshot`, in {of_the_repository}, is now named `train_ratio`: it is still read under its earlier name."]
+    assert read(task.config_path, "--train_ratio", "0.25")["train_ratio"] == 0.25
+
+
+def test_proportion_that_is_given_under_both_names_is_refused(parse, stores, tmp_path, said):
+    """In one place, nothing says which value is meant: the earlier name and the name of today are two places only when a file and the command line give them."""
+    with pytest.raises(ValueError) as error:
+        parse("cas-pos", "--seed", "1", "--fewshot", "0.5", "--train_ratio", "0.25")
+    assert str(error.value) == "`--fewshot` is the earlier name of `--train_ratio`: both are given, keep `--train_ratio`."
+    assert isinstance(error.value, script_arguments.Refused)
+    # The same value twice is refused too: one of the two lines is to remove
+    task = Task("cas-pos")
+    config = tmp_path / "pos.yaml"
+    config.write_text(task.config_path.read_text().rstrip("\n") + "\nfewshot: 1.0\n")
+    with pytest.raises(ValueError) as error:
+        script_arguments.read_arguments([f"--config={config}", "--model_name", MODEL, "--seed", "1"])
+    assert str(error.value) == f"`fewshot`, in {config}, is the earlier name of `train_ratio`: both are given, keep `train_ratio`."
+    # Nothing is said of a name that is refused
+    assert said() == []
+
+
+def test_earlier_name_of_the_proportion_is_not_shown(capsys):
+    """The options that a script shows are the ones of today: the help of the option says the name that it had."""
+    parser = argparse.ArgumentParser()
+    names = script_arguments.add_arguments(parser)
+    assert "train_ratio" in names and "fewshot" not in names
+    usage = parser.format_help()
+    assert re.search(r"^  --train_ratio TRAIN_RATIO$", usage, re.M) and not re.search(r"^  --fewshot", usage, re.M)
+    assert "It was named --fewshot, which is still read." in " ".join(usage.split())
+    # The earlier name is the one of its option: it is not read by what does not have the option
+    parser = argparse.ArgumentParser()
+    assert "train_ratio" not in script_arguments.add_arguments(parser, but=("config", "train_ratio"))
+    with pytest.raises(SystemExit):
+        parser.parse_args(["--fewshot", "0.5"])
+    assert "unrecognized arguments: --fewshot 0.5" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("name", ["task", "dataset", "model_name", "epochs", "batch_size", "learning_rate", "weight_decay"])

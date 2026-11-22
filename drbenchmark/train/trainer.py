@@ -125,18 +125,18 @@ def prepare_splits(run, function, **map_kwargs):
     """Apply `function` to the three splits and select the examples that are used.
 
     The training set is shuffled, always in the same way, then cut according to
-    `--fewshot` and `--max_train_samples`: its first examples are kept. The validation
+    `--train_ratio` and `--max_train_samples`: its first examples are kept. The validation
     and test sets are cut by `--max_val_samples` and `--max_test_samples`, in their order.
-    The run stops when `--fewshot` keeps no example of the training set.
+    The run stops when `--train_ratio` keeps no example of the training set.
     """
     args, dataset = run.args, run.dataset
 
     train = dataset["train"].map(function, **map_kwargs).shuffle(seed=42).shuffle(seed=42).shuffle(seed=42)
-    if args.fewshot != 1.0:
-        kept = int(len(train) * args.fewshot)
+    if args.train_ratio != 1.0:
+        kept = int(len(train) * args.train_ratio)
         if kept < 1:
             sys.exit(
-                f"`--fewshot {args.fewshot}` keeps no example of the training set, which has {len(train)} examples: "
+                f"`--train_ratio {args.train_ratio}` keeps no example of the training set, which has {len(train)} examples: "
                 "give a larger proportion, or a number of examples with `--max_train_samples`.")
         train = train.select(range(kept))
     if args.max_train_samples:
@@ -338,7 +338,7 @@ def describe_model(run, trainer, metrics, directory):
         "labels": run.labels,
         "max_length": args.max_position_embeddings,
         "hyperparameters": {
-            **{name: getattr(args, name) for name in ("epochs", "batch_size", "gradient_accumulation_steps", "learning_rate", "weight_decay", "fewshot")},
+            **{name: getattr(args, name) for name in ("epochs", "batch_size", "gradient_accumulation_steps", "learning_rate", "weight_decay", "train_ratio")},
             **limits,
         },
         "validation": validation,

@@ -13,7 +13,7 @@ import argparse
 
 from .. import dependencies, paths
 from ..model.store import TRUSTED_CODE, ModelsFileError, resolve
-from .run import ALREADY_COMPUTED, get_run_path, report_status
+from .run import ALREADY_COMPUTED, EARLIER_NAMES, get_run_path, report_status
 
 
 subset2task_detail = {
@@ -112,6 +112,36 @@ def is_in_repository(path):
     return os.path.commonpath([os.path.realpath(path), os.path.realpath(paths.REPO_DIR)]) == os.path.realpath(paths.REPO_DIR)
 
 
+# The earlier names of the options that were renamed, {earlier name: name}: `fewshot` for `train_ratio`. An earlier name
+# is still read, on a command line and in a YAML file, and what reads it says the name of today. See `run.EARLIER_NAMES`.
+RENAMED = {earlier: name for name, earlier in EARLIER_NAMES.items()}
+# The lines that were written about an earlier name: a command writes each of them once
+_SAID = set()
+
+
+def renamed(values, where=None):
+    """The values under the names of today: the one of an earlier name is given to its name, and a line says so.
+
+    `values` are the options of a command line, or the values of `where`: a YAML file, for instance.
+    A value that is given under both names is refused: nothing says which one is meant.
+    """
+    values = dict(values)
+    for earlier, name in RENAMED.items():
+        value = values.pop(earlier, None)
+        if value is None:
+            continue
+        today, before = (f"`--{name}`", f"`--{earlier}`") if where is None else (f"`{name}`", f"`{earlier}`, in {where},")
+        if values.get(name) is not None:
+            raise Refused(f"{before} is the earlier name of {today}: both are given, keep {today}.")
+        values[name] = value
+        line = f"{before} is now named {today}: it is still read under its earlier name."
+        # The processes of a distributed training read the command line of their run again: the run said it
+        if line not in _SAID and not is_distributed_worker():
+            _SAID.add(line)
+            print(line, file=sys.stderr)
+    return values
+
+
 def add_arguments(parser, but=()):
     """Add the options of the recipes to `parser`, but the ones named in `but`, and return their names.
 
@@ -124,6 +154,9 @@ def add_arguments(parser, but=()):
         if name not in but:
             parser.add_argument(option, **kwargs)
             names.append(name)
+            # The earlier name of an option is still read, and not shown: `renamed` gives its value to the option
+            if name in EARLIER_NAMES:
+                parser.add_argument(f"--{EARLIER_NAMES[name]}", type=kwargs.get("type"), required=False, help=argparse.SUPPRESS)
 
     add("--config", type=str, required=True,
         help="Default YAML configuration file")
@@ -152,8 +185,9 @@ def add_arguments(parser, but=()):
         help="Learning rate")
     add("--subset", type=str, required=False,
         help="Corpus subset")
-    add("--fewshot", type=float, required=False,
-        help="Proportion of the training set that the run uses, above 0 and at most 1: 0.25 for a quarter of it")
+    add("--train_ratio", type=float, required=False,
+        help="Proportion of the training set that the run uses, above 0 and at most 1: 0.25 for a quarter of it. "
+             "It was named --fewshot, which is still read.")
     add("--offline", type=str2bool, required=False, metavar="{true,false}",
         help="Do not use the network: the corpus and the model have to be saved already")
     add("--max_train_samples", type=int, required=False,
@@ -221,9 +255,9 @@ def read_arguments(argv=None):
     parser = argparse.ArgumentParser(formatter_class=argparse.RawDescriptionHelpFormatter)
     add_arguments(parser)
 
-    # Load command line arguments
+    # Load command line arguments. An option or a value that has the earlier name of an option is read: see `renamed`
     args_cli = parser.parse_args(argv)
-    args_cli = vars(args_cli)
+    args_cli = renamed(vars(args_cli))
 
     # Imported where it is used: a command starts without the libraries, and says the one that is not installed (see `dependencies`)
     import yaml
@@ -233,9 +267,9 @@ def read_arguments(argv=None):
     args_local = {}
     if args_cli["config"]:
         # A file that is empty gives no value
-        args_local = yaml.safe_load(open(args_cli["config"])) or {}
+        args_local = renamed(yaml.safe_load(open(args_cli["config"])) or {}, args_cli["config"])
     # Load global config arguments
-    args_global = yaml.safe_load(open(paths.CONFIG_FILE)) or {}
+    args_global = renamed(yaml.safe_load(open(paths.CONFIG_FILE)) or {}, paths.CONFIG_FILE)
     # What the file says of the models, and not of a run: the ones whose own code may be executed, see `model.store.trusted_code`
     args_global.pop(TRUSTED_CODE, None)
 
@@ -275,15 +309,15 @@ def read_arguments(argv=None):
         raise Refused(f"`gradient_accumulation_steps` must be at least 1, got {args['gradient_accumulation_steps']}.")
 
     # Without a proportion, a run uses the whole training set: the YAML file of a recipe of one's own may not have one
-    if args['fewshot'] is None:
-        args['fewshot'] = 1.0
+    if args['train_ratio'] is None:
+        args['train_ratio'] = 1.0
 
     # The examples that a run uses: a proportion of the training set, or at most a number of examples of a split.
     # What no corpus makes right is refused here, before anything is loaded, started or submitted. How many
     # examples a split has is only known once the corpus is read: see `trainer.prepare_splits`.
-    if not (is_number(args['fewshot']) and 0 < args['fewshot'] <= 1):
+    if not (is_number(args['train_ratio']) and 0 < args['train_ratio'] <= 1):
         raise Refused(
-            f"`fewshot` must be a number above 0 and at most 1, got {args['fewshot']!r}: "
+            f"`train_ratio` must be a number above 0 and at most 1, got {args['train_ratio']!r}: "
             "it is the proportion of the training set that the run uses, 0.25 for a quarter of it.")
     for name in ('max_train_samples', 'max_val_samples', 'max_test_samples'):
         if args[name] is not None and not (is_number(args[name], whole=True) and args[name] >= 1):
@@ -291,8 +325,8 @@ def read_arguments(argv=None):
                 f"`{name}` must be a whole number, at least 1, got {args[name]!r}: "
                 "it is the number of examples that the run keeps of a split. Every example is used without it.")
 
-    if args['max_train_samples'] is not None and args['fewshot'] != 1.0:
-        raise Refused('Cannot use `max_train_samples` and `fewshot` at the same time. Please check local and global config files.')
+    if args['max_train_samples'] is not None and args['train_ratio'] != 1.0:
+        raise Refused('Cannot use `max_train_samples` and `train_ratio` at the same time. Please check local and global config files.')
 
     if args['subset'] in subset2task_detail:
         args['task'] += '_' + subset2task_detail[args['subset']]

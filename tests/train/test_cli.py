@@ -260,7 +260,7 @@ def test_options_of_the_recipes_are_given_to_every_run(fake_repository):
     fake_repository.create_scripts({"cas-pos": 0, "e3c-ner_clinical": 0})
     completed = fake_repository.run(
         "--tasks", "cas-pos", "e3c-ner_clinical", "--models", MODEL, "--nb-run", "2",
-        "--offline", "false", "--max_train_samples", "10", "--epochs", "2", "--fewshot", "0.25", "--learning_rate", "2e-5",
+        "--offline", "false", "--max_train_samples", "10", "--epochs", "2", "--train_ratio", "0.25", "--learning_rate", "2e-5",
     )
     assert completed.returncode == 0, completed.stderr
 
@@ -275,9 +275,34 @@ def test_options_of_the_recipes_are_given_to_every_run(fake_repository):
     parser = argparse.ArgumentParser()
     names = script_arguments.add_arguments(parser, but=("config",))
     for call, seed in zip(calls, (0, 1, 0, 1)):
-        read = vars(parser.parse_args(call.arguments[-12:]))
-        typed = {"seed": seed, "offline": False, "max_train_samples": 10, "epochs": 2, "fewshot": 0.25, "learning_rate": 2e-5}
+        # The earlier name of an option, which the parser still reads, is not one of the arguments of a run
+        read = script_arguments.renamed(vars(parser.parse_args(call.arguments[-12:])))
+        typed = {"seed": seed, "offline": False, "max_train_samples": 10, "epochs": 2, "train_ratio": 0.25, "learning_rate": 2e-5}
         assert read == {name: typed.get(name) for name in names}
+
+
+def test_earlier_name_of_an_option_is_given_to_the_runs_under_its_name_of_today(fake_repository):
+    """`--fewshot 0.25`, as `--train_ratio` was named: each run is given `--train_ratio 0.25`, and the command says the name of today once."""
+    fake_repository.create_scripts({"cas-pos": 0})
+    asked = ("--tasks", "cas-pos", "--models", MODEL, "--nb-run", "3")
+    completed = fake_repository.run(*asked, "--fewshot", "0.25")
+    assert completed.returncode == 0, completed.stderr
+    calls = fake_repository.recorded_calls()
+    assert [call.arguments[-4:] for call in calls] == [["--seed", str(seed), "--train_ratio", "0.25"] for seed in range(3)]
+    assert not any("--fewshot" in call.arguments for call in calls)
+    assert completed.stderr.count("`--fewshot` is now named `--train_ratio`: it is still read under its earlier name.\n") == 1
+    # The same runs as with the name of today, which says nothing
+    fake_repository.calls.write_text("")
+    completed = fake_repository.run(*asked, "--train_ratio", "0.25")
+    assert completed.returncode == 0 and "is now named" not in completed.stderr
+    assert [call.arguments for call in fake_repository.recorded_calls()] == [call.arguments for call in calls]
+
+    # Under both names, nothing says which value is meant: no run is started
+    fake_repository.calls.write_text("")
+    refused = fake_repository.run(*asked, "--fewshot", "0.25", "--train_ratio", "0.5")
+    assert refused.returncode == 2
+    assert "`--fewshot` is the earlier name of `--train_ratio`: both are given, keep `--train_ratio`." in refused.stderr
+    assert fake_repository.recorded_calls() == []
 
 
 @pytest.mark.parametrize("options, message", [
@@ -309,7 +334,9 @@ def test_command_has_the_options_of_the_recipes():
     assert usage.returncode == 0
     listed = re.findall(r"^  --(\w+)", usage.stdout.split("options of the recipes:")[1], re.M)
     assert listed == [name for name in options_of_the_recipes if name not in not_options]
-    assert {"epochs", "offline", "fewshot"} <= set(listed)
+    assert {"epochs", "offline", "train_ratio"} <= set(listed)
+    # The earlier name of an option is read, and not shown as an option: the help of the option says it
+    assert "fewshot" not in listed and "It was named --fewshot, which is still read." in " ".join(usage.stdout.split())
 
 
 def test_command_loads_neither_torch_nor_transformers():

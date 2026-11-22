@@ -1,4 +1,4 @@
-"""Tests of the examples that a run uses: `trainer.prepare_splits`, with `--fewshot` and `--max_*_samples`.
+"""Tests of the examples that a run uses: `trainer.prepare_splits`, with `--train_ratio` and `--max_*_samples`.
 
 Nothing is trained: the splits are the ones of a synthetic corpus, which has 12 examples to
 train, 6 to validate and 6 to test.
@@ -22,7 +22,7 @@ TEST = ["18", "19", "20", "21", "22", "23"]
 
 def splits(trainer, **options):
     """The identifiers of the examples that a run with these options uses, for the three splits."""
-    values = {"fewshot": 1.0, "max_train_samples": None, "max_val_samples": None, "max_test_samples": None, **options}
+    values = {"train_ratio": 1.0, "max_train_samples": None, "max_val_samples": None, "max_test_samples": None, **options}
     run = types.SimpleNamespace(args=argparse.Namespace(**values), dataset=synthetic.dataset_of("cas", "pos"))
     return tuple(list(split["id"]) for split in trainer.prepare_splits(run, lambda example: example))
 
@@ -34,9 +34,9 @@ def test_every_example_is_used_without_options(trainer):
 
 # The proportions of the paper, then three whose product is not a whole number. The part of an example is never kept:
 # 0.1 of 12 examples is 1 example, and 0.8 of them 9 examples, not 10. The runs of the paper were cut in this way.
-@pytest.mark.parametrize("fewshot, kept", [(0.25, 3), (0.5, 6), (0.75, 9), (0.1, 1), (0.7, 8), (0.8, 9)])
-def test_part_of_the_training_set_is_its_first_examples(fewshot, kept, trainer):
-    assert splits(trainer, fewshot=fewshot) == (SHUFFLED[:kept], VALIDATION, TEST)
+@pytest.mark.parametrize("train_ratio, kept", [(0.25, 3), (0.5, 6), (0.75, 9), (0.1, 1), (0.7, 8), (0.8, 9)])
+def test_part_of_the_training_set_is_its_first_examples(train_ratio, kept, trainer):
+    assert splits(trainer, train_ratio=train_ratio) == (SHUFFLED[:kept], VALIDATION, TEST)
 
 
 def test_number_of_examples_keeps_the_first_ones(trainer, caplog):
@@ -65,8 +65,8 @@ def test_number_of_examples_above_the_size_of_a_split_keeps_all_of_them(number, 
 def test_part_of_the_training_set_that_keeps_no_example_stops_the_run(trainer):
     """0.01 of 12 examples: the run says so, instead of failing when the training starts."""
     with pytest.raises(SystemExit) as stopped:
-        splits(trainer, fewshot=0.01)
+        splits(trainer, train_ratio=0.01)
     assert stopped.value.code == (
-        "`--fewshot 0.01` keeps no example of the training set, which has 12 examples: "
+        "`--train_ratio 0.01` keeps no example of the training set, which has 12 examples: "
         "give a larger proportion, or a number of examples with `--max_train_samples`."
     )

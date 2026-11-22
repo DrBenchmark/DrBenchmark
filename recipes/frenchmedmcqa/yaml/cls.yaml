@@ -4,6 +4,6 @@ batch_size: 16
 weight_decay: 0.01
 learning_rate: 2.0e-5
 subset: null
-fewshot: 1.0
+train_ratio: 1.0
 task: "frenchmedmcqa-cls"
 dataset: "DrBenchmark/FrenchMedMCQA"

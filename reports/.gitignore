@@ -2,4 +2,4 @@
 .
 !.gitignore
 !distributions/.gitignore
-!fewshot/.gitignore
+!train_ratio/.gitignore

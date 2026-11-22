@@ -27,7 +27,7 @@ from glob import glob
 from collections import Counter, defaultdict
 
 from ...model.store import earlier_copy_name, models_to_evaluate, name_in_results
-from ...train.runs import limits_of
+from ...train.runs import limits_of, train_ratio_of
 from ... import paths
 from ...metrics import registry
 
@@ -39,10 +39,11 @@ except ModuleNotFoundError:
 
 # Hyper-parameters that the runs of a task do not have to share to be averaged: the seed is what
 # distinguishes them, and the others say where the files are, whether the model is kept, or name
-# the model and the task (the runs are averaged by model, task and proportion of the training set).
+# the model and the task (the runs are averaged by model, task and proportion of the training set, which the runs
+# that were computed before `train_ratio` had its name wrote as `fewshot`).
 NOT_COMPARED = {
     "seed", "config", "model", "model_name", "hub_model_name", "output_dir", "run_dir", "data_dir", "offline",
-    "task", "subset", "dataset", "fewshot", "keep_model",
+    "task", "subset", "dataset", "train_ratio", "fewshot", "keep_model",
 }
 EFFECTIVE_BATCH_SIZE = "effective_batch_size"
 UPDATES_PER_EPOCH = "updates_per_epoch"
@@ -171,10 +172,10 @@ def display(value):
 
 
 def report(problems):
-    """Describe the runs that cannot be averaged: {(model, corpus, task, fewshot): differences}."""
+    """Describe the runs that cannot be averaged: {(model, corpus, task, proportion of the training set): differences}."""
     lines = []
-    for (model, corpus, task, fewshot), different in problems.items():
-        lines.append(f"{model} | {corpus}-{task} | {fewshot} of the training set")
+    for (model, corpus, task, train_ratio), different in problems.items():
+        lines.append(f"{model} | {corpus}-{task} | {train_ratio} of the training set")
         for name, runs_of_values in different.items():
             description = f" ({DESCRIPTIONS[name]})" if name in DESCRIPTIONS else ""
             lines.append(f"    {name}{description}")
@@ -260,7 +261,7 @@ def main():
 
     # results: model -> corpus-task -> metric -> list
     results = defaultdict(lambda: defaultdict(lambda: defaultdict(list)))
-    # runs that are averaged together: (model, corpus, task, fewshot) -> [(path, configuration)]
+    # runs that are averaged together: (model, corpus, task, proportion of the training set) -> [(path, configuration)]
     runs = defaultdict(list)
 
     file_paths = sorted(glob(os.path.join(path, '*', '*.json')))
@@ -298,9 +299,9 @@ def main():
     for file_path, hyperparameters, scores, config in read:
         corpus, task = hyperparameters['task'].split('-')
         model_name = name_of_model(hyperparameters, hub_names)
-        fewshot = hyperparameters["fewshot"]
-        key = f"{corpus}|{task}|{fewshot}"
-        runs[model_name, corpus, task, fewshot].append((file_path, config))
+        train_ratio = train_ratio_of(hyperparameters)
+        key = f"{corpus}|{task}|{train_ratio}"
+        runs[model_name, corpus, task, train_ratio].append((file_path, config))
         for metric, score in scores.items():
             results[model_name][key][metric].append(score)
 

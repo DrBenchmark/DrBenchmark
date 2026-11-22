@@ -4,6 +4,6 @@ batch_size: 16
 weight_decay: 0.01
 learning_rate: 1.0e-4
 subset: null
-fewshot: 1.0
+train_ratio: 1.0
 task: "fracco-ner"
 dataset: "DrBenchmark/FRACCO"

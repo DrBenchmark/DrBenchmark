@@ -2111,7 +2111,7 @@ def kept_models(repository):
     paths = {
         "first": runs.write(seed=0, validation=0.5),
         "best": runs.write(seed=1, validation=0.75),
-        "few-shot": runs.write(seed=2, validation=0.875, fewshot=0.25),
+        "part": runs.write(seed=2, validation=0.875, train_ratio=0.25),
         "not kept": runs.write(seed=3, validation=0.9, kept=None),
         "other task": runs.write(task="cas-cls", seed=0),
         "other model": runs.write(seed=0, model="another/model"),
@@ -2147,11 +2147,11 @@ def test_models_that_are_not_taken_to_predict_are_listed(model_command, kept_mod
     runs, paths = kept_models
     assert model_command("remove", "--fine-tuned") == [
         f"{runs.model_dir(paths['first'])}  1.5 kB  (cas-pos, {MODEL}, seed 0)",
-        f"{runs.model_dir(paths['few-shot'])}  1.5 kB  (cas-pos, {MODEL}, seed 2, 0.25 of the training set)",
+        f"{runs.model_dir(paths['part'])}  1.5 kB  (cas-pos, {MODEL}, seed 2, 0.25 of the training set)",
         "2 models to remove, 3.0 kB: 3 models stay. Nothing was removed: give --yes to remove them.",
     ]
     # Nothing is removed without being asked
-    assert models_there(runs, paths) == ["best", "few-shot", "first", "other model", "other task"]
+    assert models_there(runs, paths) == ["best", "first", "other model", "other task", "part"]
 
 
 def test_model_of_a_try_is_not_the_one_that_is_taken(model_command, kept_models):
@@ -2161,7 +2161,7 @@ def test_model_of_a_try_is_not_the_one_that_is_taken(model_command, kept_models)
     (runs.model_dir(tried) / "model.safetensors").write_bytes(b"0" * 1500)
     assert model_command("remove", "--fine-tuned") == [
         f"{runs.model_dir(paths['first'])}  1.5 kB  (cas-pos, {MODEL}, seed 0)",
-        f"{runs.model_dir(paths['few-shot'])}  1.5 kB  (cas-pos, {MODEL}, seed 2, 0.25 of the training set)",
+        f"{runs.model_dir(paths['part'])}  1.5 kB  (cas-pos, {MODEL}, seed 2, 0.25 of the training set)",
         f"{runs.model_dir(tried)}  1.5 kB  (cas-pos, {MODEL}, seed 4, max examples: train 8, validation 3)",
         "3 models to remove, 4.5 kB: 3 models stay. Nothing was removed: give --yes to remove them.",
     ]

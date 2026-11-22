@@ -143,7 +143,7 @@ def main():
             for task, metrics in tasks.items()
             for metric, scores in metrics.items()
             for score in scores],
-        columns='model dataset task fewshot metric score'.split()
+        columns='model dataset task train_ratio metric score'.split()
     )
 
     # Replace cls by mcls (multi-label cls)
@@ -151,7 +151,7 @@ def main():
     df.loc[(df['dataset'] == "morfitt") & (df['task'] == "cls"), 'task'] = 'mcls'
 
     logging.info(f"Filtering out experiments with less than {args.nb_run} runs...")
-    nb_runs = df.groupby(['model', 'dataset', 'task', 'fewshot', 'metric'])['score'].transform(len)
+    nb_runs = df.groupby(['model', 'dataset', 'task', 'train_ratio', 'metric'])['score'].transform(len)
     tmp = df.assign(n=nb_runs)[nb_runs < args.nb_run][['model', 'dataset', 'task', 'n']].drop_duplicates()
     for i, sdf in tmp.groupby('model'):
         logging.info(f'For model {i}')
@@ -160,7 +160,7 @@ def main():
     df = df[nb_runs >= args.nb_run]
 
     logging.info(f"Randomly choosing only {args.nb_run} runs if more are available...")
-    scores = df.groupby(['model', 'dataset', 'task', 'fewshot', 'metric'])['score']
+    scores = df.groupby(['model', 'dataset', 'task', 'train_ratio', 'metric'])['score']
     # The runs that are chosen are the same ones for the average and for the standard deviation,
     # which is the one of a sample (n - 1): there is none for one run
     averages = scores.apply(lambda x: x.sample(n=args.nb_run, random_state=42).mean())
@@ -174,7 +174,7 @@ def main():
         df = df.reindex(index=order)
         df = df.reset_index()
 
-        # Remove few-shot colums
+        # Remove the level of the proportion of the training set
         df.columns = df.columns.droplevel(1)
         df = df.round(2)
         df['task'] = df['task'].map(task2pretty.get)
@@ -187,7 +187,7 @@ def main():
     if args.csv:
         if args.std:
             # The standard deviation of a model follows its average: the columns are taken by their
-            # position, as several ones have the name of a model when it has few-shot runs
+            # position, as several ones have the name of a model when it has runs on a part of the training set
             both = pd.concat([df, std.add_suffix(" (std)")], axis=1)
             df = both.iloc[:, [column for model in range(df.shape[1]) for column in (model, df.shape[1] + model)]]
         print(df.to_csv())

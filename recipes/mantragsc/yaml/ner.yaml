@@ -4,6 +4,6 @@ batch_size: 16
 weight_decay: 0.01
 learning_rate: 1.0e-4
 subset: "fr_emea"
-fewshot: 1.0
+train_ratio: 1.0
 task: "mantragsc-ner"
 dataset: "DrBenchmark/MANTRAGSC"

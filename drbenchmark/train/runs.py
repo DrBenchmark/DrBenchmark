@@ -8,6 +8,7 @@ from glob import glob
 from .. import paths
 from ..metrics import registry
 from ..model.store import is_same, name_in_results
+from .run import written
 
 
 # ---------------------------------------------------------------------------------------------
@@ -33,6 +34,15 @@ def described_limits(limits):
     return ", ".join(f"{split} {limits[name]}" for name, split in LIMITS.items() if name in limits)
 
 
+def train_ratio_of(hyperparameters):
+    """The proportion of the training set that a run used, from the hyper-parameters of its results: 1.0 when they do not say it.
+
+    A run that was computed before the option was renamed wrote it as `fewshot`: see `run.EARLIER_NAMES`.
+    """
+    ratio = written(hyperparameters, "train_ratio")
+    return 1.0 if ratio is None else ratio
+
+
 @dataclasses.dataclass
 class Run:
     """A run, from its results."""
@@ -41,7 +51,7 @@ class Run:
     model: str
     seed: int
     # Proportion of the training set that was used
-    fewshot: float
+    train_ratio: float
     hyperparameters: dict
     metrics: dict
     # Score on the validation set of the checkpoint that the run kept, and the name of this score when it is known
@@ -82,7 +92,7 @@ def read_run(path):
         task=hyperparameters["task"],
         model=name_in_results(hyperparameters),
         seed=hyperparameters["seed"],
-        fewshot=hyperparameters.get("fewshot") if hyperparameters.get("fewshot") is not None else 1.0,
+        train_ratio=train_ratio_of(hyperparameters),
         hyperparameters=hyperparameters,
         metrics=results["metrics"],
         validation=validation.get("score", state.get("best_metric")),
@@ -105,12 +115,12 @@ def read_runs(task=None, model=None):
     runs = [read_run(path) for path in sorted(glob(os.path.join(paths.RUNS_DIR, task or "*", "*.json")))]
     runs = [run for run in runs if (task is None or run.task == task) and (model is None or is_model(run, model))]
     # The runs on the whole sets first, then the ones on a part of the training set, then the tries
-    return sorted(runs, key=lambda run: (run.task, run.model, bool(run.limits), run.fewshot != 1.0, run.fewshot, run.seed))
+    return sorted(runs, key=lambda run: (run.task, run.model, bool(run.limits), run.train_ratio != 1.0, run.train_ratio, run.seed))
 
 
 def on_the_whole_corpus(run):
-    """Whether a run read the whole sets of its corpus: neither a part of the training set (`--fewshot`), nor at most a number of examples."""
-    return run.fewshot == 1.0 and not run.limits
+    """Whether a run read the whole sets of its corpus: neither a part of the training set (`--train_ratio`), nor at most a number of examples."""
+    return run.train_ratio == 1.0 and not run.limits
 
 
 def best_run(runs):

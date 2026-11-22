@@ -23,6 +23,11 @@ from .. import paths
 # named by `model`: see `model.store.resolve`.
 NOT_IN_RUN_NAME = ("config", "model_name", "hub_model_name", "output_dir", "run_dir", "data_dir", "offline", "keep_model", "devices", "strategy")
 
+# The arguments that had another name: {name: earlier name}. `train_ratio`, the proportion of the training set that a
+# run uses, was `fewshot`. A run is still named with the earlier name: the runs that were computed before the argument
+# was renamed keep their names, and are not computed again. Their results have the earlier name too: see `written`.
+EARLIER_NAMES = {"train_ratio": "fewshot"}
+
 # What follows the name of a run in the name of the directory of its checkpoints, which is removed at its end
 CHECKPOINTS = ".checkpoints"
 
@@ -54,13 +59,25 @@ def report_status(status, run_path):
 def create_run_name(args):
     if isinstance(args, argparse.Namespace):
         args = args.__dict__
-    # Creating the hash using the parameters (including the seed, dataset, model, ...)
-    hashed = {name: value for name, value in args.items() if name not in NOT_IN_RUN_NAME}
+    # Creating the hash using the parameters (including the seed, dataset, model, ...). An argument that was renamed
+    # is hashed under its earlier name: the name of a run does not change with the name of an argument
+    hashed = {EARLIER_NAMES.get(name, name): value for name, value in args.items() if name not in NOT_IN_RUN_NAME}
     hash_ = hashlib.shake_128(
         json.dumps(hashed, sort_keys=True, ensure_ascii=True).encode()
     ).hexdigest(8)
     output_name = f'DrBenchmark-{args["task"]}-{hash_}'
     return output_name
+
+
+def written(hyperparameters, name):
+    """The value of an argument among the hyper-parameters that the results of a run have: None when they do not have it.
+
+    A run that was computed before an argument was renamed wrote it under its earlier name: see `EARLIER_NAMES`.
+    """
+    value = hyperparameters.get(name)
+    if value is None and name in EARLIER_NAMES:
+        value = hyperparameters.get(EARLIER_NAMES[name])
+    return value
 
 
 def get_run_path(args):

@@ -48,7 +48,7 @@ TASK = sequence_classification.Task(dataset="DrBenchmark/MyCorpus", build_text=b
 - `build_text` returns the text that the model reads for an example. `inputs` names the columns that it reads, and says whether each is a `"text"` or the `"words"` of a sentence: the command that predicts asks for them, and builds the text with the same function.
 - The first lines of the script are the ones of every script: they find the shared code, and read the arguments of the run before the libraries that train are loaded.
 
-In `yaml/cls.yaml`, `task` is the name of the task, `dataset` the same dataset, and `subset` the subset that is read when the dataset has several. The hyper-parameters are the values of a run: an option of the command line takes the place of one of them (`--epochs 5`). A run that lacks one of these values stops with its name; without `fewshot`, it uses the whole training set.
+In `yaml/cls.yaml`, `task` is the name of the task, `dataset` the same dataset, and `subset` the subset that is read when the dataset has several. The hyper-parameters are the values of a run: an option of the command line takes the place of one of them (`--epochs 5`). A run that lacks one of these values stops with its name; without `train_ratio`, it uses the whole training set.
 
 A script and its YAML file are named after the task: `cls.py` and `cls.yaml` for `mycorpus-cls`. The launcher and the README name these files: change them when the files are renamed.
 

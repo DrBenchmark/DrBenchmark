@@ -233,6 +233,9 @@ class RunsRepository:
             },
             "metrics": {"macro avg": {"f1-score": scores[0]}, "weighted avg": {"f1-score": scores[1]}},
         }
+        if "train_ratio" in hyperparameters:
+            # The later scripts name the proportion of the training set `train_ratio`: a run has one name or the other
+            del run["hyperparameters"]["fewshot"]
         if updates_per_epoch is not None:
             epochs = run["hyperparameters"]["epochs"]
             run["trainer_state"] = {"epoch": float(epochs), "global_step": updates_per_epoch * epochs}
@@ -591,6 +594,27 @@ def test_only_the_runs_that_are_averaged_together_are_compared(runs):
     assert set(results["some/model"]) == {"morfitt|cls|1.0", "diamed|cls|1.0", "morfitt|cls|0.5"}
 
 
+def test_runs_are_averaged_whatever_the_name_of_the_proportion_of_the_training_set(runs):
+    """A run that was computed before `train_ratio` had its name wrote `fewshot`: it is averaged with the runs of today."""
+    runs.write_run("earlier", scores=(0.5, 0.25))
+    runs.write_run("of_today", scores=(1.0, 0.75), train_ratio=1.0)
+    runs.write_run("earlier_part", scores=(0.25, 0.25), fewshot=0.5)
+    runs.write_run("part_of_today", scores=(0.75, 0.5), train_ratio=0.5)
+    for name, written in (("earlier", "fewshot"), ("of_today", "train_ratio"), ("earlier_part", "fewshot"), ("part_of_today", "train_ratio")):
+        hyperparameters = read_json(runs.repository / "runs" / "morfitt-cls" / f"{name}.json")["hyperparameters"]
+        assert {"fewshot", "train_ratio"} & set(hyperparameters) == {written}
+
+    completed = runs.collect_and_average_scores()
+    assert completed.returncode == 0, completed.stderr[-3000:]
+    results = runs.results()["some/model"]
+    assert {task: {metric: sorted(values) for metric, values in scores.items()} for task, scores in results.items()} == {
+        "morfitt|cls|1.0": {"macro_f1": [0.5, 1.0], "weighted_f1": [0.25, 0.75]},
+        "morfitt|cls|0.5": {"macro_f1": [0.25, 0.75], "weighted_f1": [0.25, 0.5]},
+    }
+    # The two names are not a difference between the runs, and the average is the one of the whole training set
+    assert read_json(runs.reports / "overall_averaged_metrics.json") == {"some/model": {"morfitt|cls|1.0": {"macro_f1": 0.75, "weighted_f1": 0.5}}}
+
+
 def test_tries_are_left_out_of_the_scores(runs):
     """A run that was given a number of examples: its scores are the ones of a few examples, not the ones of its task."""
     runs.write_run("whole", scores=(0.5, 0.5))
@@ -631,7 +655,7 @@ def test_number_of_runs_is_checked(tmp_path):
     def listed(*arguments):
         completed = run_tool("check-number-of-runs", repository, *arguments, cwd=tmp_path)
         assert completed.returncode == 0, completed.stderr[-3000:]
-        # model  ->  dataset|task|fewshot  ->  metric  ->  number of runs
+        # model  ->  dataset|task|proportion of the training set  ->  metric  ->  number of runs
         return [tuple(line.split("  ->  ")) for line in completed.stdout.splitlines()]
 
     assert listed() == [

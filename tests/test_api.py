@@ -51,6 +51,19 @@ def test_what_cannot_be_trained_is_said():
         train("cas-pos", "a/model", max_test_samples=-1)
 
 
+def test_option_is_still_read_under_its_earlier_name(monkeypatch, capsys):
+    """`fewshot=...`, as `train_ratio` was named: it is an option of a run, which is refused as `train_ratio` is."""
+    from drbenchmark.train import arguments
+
+    monkeypatch.setattr(arguments, "_SAID", set())
+    assert "train_ratio" in api.options_of_a_run() and "fewshot" not in api.options_of_a_run()
+    with pytest.raises(ValueError, match="`train_ratio` must be a number above 0 and at most 1, got 2.0: "):
+        train("cas-pos", "a/model", fewshot=2)
+    assert capsys.readouterr().err == "`fewshot`, in the options of the run, is now named `train_ratio`: it is still read under its earlier name.\n"
+    with pytest.raises(ValueError, match="`fewshot`, in the options of the run, is the earlier name of `train_ratio`: both are given, keep `train_ratio`."):
+        train("cas-pos", "a/model", fewshot=0.5, train_ratio=0.25)
+
+
 def test_texts_are_given_to_the_model_that_is_loaded(monkeypatch):
     """One text for an example, or the texts of an example for a task that reads several: the model of the run of a seed, when one is given."""
     from drbenchmark.predict import predictor

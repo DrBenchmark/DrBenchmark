@@ -265,27 +265,57 @@ def test_model_that_a_try_kept_says_that_it_is_the_one_of_a_try(run_recipe, tiny
     limits = {"max_train_samples": 10000, "max_val_samples": 10000, "max_test_samples": 10000}
     assert description["hyperparameters"] == {**of_the_whole["hyperparameters"], **limits}
     # The description of a run that was given none does not name them
-    assert list(of_the_whole["hyperparameters"]) == ["epochs", "batch_size", "gradient_accumulation_steps", "learning_rate", "weight_decay", "fewshot"]
+    assert list(of_the_whole["hyperparameters"]) == ["epochs", "batch_size", "gradient_accumulation_steps", "learning_rate", "weight_decay", "train_ratio"]
 
     card, card_of_the_whole = ((run.model_dir / "README.md").read_text(encoding="utf-8") for run in (tried, whole))
     said = ("\n**This run is a try**: it was given a number of examples of its corpus (train 10000, validation 10000, test 10000), "
             "and its scores are not the ones of the task.\n")
     assert f").\n{said}\n## Scores on the test set\n" in card
-    assert "- fewshot: 1.0\n- max_train_samples: 10000\n- max_val_samples: 10000\n- max_test_samples: 10000\n- at most 512 sub-word tokens per example\n" in card
+    assert "- train_ratio: 1.0\n- max_train_samples: 10000\n- max_val_samples: 10000\n- max_test_samples: 10000\n- at most 512 sub-word tokens per example\n" in card
     # The card of the other run is the same one without these lines
     without = card.replace(said, "").replace("- max_train_samples: 10000\n- max_val_samples: 10000\n- max_test_samples: 10000\n", "")
     assert card_of_the_whole == without and "a try" not in card_of_the_whole
 
 
 def test_part_of_the_training_set_that_keeps_no_example_is_said(run_recipe, tiny_bert):
-    """`--fewshot 0.01` of 12 examples: the run stops with what to give, and leaves nothing."""
-    run = run_recipe("cas-pos", tiny_bert, "--fewshot", "0.01")
+    """`--train_ratio 0.01` of 12 examples: the run stops with what to give, and leaves nothing."""
+    run = run_recipe("cas-pos", tiny_bert, "--train_ratio", "0.01")
     assert run.returncode == 1 and "Traceback" not in run.log
     assert run.log.splitlines()[-1] == (
-        "`--fewshot 0.01` keeps no example of the training set, which has 12 examples: "
+        "`--train_ratio 0.01` keeps no example of the training set, which has 12 examples: "
         "give a larger proportion, or a number of examples with `--max_train_samples`.")
     # Neither results, nor a model, nor the directory of the checkpoints of a training that did not start
     assert run.run_files == [] and not names(run.directory / "models")
+
+
+def test_run_under_the_earlier_name_of_the_proportion_is_the_run_of_today(run_recipe, tiny_bert, synthetic_data):
+    """`--fewshot 0.5`, as `--train_ratio` was named: the same run, which is not computed again under the name of today."""
+    earlier = run_recipe("cas-pos", tiny_bert, "--devices", "cpu", "--fewshot", "0.5")
+    result = earlier.result
+    assert "`--fewshot` is now named `--train_ratio`: it is still read under its earlier name.\n" in earlier.log
+    # Its results, and what describes its model, have the name of today
+    assert result["hyperparameters"]["train_ratio"] == 0.5 and "fewshot" not in result["hyperparameters"]
+    description = read_json(earlier.model_dir / run_module.DESCRIPTION)["hyperparameters"]
+    assert description["train_ratio"] == 0.5 and "fewshot" not in description
+    assert "- train_ratio: 0.5\n" in (earlier.model_dir / "README.md").read_text(encoding="utf-8")
+    # Half of the 12 examples of the training set
+    assert "Training: 6 examples, 1 epochs" in earlier.log
+
+    # The same command with the name of today finds these results: nothing is trained
+    arguments = ["--data_dir", f"{synthetic_data}/", "--output_dir", f"{earlier.directory / 'models'}/", "--run_dir", f"{earlier.directory / 'runs'}/",
+                 "--offline", "True", "--seed", "0", "--epochs", "1", "--devices", "cpu"]
+    written = os.stat(earlier.run_files[0]).st_mtime_ns
+    for name in ("--train_ratio", "--fewshot"):
+        again = run_command(Task("cas-pos").command(tiny_bert) + [*arguments, name, "0.5"], cwd=earlier.directory)
+        assert again.returncode == 0 and "This configuration was already computed (seed: 0, " in again.stdout, again.stdout + again.stderr
+        assert "Training: " not in again.stdout + again.stderr
+        assert [os.stat(path).st_mtime_ns for path in earlier.run_files] == [written]
+
+    # Computed under the name of today, it has the same name and the same numbers, on the CPU where two trainings give the same ones
+    today = run_recipe("cas-pos", tiny_bert, "--devices", "cpu", "--train_ratio", "0.5")
+    assert "is now named" not in today.log and today.run_files[0].name == earlier.run_files[0].name
+    assert today.result["hyperparameters"]["train_ratio"] == 0.5
+    assert today.result["metrics"] == result["metrics"] and today.result["predictions"] == result["predictions"]
 
 
 def test_flaubert_sequence_classification(run_recipe, tiny_flaubert):
@@ -400,7 +430,7 @@ def test_kept_model_is_described(run_recipe, tiny_bert):
         "max_length": hyperparameters["max_position_embeddings"],
         "hyperparameters": {
             name: hyperparameters[name]
-            for name in ("epochs", "batch_size", "gradient_accumulation_steps", "learning_rate", "weight_decay", "fewshot")
+            for name in ("epochs", "batch_size", "gradient_accumulation_steps", "learning_rate", "weight_decay", "train_ratio")
         },
         "validation": {"metric": "accuracy", "score": result["trainer_state"]["best_metric"]},
         "metrics": result["metrics"],

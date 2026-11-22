@@ -218,8 +218,8 @@ class Runs:
         self.repository = repository
         self.directory = repository / "runs"
 
-    def write(self, task="cas-pos", seed=0, validation=0.5, metric="f1", model="Some-Org/Some-Model", kept=True, fewshot=1.0,
-              metrics=None, recent=True, offline=False, **hyperparameters):
+    def write(self, task="cas-pos", seed=0, validation=0.5, metric="f1", model="Some-Org/Some-Model", kept=True, train_ratio=1.0,
+              metrics=None, recent=True, offline=False, earlier_name=None, **hyperparameters):
         """Write the results of a run, and the model that it kept.
 
         `kept`: True when the model is there, False when it was removed since, None when
@@ -227,8 +227,10 @@ class Runs:
         and moved since: its results do not say which score of the validation set chose its
         checkpoint, and name its model as it was read, by its copy in lower case when it is `offline`.
         `hyperparameters` are other arguments of the run, as the numbers of examples of a try.
+        `earlier_name`: the run wrote the proportion of the training set as `fewshot`, the name that
+        `train_ratio` had before. The runs that are not `recent` did, and the other ones when it is said.
         """
-        name = f"DrBenchmark-{task}-{model.replace('/', '_')}-{seed}-{fewshot}" + "".join(f"-{value}" for value in hyperparameters.values())
+        name = f"DrBenchmark-{task}-{model.replace('/', '_')}-{seed}-{train_ratio}" + "".join(f"-{value}" for value in hyperparameters.values())
         (self.directory / task).mkdir(parents=True, exist_ok=True)
         if kept:
             self.model_dir_of(task, name).mkdir(parents=True)
@@ -237,12 +239,13 @@ class Runs:
             read = f"models/pretrained/{model}" if offline else model
         else:
             read = f"../../../models/{model.lower().replace('/', '_')}" if offline else model
+        ratio_name = "fewshot" if (not recent if earlier_name is None else earlier_name) else "train_ratio"
         results = {
             # A run writes the path from the directory of its results
             "model_name": None if kept is None else f"../../models/fine_tuned/{task}/{name}",
             "metrics": metrics or {"overall_f1": 0.75, "overall_accuracy": 0.875},
             "hyperparameters": {
-                "task": task, "seed": seed, "fewshot": fewshot, "max_position_embeddings": 512,
+                "task": task, "seed": seed, ratio_name: train_ratio, "max_position_embeddings": 512,
                 "model": model, "model_name": read, "hub_model_name": model if recent else None,
                 **hyperparameters,
             },

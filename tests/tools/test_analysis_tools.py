@@ -294,7 +294,7 @@ def test_build_latex_table_of_the_models_file(repository, elsewhere):
     assert "\\begin{tabular}{|l|l|c|c|}\n" in completed.stdout
 
 
-def test_plot_few_shot_scores(repository, elsewhere):
+def test_plot_train_ratio_scores(repository, elsewhere):
     def scores(base):
         """Scores of two runs of two tasks, for each proportion of the training set."""
         metrics_of_tasks = {"cas|pos": ("overall_f1", "overall_accuracy"), "clister|regr": ("edrm", "spearman_correlation_coef")}
@@ -311,21 +311,44 @@ def test_plot_few_shot_scores(repository, elsewhere):
         # A model that is not in `models.yaml` is not drawn
         "another/model": scores(0.1),
     }))
-    completed = run_tool("plot-few-shot-scores", repository, cwd=elsewhere)
+    completed = run_tool("plot-train-ratio-scores", repository, cwd=elsewhere)
     assert completed.returncode == 0, completed.stderr[-3000:]
 
     # One figure per task
-    figures = repository / "reports" / "fewshot"
+    figures = repository / "reports" / "train_ratio"
     assert sorted(path.name for path in figures.iterdir()) == ["cas@pos.pdf", "clister@regr.pdf"]
     assert all(path.read_bytes().startswith(b"%PDF") for path in figures.iterdir())
     assert completed.stdout.splitlines() == [str(figures / "cas@pos.pdf"), str(figures / "clister@regr.pdf")]
     assert not list(elsewhere.iterdir())
 
 
-def test_few_shot_figure_has_one_line_for_each_model_of_the_models_file(repository, monkeypatch):
+def test_tool_is_still_run_under_its_earlier_name(repository, elsewhere):
+    """`plot-few-shot-scores`, as `plot-train-ratio-scores` was named: the same tool, which says its name of today."""
+    from drbenchmark.tools import cli as tools_cli
+
+    assert tools_cli.EARLIER_NAMES == {"plot-few-shot-scores": "plot-train-ratio-scores"}
+    assert set(tools_cli.EARLIER_NAMES.values()) <= set(tools_cli.TOOLS) and not set(tools_cli.EARLIER_NAMES) & set(tools_cli.TOOLS)
+    # The earlier name is not one of the tools that the command lists
+    assert "plot-train-ratio-scores" in tools_cli.usage() and "few" not in tools_cli.usage()
+
+    (repository / "models.yaml").write_text("DrBERT-FS: Dr-BERT/DrBERT-7GB\n")
+    scores = {f"cas|pos|{proportion}": {"overall_f1": [proportion / 2], "overall_accuracy": [proportion]} for proportion in (0.25, 0.5, 0.75, 1.0)}
+    (repository / "reports" / "results.json").write_text(json.dumps({"Dr-BERT/DrBERT-7GB": scores}))
+    completed = run_tool("plot-few-shot-scores", repository, cwd=elsewhere)
+    assert completed.returncode == 0, completed.stderr[-3000:]
+    assert "`plot-few-shot-scores` is now named `plot-train-ratio-scores`: it is still run under its earlier name.\n" in completed.stderr
+    # Its figures are where the tool writes them now
+    assert completed.stdout.splitlines() == [str(repository / "reports" / "train_ratio" / "cas@pos.pdf")]
+    assert not (repository / "reports" / "fewshot").exists()
+    # The tool does not say it under its name of today
+    completed = run_tool("plot-train-ratio-scores", repository, cwd=elsewhere)
+    assert completed.returncode == 0 and "is now named" not in completed.stderr
+
+
+def test_figure_has_one_line_for_each_model_of_the_models_file(repository, monkeypatch):
     """Under its short name, with the style of its line: a model that is not in the file is not drawn."""
     monkeypatch.setenv("MPLBACKEND", "Agg")
-    from drbenchmark.tools.scores import plot_few_shot_scores as tool
+    from drbenchmark.tools.scores import plot_train_ratio_scores as tool
 
     use_repository(monkeypatch, repository)
     (repository / "models.yaml").write_text("DrBERT-FS: Dr-BERT/DrBERT-7GB\nMine: my/model\n")
@@ -335,18 +358,18 @@ def test_few_shot_figure_has_one_line_for_each_model_of_the_models_file(reposito
     lines = []
     monkeypatch.setattr(tool.plt, "plot", lambda proportions, values, **options: lines.append((options["label"], options["linestyle"], values)))
     monkeypatch.setattr(tool.plt, "legend", lambda **options: None)
-    monkeypatch.setattr(sys, "argv", ["plot-few-shot-scores"])
+    monkeypatch.setattr(sys, "argv", ["plot-train-ratio-scores"])
     tool.main()
     # The style of the line of a model of the paper, and a solid line for another model
     assert [(label, style) for label, style, _ in lines] == [("Mine", "-"), ("DrBERT-FS", ":")]
     assert lines[0][2] == [12.5, 25.0, 37.5, 50.0]
-    assert (repository / "reports" / "fewshot" / "cas@pos.pdf").is_file()
+    assert (repository / "reports" / "train_ratio" / "cas@pos.pdf").is_file()
 
 
 def test_lines_of_a_figure_with_many_models_are_told_apart(repository, monkeypatch):
     """24 models and 10 colours: two lines of one colour have two styles, the models of the paper keep theirs, and the legend is next to the figure."""
     monkeypatch.setenv("MPLBACKEND", "Agg")
-    from drbenchmark.tools.scores import plot_few_shot_scores as tool
+    from drbenchmark.tools.scores import plot_train_ratio_scores as tool
 
     of_the_paper = list(tool.mapping_line)
     others = [f"Model-{number}" for number in range(16)]
@@ -370,7 +393,7 @@ def test_lines_of_a_figure_with_many_models_are_told_apart(repository, monkeypat
     monkeypatch.setattr(tool.plt, "plot", lambda proportions, values, **options: drawn.append((options["label"], options["linestyle"])))
     monkeypatch.setattr(tool.plt, "legend", lambda **options: legends.append(options))
     monkeypatch.setattr(tool.plt, "tight_layout", lambda: fitted.append(len(legends)))
-    monkeypatch.setattr(sys, "argv", ["plot-few-shot-scores"])
+    monkeypatch.setattr(sys, "argv", ["plot-train-ratio-scores"])
     for number in (12, 10):
         (repository / "models.yaml").write_text("".join(f"Model-{index}: some/model-{index}\n" for index in range(number)))
         (repository / "reports" / "results.json").write_text(json.dumps({f"some/model-{index}": scores for index in range(number)}))
@@ -520,7 +543,7 @@ def test_show_prediction_errors_of_a_task_for_a_model(repository, elsewhere, off
         # A run of the first scripts, which only wrote the copy of the model
         (6, {"model": None, "model_name": "../../../models/old-org_old-model"}),
         # Runs that are not the ones of the task on the whole sets: a part of the training set, a try, another task
-        (7, {"fewshot": 0.5}), (8, {"task": "cas-pos"}), (9, {"max_test_samples": 3}), (10, {"max_train_samples": 8}),
+        (7, {"train_ratio": 0.5}), (8, {"task": "cas-pos"}), (9, {"max_test_samples": 3}), (10, {"max_train_samples": 8}),
     )
     for seed, changes in other_runs:
         run = json.loads(json.dumps(results))

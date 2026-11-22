@@ -66,7 +66,7 @@ def test_yaml_file_of_the_template_has_the_keys_of_the_other_ones():
     config = yaml.safe_load((TEMPLATE / "yaml" / "cls.yaml").read_text(encoding="utf-8"))
     reference = Task("cas-cls").config
     assert set(config) == set(reference)
-    assert (config["task"], config["dataset"], config["subset"], config["fewshot"]) == ("mycorpus-cls", "DrBenchmark/MyCorpus", None, 1.0)
+    assert (config["task"], config["dataset"], config["subset"], config["train_ratio"]) == ("mycorpus-cls", "DrBenchmark/MyCorpus", None, 1.0)
 
 
 def test_launcher_of_the_template_is_the_one_of_a_recipe():

@@ -23,7 +23,7 @@ from drbenchmark.train import arguments as script_arguments, run as run_module, 
 
 MODEL = "Dr-BERT/DrBERT-7GB"
 COPY = "../../../models/dr-bert_drbert-7gb"
-# The arguments that the results of the last scripts of the earlier layout have
+# The arguments that the results of the last scripts of the earlier layout have: `fewshot` is what `train_ratio` was named
 EARLIER_ARGUMENTS = (
     "epochs", "model_name", "batch_size", "weight_decay", "learning_rate", "output_dir", "run_dir", "data_dir", "subset", "fewshot", "task", "dataset",
     "offline", "max_position_embeddings", "config", "seed", "gradient_accumulation_steps", "max_train_samples", "max_val_samples", "max_test_samples",
@@ -69,7 +69,7 @@ def earlier_results(repository, arguments, name, model_name, hub_model_name=...,
     a run computes, and their own for where its files were.
     """
     recipe = repository / "recipes" / arguments["task"].split("-")[0]
-    hyperparameters = {key: arguments[key] for key in EARLIER_ARGUMENTS}
+    hyperparameters = {key: arguments[script_arguments.RENAMED.get(key, key)] for key in EARLIER_ARGUMENTS}
     hyperparameters.update(
         config=f"../yaml/{os.path.basename(arguments['config'])}", output_dir="../save_models", run_dir="../runs/", data_dir="../data/",
         model_name=model_name, hub_model_name=hub_model_name, **changes)
@@ -116,7 +116,7 @@ WAYS_TO_WRITE_THE_MODEL = {
 @pytest.mark.parametrize("way", WAYS_TO_WRITE_THE_MODEL)
 @pytest.mark.parametrize("task_name, options", [
     ("cas-pos", ["--seed", "3"]),
-    ("e3c-ner_clinical", ["--seed", "0", "--epochs", "2", "--fewshot", "0.5"]),
+    ("e3c-ner_clinical", ["--seed", "0", "--epochs", "2", "--train_ratio", "0.5"]),
     ("morfitt-cls", ["--seed", "1", "--max_position_embeddings", "128", "--batch_size", "4"]),
 ])
 def test_moved_run_has_the_name_that_the_scripts_give_it_now(task_name, options, way, repository, migrate, monkeypatch):
@@ -546,7 +546,9 @@ def test_run_of_the_earlier_layout_is_not_computed_again(tiny_bert, synthetic_da
 
     # The earlier layout: the results and the model in the recipe, under another name, and the dataset as `datasets` saved it
     written = read_json(results)
-    hyperparameters = {key: written["hyperparameters"][key] for key in EARLIER_ARGUMENTS}
+    # The earlier scripts wrote the proportion of the training set under the name that it had
+    hyperparameters = {key: written["hyperparameters"][script_arguments.RENAMED.get(key, key)] for key in EARLIER_ARGUMENTS}
+    assert "fewshot" in hyperparameters and "train_ratio" not in hyperparameters
     hyperparameters.update(config="../yaml/pos.yaml", output_dir="../save_models", run_dir="../runs/", data_dir="../data/")
     earlier = dict(written, model_name="../save_models/DrBenchmark-cas-pos-0123456789abcdef_best_model", hyperparameters=hyperparameters)
     (recipe / "runs").mkdir()
@@ -566,6 +568,9 @@ def test_run_of_the_earlier_layout_is_not_computed_again(tiny_bert, synthetic_da
         "Moved: 1 runs, 1 corpora, 0 copies of models, 0 YAML files.",
     ]
     assert sorted(path.name for path in recipe.iterdir()) == ["scripts", "yaml"]
+    # Its results are moved as they are, with the earlier name: the run is still the one that the command names
+    moved = read_json(repository / "runs" / "cas-pos" / f"{name}.json")["hyperparameters"]
+    assert moved["fewshot"] == 1.0 and "train_ratio" not in moved
 
     # The run is the one that the command asks for, and its model predicts
     assert "INFO::1 run(s): 0 computed, 1 already computed, 0 failed" in train()
