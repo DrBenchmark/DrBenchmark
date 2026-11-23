@@ -4,7 +4,7 @@
 #            2023 Mickael Rouvier (Avignon University - LIA)
 # Apache 2.0
 
-"""Steps shared by the fine-tuning scripts of every kind of task."""
+"""Steps shared by the runs of every kind of task: the ones of a fine-tuning, and the ones of every run, which are its start and its results."""
 
 import os
 import sys
@@ -264,18 +264,19 @@ def validation_score(trainer):
     return {"metric": trainer.args.metric_for_best_model, "score": trainer.state.best_metric}
 
 
-def sources(run, trainer):
-    """What the run was computed from: the revision of the model that it fine-tuned, and the corpus that it read.
+def sources(run, loaded=None):
+    """What the run was computed from: the revision of its model, and the corpus that it read.
 
     Two runs that have the same arguments may not have read the same model, or the same
     examples: a model and a corpus of the HuggingFace Hub change with their repositories. The
     revision of the model is the commit of its repository, None for a model that is a directory;
-    the corpus has its source, with its revision, and the fingerprint of its examples.
+    the corpus has its source, with its revision, and the fingerprint of its examples. `loaded`
+    is the model as the run loaded it.
     """
     args = run.args
     model = model_store.Model(args.model, args.model_name, args.hub_model_name)
     return {
-        "model": {"name": args.model, "revision": model_store.revision_of(model, getattr(trainer, "model", None))},
+        "model": {"name": args.model, "revision": model_store.revision_of(model, loaded)},
         "corpus": run.corpus,
     }
 
@@ -317,7 +318,7 @@ def describe_model(run, trainer, metrics, directory):
         "metrics": metrics,
         "environment": environment(),
         "hardware": run.hardware,
-        "sources": sources(run, trainer),
+        "sources": sources(run, getattr(trainer, "model", None)),
     }
     with open(os.path.join(directory, DESCRIPTION), "w", encoding="utf-8") as f:
         json.dump(description, f, ensure_ascii=False, indent=4, default=np_encoder)
@@ -393,7 +394,7 @@ def as_written(args):
 
 
 def save_results(run, trainer, metrics, identifiers, real_labels, system_predictions):
-    """Write the results of the run: they are read by the tools that collect the scores.
+    """Write the results of a run that trained a model: they are read by the tools that collect the scores.
 
     The best model is kept with what describes it, or removed when the run was asked not to keep it.
     The results name its directory from their own one: they can be moved together.
@@ -403,23 +404,36 @@ def save_results(run, trainer, metrics, identifiers, real_labels, system_predict
         shutil.rmtree(best_model, ignore_errors=True)
     elif run.task is not None:
         describe_model(run, trainer, metrics, best_model)
+    write_results(
+        run, metrics, identifiers, real_labels, system_predictions,
+        kept=best_model if run.args.keep_model else None, validation=validation_score(trainer), loaded=getattr(trainer, "model", None),
+        trainer_state=dataclasses.asdict(trainer.state))
+
+
+def write_results(run, metrics, identifiers, real_labels, system_predictions, kept=None, validation=None, loaded=None, **more):
+    """Write the results of a run, whatever it did with its model, and show the scores of its test set.
+
+    `kept` is the directory of the model that the run keeps, `validation` the score that chose it,
+    and `loaded` the model as the run loaded it. `more` is what a run has of its own, by its name:
+    the state of its training, for a run that trained its model.
+    """
     directory = os.path.dirname(os.path.abspath(run.path))
     os.makedirs(directory, exist_ok=True)
     with open(run.path, 'w', encoding='utf-8') as f:
         json.dump({
-            "model_name": os.path.relpath(best_model, directory).replace(os.sep, "/") if run.args.keep_model else None,
+            "model_name": os.path.relpath(kept, directory).replace(os.sep, "/") if kept is not None else None,
             "metrics": metrics,
             "hyperparameters": as_written(run.args),
-            "validation": validation_score(trainer),
+            "validation": validation,
             "environment": environment(),
             "hardware": run.hardware,
-            "sources": sources(run, trainer),
+            "sources": sources(run, loaded),
             "predictions": {
                 "identifiers": identifiers,
                 "real_labels": real_labels,
                 "system_predictions": system_predictions,
             },
-            'trainer_state': dataclasses.asdict(trainer.state),
+            **more,
         }, f, ensure_ascii=False, indent=4, default=np_encoder)
     display.test_scores(shown_scores(run.args.task, metrics), len(real_labels), display.shown_path(run.path))
     report_status(COMPUTED, run.path)
