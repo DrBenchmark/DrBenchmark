@@ -64,7 +64,7 @@ def devices(value):
 # The arguments of a run that are numbers: the command line makes numbers of them, and a YAML file gives what it reads.
 # The first ones are whole numbers: the libraries that train stop on a seed, a size or a length that is written with a dot
 WHOLE_NUMBERS = ("seed", "batch_size", "gradient_accumulation_steps", "max_position_embeddings", "shots")
-NUMBERS = WHOLE_NUMBERS + ("epochs", "weight_decay", "learning_rate")
+NUMBERS = WHOLE_NUMBERS + ("epochs", "weight_decay", "learning_rate", "lora_r", "lora_alpha", "lora_dropout")
 # The arguments that a run cannot do without. The YAML file of its task gives them; the command line has no option for the first two
 REQUIRED = ("task", "dataset", "model_name")
 # The ones that a run which trains its model cannot do without
@@ -202,11 +202,18 @@ def add_arguments(parser, but=()):
              "a text (default: encoder). The models of models.yaml have the architecture of their part of the file.")
     add("--method", type=str, required=False,
         help="What the run does with its model, among the methods of its architecture: full_finetuning for an encoder; "
-             "zero_shot, one_shot or few_shot for a decoder. The first ones are the methods of a run that names none.")
+             "zero_shot, one_shot or few_shot for a decoder that is not trained, and full_finetuning, lora or qlora for one that is. "
+             "full_finetuning and zero_shot are the methods of a run that names none.")
     add("--shots", type=int, required=False,
         help="For a decoder that is not trained, the number of examples of the training set that the model is shown, with their answers, "
              "before each example of the test set: 0 is zero_shot, 1 one_shot, and 2 or more few_shot (5 with --method few_shot alone). "
              "The examples are drawn with the seed of the run.")
+    add("--lora_r", type=int, required=False,
+        help="With --method lora or qlora, the rank of the small matrices that are trained: at least 1 (default: 16).")
+    add("--lora_alpha", type=float, required=False,
+        help="With --method lora or qlora, what the small matrices are multiplied by, divided by their rank (default: 32).")
+    add("--lora_dropout", type=float, required=False,
+        help="With --method lora or qlora, the proportion of the inputs of the small matrices that the training drops, from 0 to below 1 (default: 0.05).")
     add("--prompt", type=str, required=False,
         help="For a decoder, the prompt of the run: its name in the file of the prompts of the task, recipes/<recipe>/prompts/<task>.yaml "
              "(default: the first prompt of this file), or the path of another file of prompts, whose first prompt is taken.")
@@ -414,8 +421,33 @@ def read_arguments(argv=None):
         if args['strategy'] is not None:
             raise Refused(f"`--strategy {args['strategy']}` shares a training between several GPUs: a `{args['method']}` run trains nothing.")
         args.update({name: None for name in NOT_USED_WITHOUT_TRAINING})
+    elif args['architecture'] == DECODER:
+        if args['strategy'] is not None:
+            raise Refused(f"`--strategy {args['strategy']}` shares the training of an encoder between several GPUs: a decoder is trained on one device.")
+        # The hyper-parameters of the YAML file of a task are the ones of the fine-tuning of an encoder: a decoder has the
+        # ones of its method, unless `config.yaml` or the command line gives others
+        for name, value in methods.training_of_a_decoder(args['method']).items():
+            if args_cli.get(name) is None and args_global.get(name) is None:
+                args[name] = value
+        # A prompt is read whole by the model, with its answer: nothing is cut at a number of sub-word tokens
+        args['max_position_embeddings'] = None
+        require(REQUIRED_TO_TRAIN)
     else:
         require(REQUIRED_TO_TRAIN)
+
+    # The small matrices of LoRA: the ones of the methods that train some
+    for name in methods.ADAPTERS:
+        if args['method'] not in methods.WITH_ADAPTERS:
+            if args.get(name) is not None:
+                raise Refused(f"`--{name} {args[name]}`: `{name}` is a value of the small matrices that `lora` and `qlora` train, and `{args['method']}` trains none.")
+            args[name] = None
+    if args['method'] in methods.WITH_ADAPTERS:
+        if not (is_number(args['lora_r'], whole=True) and args['lora_r'] >= 1):
+            raise Refused(f"`lora_r` must be a whole number, at least 1, got {args['lora_r']!r}: it is the rank of the small matrices that the run trains.")
+        if not args['lora_alpha'] > 0:
+            raise Refused(f"`lora_alpha` must be above 0, got {args['lora_alpha']!r}: the small matrices are multiplied by it, divided by their rank.")
+        if not 0 <= args['lora_dropout'] < 1:
+            raise Refused(f"`lora_dropout` must be at least 0 and below 1, got {args['lora_dropout']!r}: it is the proportion of the inputs that the training drops.")
 
     # What a decoder is asked for an example: the prompt of the run, its name and the file that has it. The run is named with what the prompt has
     if args['architecture'] == DECODER:

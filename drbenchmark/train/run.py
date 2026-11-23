@@ -32,8 +32,9 @@ EARLIER_NAMES = {"train_ratio": "fewshot"}
 
 # The values that a run is not named with: the ones of every run that was computed before the argument existed, which
 # keep their names. `method`, what a run does with its model, was the fine-tuning of all the weights of an encoder: the
-# model was an encoder, had no prompt, and was shown no example
-UNNAMED_VALUES = {"method": "full_finetuning", "architecture": "encoder", "prompt_digest": None, "shots": None}
+# model was an encoder, had no prompt, was shown no example, and no small matrix was added to its layers
+UNNAMED_VALUES = {
+    "method": "full_finetuning", "architecture": "encoder", "prompt_digest": None, "shots": None, "lora_r": None, "lora_alpha": None, "lora_dropout": None}
 
 # What follows the name of a run in the name of the directory of its checkpoints, which is removed at its end
 CHECKPOINTS = ".checkpoints"

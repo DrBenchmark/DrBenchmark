@@ -39,6 +39,21 @@ def shown_examples(task, train, number, seed):
     return ranked[:number]
 
 
+def answer_of(task, prompt, written, example, labels, features):
+    """The answer of an annotated example as a model reads it, or learns to write it: `written` is the template that writes it.
+
+    The run stops when this answer is not read as what should be predicted for the example: the
+    model would be shown, or taught, answers that the run does not read in its own.
+    """
+    reference = task.reference(example, labels, features)
+    answer = prompts.rendered(prompt, written, {**prompts.values_of(task, example, labels), "reference": reference})
+    if of(task).read(task, answer, labels) != reference:
+        sys.exit(
+            f"{prompt.file}, prompt `{prompt.name}`: the answer of the example {example[task.id_column]} of the training set is written {answer!r}, "
+            f"which is not read as {reference!r}. `reference` is how the answer of an example is written for the model.")
+    return answer
+
+
 def shown_to_the_model(task, prompt, train, number, seed, labels):
     """What a run shows to its model before each example of the test set: [{identifier, asked, answer}], for examples of the training set.
 
@@ -49,19 +64,12 @@ def shown_to_the_model(task, prompt, train, number, seed, labels):
     """
     if number > len(train):
         sys.exit(f"`--shots {number}`: the training set of the task has {len(train)} examples.")
-    kind = of(task)
-    asked, answered = prompts.compiled(prompt), prompts.compiled(prompt, "reference", kind.REFERENCE)
+    asked, written = prompts.compiled(prompt), prompts.compiled(prompt, "reference", of(task).REFERENCE)
     shown = []
     for index in shown_examples(task, train, number, seed):
         example = train[index]
-        reference = task.reference(example, labels, train.features)
-        values = prompts.values_of(task, example, labels)
-        answer = prompts.rendered(prompt, answered, {**values, "reference": reference})
-        if kind.read(task, answer, labels) != reference:
-            sys.exit(
-                f"{prompt.file}, prompt `{prompt.name}`: the answer of the example {example[task.id_column]} of the training set is written {answer!r}, "
-                f"which is not read as {reference!r}. `reference` is how the answer of an example is written for the model.")
-        shown.append({"identifier": example[task.id_column], "asked": prompts.rendered(prompt, asked, values), "answer": answer})
+        answer = answer_of(task, prompt, written, example, labels, train.features)
+        shown.append({"identifier": example[task.id_column], "asked": prompts.rendered(prompt, asked, prompts.values_of(task, example, labels)), "answer": answer})
     return shown
 
 
@@ -122,6 +130,17 @@ def answer(task, args=None):
     # Which examples are shown is in the results of the run: an identifier may be as long as a line
     after = f"each after {len(shown)} example{'s' if len(shown) > 1 else ''} of the training set, " if shown else ""
     display.write(f"{NAMES.get(args.shots, 'Few-shot')}: {len(test)} examples of the test set, {after}prompt `{prompt.name}` of {display.shown_path(prompt.file)}")
+    # The examples that the model was shown, with their answers as it read them
+    shots = {"shots": {"identifiers": [example["identifier"] for example in shown], "answers": [example["answer"] for example in shown]}} if shown else {}
+    write_answers(run, task, model, tokenizer, prompt, test, labels, shown, **shots)
+
+
+def write_answers(run, task, model, tokenizer, prompt, test, labels, shown=(), **more):
+    """Ask a model for its answer to each example of the test set, read and score its answers, and write the results of the run.
+
+    `shown` are the examples that the model reads before each of them, and `more` what the run has
+    of its own in its results: the examples that it showed, or the state of its training.
+    """
     try:
         answers = answers_of(model, tokenizer, prompt, task, test, labels, shown)
     except prompts.PromptError as error:
@@ -145,6 +164,5 @@ def answer(task, args=None):
         loaded=model,
         answers={"texts": answers, "unread": unread, "too_long": too_long},
         prompt={**prompt.described(), "chat_template": tokenizer.chat_template is not None},
-        # The examples that the model was shown, with their answers as it read them
-        **({"shots": {"identifiers": [example["identifier"] for example in shown], "answers": [example["answer"] for example in shown]}} if shown else {}),
+        **more,
     )

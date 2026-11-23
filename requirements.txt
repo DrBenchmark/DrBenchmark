@@ -20,6 +20,7 @@ scikit-learn>=1.4.2,<2  # 1.4 for root_mean_squared_error, 1.4.2 for NumPy 2, wh
 seqeval<2  # the scores of the tasks that label words
 accelerate>=0.26,<2  # why ?
 jinja2<4  # the prompts of the decoders, and the chat templates of their tokenizers
+peft>=0.10,<1  # the fine-tuning of a decoder by small matrices that are added to its layers (LoRA). peft 1 needs transformers 5: its bound goes with the one of transformers
 tensorboardX<3
 sacremoses<1  # for flaubert
 sentencepiece<1  # for flaubert

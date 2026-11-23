@@ -33,6 +33,6 @@ encoders:
   BioClinical-ModernBERT: thomas-sounack/BioClinical-ModernBERT-base
 
 # The decoders: the models that generate a text. A run asks one the prompt of its task for each example of the test set,
-# without training it: see docs/decoders.md. None is listed yet: a line as `Mistral-7B: mistralai/Mistral-7B-Instruct-v0.3`
-# adds one, which the command that trains then evaluates on the tasks that have prompts.
+# as it is, after a few examples, or once it is trained: see docs/decoders.md. None is listed yet: a line as
+# `Mistral-7B: mistralai/Mistral-7B-Instruct-v0.3` adds one, which the command that trains then evaluates on the tasks that have prompts.
 decoders:

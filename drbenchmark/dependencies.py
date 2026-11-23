@@ -17,7 +17,7 @@ import sys
 
 # The modules of the libraries that the package, the recipes and the libraries of requirements.txt import
 LIBRARIES = (
-    "accelerate", "aiohttp", "datasets", "dill", "huggingface_hub", "jinja2", "matplotlib", "numpy", "openpyxl", "packaging", "pandas", "requests",
+    "accelerate", "aiohttp", "datasets", "dill", "huggingface_hub", "jinja2", "matplotlib", "numpy", "openpyxl", "packaging", "pandas", "peft", "requests",
     "sacremoses", "scipy", "seaborn", "sentencepiece", "seqeval", "sklearn", "tensorboardX", "tokenizers", "torch", "tqdm", "transformers", "yaml",
 )
 # The libraries without which no run can be computed: the ones that the command which trains looks for before it starts the runs

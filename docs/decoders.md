@@ -1,6 +1,6 @@
 # Decoders
 
-A decoder is a model that generates a text, as the large language models: Mistral, Llama, Qwen. The benchmark evaluates it on the same tasks as an encoder, with the same test sets and the same scores. Nothing is added to the model for a task: a run asks it something for each example, and reads the prediction in what it answers.
+A decoder is a model that generates a text, as the large language models: Mistral, Llama, Qwen. The benchmark evaluates it on the same tasks as an encoder, with the same test sets and the same scores. Nothing is added to the model for a task: a run asks it something for each example, and reads the prediction in what it answers. The model is asked as it is, with or without examples, or it is first trained to write the answers of the training set.
 
 ```bash
 # A model that models.yaml does not have: the run says that it is a decoder
@@ -9,6 +9,8 @@ python -m drbenchmark.train.cli --tasks frenchmedmcqa-mcqa cas-cls --models mist
 python -m drbenchmark.train.cli --tasks frenchmedmcqa-mcqa --models mistralai/Mistral-7B-Instruct-v0.3 --architecture decoder --prompt default
 # Five examples of the training set before each question, drawn with each of four seeds
 python -m drbenchmark.train.cli --tasks frenchmedmcqa-mcqa --models mistralai/Mistral-7B-Instruct-v0.3 --architecture decoder --shots 5 --nb-run 4
+# The model is first trained to write the answers of the training set, with small matrices that are added to its layers
+python -m drbenchmark.train.cli --tasks frenchmedmcqa-mcqa --models mistralai/Mistral-7B-Instruct-v0.3 --architecture decoder --method lora
 # The models of models.yaml: the encoders on every task, and the decoders of its part `decoders:` on the tasks that have prompts
 python -m drbenchmark.train.cli --tasks all
 ```
@@ -19,24 +21,51 @@ python -m drbenchmark.train.cli --tasks all
 |:----------------------|:-----------------|:-----------------------------------------------------------------------------------------------------|
 | The model             | `--models`       | A short name of `models.yaml`, a name of the HuggingFace Hub, or the path of a directory             |
 | Its architecture      | `--architecture` | `encoder` or `decoder`: the one of the part of `models.yaml` that has the model                       |
-| The method            | `--method`       | What the run does with the model: `full_finetuning` for an encoder; `zero_shot`, `one_shot` or `few_shot` for a decoder |
+| The method            | `--method`       | What the run does with the model: `full_finetuning` for an encoder; `zero_shot`, `one_shot`, `few_shot`, `full_finetuning`, `lora` or `qlora` for a decoder |
 | The examples          | `--shots`        | For a decoder, the number of examples of the training set that it is shown before each example of the test set |
 | The prompt            | `--prompt`       | For a decoder, what the model is asked: a prompt of the task, by its name                            |
 
 - **One entry for every run.** The script of a task does not know what its model is: `TASK.train()` gives the run to [drbenchmark/model/methods.py](../drbenchmark/model/methods.py), which gives it to what does its method for a model of its architecture: [drbenchmark/model/encoders/](../drbenchmark/model/encoders/) or [drbenchmark/model/decoders/](../drbenchmark/model/decoders/).
 - **The architecture of a model** is the one of its part of `models.yaml`, `encoders:` or `decoders:`. A model that the file does not have is an encoder, unless `--architecture decoder` is given. What the file says of a model cannot be said otherwise.
-- **The methods of a decoder** train nothing. The model answers one example of the test set at a time, and always in the same way: the token that it gives its highest score to is taken at each step, and nothing is drawn.
+- **The methods of a decoder**: three of them train nothing, and three train the model first. Whatever its method, the model answers one example of the test set at a time, and always in the same way: the token that it gives its highest score to is taken at each step, and nothing is drawn.
 
-| Method      | What the model is given for an example of the test set                                    | `--shots`              |
-|:------------|:------------------------------------------------------------------------------------------|:-----------------------|
-| `zero_shot` | The prompt of the run, and nothing else: the method of a run that names none              | 0                      |
-| `one_shot`  | One example of the training set with its answer, then the prompt                          | 1                      |
-| `few_shot`  | Several examples of the training set with their answers, then the prompt                  | 2 or more: 5 by default |
+| Method            | What the run does                                                                                         |
+|:------------------|:----------------------------------------------------------------------------------------------------------|
+| `zero_shot`       | The model is given the prompt of the run, and nothing else: the method of a run that names none (`--shots 0`) |
+| `one_shot`        | One example of the training set with its answer, then the prompt (`--shots 1`)                            |
+| `few_shot`        | Several examples of the training set with their answers, then the prompt (`--shots`, 2 or more: 5 by default) |
+| `full_finetuning` | All the weights of the model are trained to write the answers of the training set                         |
+| `lora`            | The weights stay what they are: small matrices that are added to the layers of the model are trained (LoRA) |
+| `qlora`           | The same, on weights that are loaded in 4 bits (QLoRA): on a GPU of NVIDIA, with the library `bitsandbytes` |
 
 - **The examples that a run shows** are examples of the training set, the same ones before every example of the test set. `--shots` gives their number, and names the method of a run that names none: `--shots 3` is `--method few_shot --shots 3`. They are chosen with the seed of the run, by their identifiers: the same ones on every machine, and the examples of a run that shows fewer of them are the first ones of a run that shows more, with the same seed. Another seed shows other examples: `--nb-run 4` gives four runs, whose scores say what the choice of the examples changes. A `zero_shot` run does not depend on its seed: one run of a task is enough.
 - **How an example is shown**: what the prompt asks for it, then its answer. For a model that has a chat template, they are earlier turns of the conversation: what was asked, and what the model answered. A model that continues a text reads each example with its answer after what begins an answer (`Réponse : A, C`). The answer of an example is written as the run reads one: the letters of the right answers, `A, C`, or the name of the class. A prompt writes it otherwise with `reference`, as the one of DiaMED, which asks for the code of a chapter and shows it: the run stops when it would not read such an answer as what it is.
 - **A run that trains nothing has no value of a training**: `epochs`, `batch_size`, `learning_rate`, `weight_decay`, `gradient_accumulation_steps`, `max_position_embeddings`, `train_ratio`, `--max_train_samples` and `--max_val_samples` are not used, whatever the files and the command line give. `--max_test_samples` tries a command on a few examples. It keeps no model.
 - **What the model is computed on**: the first GPU that is visible, the one of a Mac, or the CPU (`--devices cpu`). On a GPU the weights are loaded as they are saved, in half precision for most decoders: a model of 8 billion weights then takes 16 GB of the memory of the GPU, which has to have them. A decoder is saved for a machine without network access as any model: `python -m drbenchmark.model.cli download <model>`.
+
+## Training a decoder
+
+`full_finetuning`, `lora` and `qlora` train the model before they ask it for its answers. [drbenchmark/model/decoders/fine_tuning.py](../drbenchmark/model/decoders/fine_tuning.py) does it.
+
+- **What the model learns**: for each example of the training set, it reads what a `zero_shot` run gives it, the prompt of the run, and learns to write the answer of the example, as a `few_shot` run shows one. The loss is the one of the tokens of the answer: the model does not learn to write the prompts. An example that the model cannot read whole, with its answer, is left out, and the run says how many are.
+- **The model of the run** is the one of the epoch whose loss on the validation set is the lowest: the scores of the task are not computed at each epoch. It then answers the test set as a model that is not trained does, with the same prompt, and its answers are read and scored in the same way.
+- **The hyper-parameters** of the YAML file of a task are the ones of the fine-tuning of an encoder. A decoder has the ones of its method, unless `config.yaml` or the command line gives others:
+
+| Value                          | `full_finetuning` | `lora`, `qlora` | Option                          |
+|:-------------------------------|:------------------|:----------------|:--------------------------------|
+| Epochs                         | 3                 | 3               | `--epochs`                      |
+| Examples of a batch            | 4                 | 4               | `--batch_size`                  |
+| Batches before an update       | 4                 | 4               | `--gradient_accumulation_steps` |
+| Learning rate                  | 2e-5              | 2e-4            | `--learning_rate`               |
+| Weight decay                   | 0                 | 0               | `--weight_decay`                |
+| Rank of the small matrices     |                   | 16              | `--lora_r`                      |
+| What they are multiplied by, divided by their rank |  | 32            | `--lora_alpha`                  |
+| Proportion of their inputs that the training drops |  | 0.05          | `--lora_dropout`                |
+
+- **The small matrices** of `lora` and `qlora` are added to every linear layer of the model, but the one that gives the scores of the tokens. They need the library `peft`, which `requirements.txt` has. `qlora` also needs `bitsandbytes`, which it does not have, and a GPU of NVIDIA: `pip install bitsandbytes` there. A run stops, and says so, where the weights cannot be loaded in 4 bits.
+- **The precision**: all the weights are trained in single precision, and a model of 8 billion weights then takes 32 GB before its training begins. Under small matrices, the weights are loaded as they are saved on a GPU of NVIDIA, in half precision for most decoders, and in single precision elsewhere. On a GPU of NVIDIA the computations are in half precision. A decoder is trained on one device: `--strategy ddp` is the one of the encoders.
+- **`--train_ratio`, `--max_train_samples` and `--max_val_samples`** choose the examples of the training and validation sets, as for an encoder. `--max_position_embeddings` is not used: a prompt is not cut.
+- **A run of a decoder keeps no model**, whatever `--keep_model` says: neither the weights that it trained nor its small matrices. The command that predicts takes the model of a run that fine-tuned an encoder.
 
 ## The prompts of a task
 
@@ -95,12 +124,13 @@ The results of a run of a decoder are the ones of any run, `runs/<task>/<run>.js
 |:---------------------------|:------------------------------------------------------------------------------------------------------------------|
 | `prompt`                   | The prompt of the run: its name, its file, its digest and its texts, and whether the model has a chat template    |
 | `shots`                    | For a run that shows examples: their identifiers in the training set, and their answers as the model read them    |
+| `validation`, `trainer_state` | For a run that trains its model: the loss of the validation set that chose its epoch, and the state of its training, as for an encoder |
 | `answers.texts`            | What the model wrote for each example, as it wrote it                                                             |
 | `answers.unread`           | The number of answers that could not be read                                                                      |
 | `answers.too_long`         | The number of examples whose prompt the model cannot read whole, with its answer: they have no answer             |
 | `predictions`              | The references and the predictions as a person reads them: letters, or the name of a class. `null` for an answer that was not read |
 
-`collect-and-average-scores` averages the runs of a model on a task when they have the same prompt, and says which runs differ otherwise. `show-prediction-errors` shows an answer that was not read as `(no answer)`. Where the runs are listed with the models that they kept, such a run is `not trained (zero_shot)`: the command that predicts takes the model of a run that fine-tuned one.
+`collect-and-average-scores` averages the runs of a model on a task when they have the same prompt, and says which runs differ otherwise. `show-prediction-errors` shows an answer that was not read as `(no answer)`. Where the runs are listed with the models that they kept, a run that trains nothing is `not trained (zero_shot)` and a run that trains a decoder `not kept (a decoder)`: the command that predicts takes the model of a run that fine-tuned an encoder.
 
 ## A task for decoders
 

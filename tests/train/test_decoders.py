@@ -167,6 +167,86 @@ def test_more_examples_than_the_training_set_has_stop_the_run(run_recipe, tiny_d
     assert run.log.strip().splitlines()[-1] == f"`--shots {synthetic.SPLIT_SIZES['train'] + 1}`: the training set of the task has {synthetic.SPLIT_SIZES['train']} examples."
 
 
+@pytest.mark.parametrize("task_name, method", [("frenchmedmcqa-mcqa", "lora"), ("cas-cls", "lora"), ("cas-cls", "full_finetuning"), ("diamed-cls", "full_finetuning")])
+def test_decoder_is_trained_for_a_task(task_name, method, run_recipe, tiny_decoder):
+    """A decoder learns to write the answers of the training set, with all its weights or with small matrices, then answers the test set as a model that is not trained."""
+    from drbenchmark.train import runs
+
+    task = Task(task_name)
+    run = run_recipe(task_name, tiny_decoder, *DECODER, "--method", method)
+    result = run.result
+    hyperparameters = result["hyperparameters"]
+    assert (hyperparameters["architecture"], hyperparameters["method"], hyperparameters["shots"]) == ("decoder", method, None)
+    # The values of its method, and not the ones that the YAML file of the task has for an encoder: the test gives one epoch
+    assert [hyperparameters[name] for name in ("epochs", "batch_size", "gradient_accumulation_steps", "weight_decay", "max_position_embeddings", "train_ratio")] == [1, 4, 4, 0.0, None, 1.0]
+    assert hyperparameters["learning_rate"] == (2e-4 if method == "lora" else 2e-5)
+    assert [hyperparameters[name] for name in ("lora_r", "lora_alpha", "lora_dropout")] == ([16, 32, 0.05] if method == "lora" else [None] * 3)
+
+    # One epoch, whose model is the one of the run: the loss of the validation set chose it
+    state = result["trainer_state"]
+    assert state["epoch"] == 1 and result["validation"] == {"metric": "loss", "score": state["best_metric"]} and state["best_metric"] > 0
+    assert [entry["eval_loss"] for entry in state["log_history"] if "eval_loss" in entry][0] == state["best_metric"]
+    # The run keeps no model, and leaves nothing of its training
+    assert result["model_name"] is None and list((run.directory / "models").iterdir()) == []
+    read = runs.read_run(str(run.run_files[0]))
+    assert (read.model_dir, read.missing, read.validation, read.validation_metric) == (None, "not kept (a decoder)", state["best_metric"], "loss")
+    assert result["hardware"]["processes"] == 1 and result["hardware"]["dtype"] == "float32" and result["hardware"]["device"] in ("cpu", "cuda", "mps")
+
+    # The test set is answered with the prompt of the run, and its answers are read as the ones of a run that trains nothing
+    prompt = prompts.find(task.config_path)
+    assert result["prompt"] == {**prompt.described(), "chat_template": True} and "shots" not in result
+    assert len(result["answers"]["texts"]) == len(result["predictions"]["system_predictions"]) == N_TEST and result["answers"]["too_long"] == 0
+    assert result["answers"]["unread"] == result["predictions"]["system_predictions"].count(None)
+
+    printed = run.log.splitlines()
+    began = printed.index(f"Fine-tuning ({method}): the model learns to write the answers of the training set after the prompt `default` of {prompt.file}")
+    assert printed[began + 1] == f"Training: {synthetic.SPLIT_SIZES['train']} examples, 1 epochs, 1 steps"
+    # The loss of the validation set is the only thing that is computed on it
+    assert printed[began + 3:began + 5] == [f"                    validation set ({synthetic.SPLIT_SIZES['validation']} examples)", " epoch  train loss    loss"]
+    answered = printed.index(f"Fine-tuned: {N_TEST} examples of the test set, prompt `default` of {prompt.file}")
+    assert began < answered < printed.index(f"Test set: {N_TEST} examples") and "Traceback" not in run.log
+
+
+@pytest.fixture(scope="session")
+def drawn_decoder(tmp_path_factory):
+    """A small decoder whose weights are the ones that the library draws: a training changes what it writes, layer by layer."""
+    path = tmp_path_factory.mktemp("drawn_decoder")
+    conftest.build_tiny_decoder(path, answer=None)
+    return path
+
+
+@pytest.mark.parametrize("method, learning_rate", [("lora", "0.02"), ("full_finetuning", "0.005")])
+def test_training_teaches_a_decoder_to_write_answers(method, learning_rate, run_recipe, drawn_decoder):
+    """Epoch after epoch, the loss of the answers of the validation set goes down: the weights that the method trains are trained, and the best epoch is the one of the run."""
+    run = run_recipe("frenchmedmcqa-mcqa", drawn_decoder, *DECODER, "--method", method, "--epochs", "4", "--learning_rate", learning_rate,
+                     "--gradient_accumulation_steps", "1", "--devices", "cpu")
+    result = run.result
+    losses = [entry["eval_loss"] for entry in result["trainer_state"]["log_history"] if "eval_loss" in entry][:4]
+    assert len(losses) == 4 and losses[0] > losses[1] > losses[-1] and result["validation"]["score"] == min(losses)
+    assert result["hardware"]["device"] == "cpu" and result["hyperparameters"]["epochs"] == 4
+    # Three updates of the weights at each epoch: 12 examples by batches of 4
+    assert result["trainer_state"]["global_step"] == 12 and "Training: 12 examples, 4 epochs, 12 steps" in run.log
+
+
+def test_qlora_stops_on_a_machine_that_cannot_load_four_bits(run_recipe, tiny_decoder):
+    """The weights of 4 bits need a library and a GPU of NVIDIA: without them the run says so in one sentence, and writes nothing."""
+    run = run_recipe("cas-cls", tiny_decoder, *DECODER, "--method", "qlora")
+    assert run.returncode == 1 and run.run_files == [] and "Traceback" not in run.log
+    said = run.log.strip().splitlines()[-1]
+    assert said.startswith("`qlora` loads the weights of the model in 4 bits ") and said.endswith("`lora` trains the same matrices on the weights as they are.")
+
+
+def test_examples_that_the_model_cannot_read_whole_are_not_learned(run_recipe, tiny_decoder, tmp_path_factory):
+    """A training set whose prompts all have more tokens than the model reads leaves nothing to learn: the run says so, and trains nothing."""
+    file = tmp_path_factory.mktemp("prompts") / "long.yaml"
+    file.write_text("long:\n  user: \"{{ (question ~ ' ') * 400 }}\"\n", encoding="utf-8")
+    run = run_recipe("frenchmedmcqa-mcqa", tiny_decoder, *DECODER, "--method", "lora", "--prompt", str(file))
+    assert run.returncode == 1 and run.run_files == [] and "Traceback" not in run.log
+    lines = run.log.strip().splitlines()
+    assert lines[-1] == "No example of the training set is left to train the model: it reads 4096 tokens, and each of them has more with its answer."
+    assert any(line.endswith("12 of the 12 examples of the training set are left out: the model reads 4096 tokens, and they have more with their answers.") for line in lines)
+
+
 def test_model_without_a_chat_template_continues_a_text(run_recipe, decoder_of):
     """A model that has no chat template is given the prompt as a text, which ends with what begins an answer."""
     result = run_recipe("frenchmedmcqa-mcqa", decoder_of("B", chat_template=None), *DECODER).result

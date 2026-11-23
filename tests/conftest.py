@@ -233,7 +233,9 @@ def build_tiny_decoder(path, answer="A", chat_template=CHAT_TEMPLATE):
 
     The weights of the model are set so that the token `answer` has the highest score after any text:
     what a run reads in the answers of its model is known. The model writes it as many times as it
-    may generate a token: an answer that ends with a space is then written as words. The tokenizer begins a text with `<s>`, as
+    may generate a token: an answer that ends with a space is then written as words. Without an
+    answer, `answer=None`, the weights are the ones that the library draws: a model that a training
+    changes, layer by layer. The tokenizer begins a text with `<s>`, as
     the ones of the decoders do, and has a chat template, unless `chat_template` is None: the model
     then continues a text.
     """
@@ -242,11 +244,12 @@ def build_tiny_decoder(path, answer="A", chat_template=CHAT_TEMPLATE):
     from transformers import GPT2Config, GPT2LMHeadModel, PreTrainedTokenizerFast
 
     tokens = ["<pad>", "<unk>", "<s>", "</s>"] + sorted(pre_tokenizers.ByteLevel.alphabet())
-    # The answer as the byte level writes it: a space is a character of its own
-    [(answer, _)] = pre_tokenizers.ByteLevel(add_prefix_space=False, use_regex=False).pre_tokenize_str(answer)
-    if answer not in tokens:
-        # A token that no text is split into: the model only writes it
-        tokens.append(answer)
+    if answer is not None:
+        # The answer as the byte level writes it: a space is a character of its own
+        [(answer, _)] = pre_tokenizers.ByteLevel(add_prefix_space=False, use_regex=False).pre_tokenize_str(answer)
+        if answer not in tokens:
+            # A token that no text is split into: the model only writes it
+            tokens.append(answer)
     vocab = {token: index for index, token in enumerate(tokens)}
 
     tokenizer = Tokenizer(models.BPE(vocab=vocab, merges=[], unk_token="<unk>"))
@@ -266,14 +269,16 @@ def build_tiny_decoder(path, answer="A", chat_template=CHAT_TEMPLATE):
     fast.save_pretrained(path)
 
     config = GPT2Config(vocab_size=len(vocab), n_positions=4096, n_embd=32, n_layer=2, n_head=2, bos_token_id=vocab["<s>"], eos_token_id=vocab["</s>"])
+    torch.manual_seed(0)
     model = GPT2LMHeadModel(config)
-    with torch.no_grad():
-        # The last layer gives the same vector whatever the model read, and the score of a token is the first number of its embedding
-        model.transformer.ln_f.weight.zero_()
-        model.transformer.ln_f.bias.zero_()
-        model.transformer.ln_f.bias[0] = 1.0
-        model.transformer.wte.weight[:, 0] = 0.0
-        model.transformer.wte.weight[vocab[answer], 0] = 10.0
+    if answer is not None:
+        with torch.no_grad():
+            # The last layer gives the same vector whatever the model read, and the score of a token is the first number of its embedding
+            model.transformer.ln_f.weight.zero_()
+            model.transformer.ln_f.bias.zero_()
+            model.transformer.ln_f.bias[0] = 1.0
+            model.transformer.wte.weight[:, 0] = 0.0
+            model.transformer.wte.weight[vocab[answer], 0] = 10.0
     model.save_pretrained(path)
 
 

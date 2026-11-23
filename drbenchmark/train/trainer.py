@@ -11,12 +11,12 @@ import sys
 import json
 import shutil
 import logging
+import warnings
 import dataclasses
 
 import numpy as np
 from transformers import set_seed
 from packaging.version import parse as parse_version
-from transformers import Trainer, TrainingArguments
 from transformers import __version__ as transformers_version
 
 from . import arguments, display, distributed, progress
@@ -28,6 +28,13 @@ from ..task.base import model_of
 from .run import COMPUTED, DESCRIPTION, Run, create_run_name, environment, get_model_path, get_run_path, report_status
 from .runs import described_limits, limits_of, main_scores, shown_scores
 
+
+# `transformers` loads the library `peft` with its Trainer, when it is installed. The last versions of `peft` before 1.0 warn,
+# each time they are loaded, that 1.0 will need transformers 5: `requirements.txt` bounds the two libraries together, and
+# a run does not have to say it
+with warnings.catch_warnings():
+    warnings.filterwarnings("ignore", message="Support for Transformers", category=FutureWarning)
+    from transformers import Trainer, TrainingArguments
 
 transformers_version = parse_version(transformers_version)
 
@@ -225,12 +232,13 @@ def hardware(run, trainer):
     }
 
 
-def train(run, trainer):
+def train(run, trainer, saved=True):
     """Train, then replace the checkpoints by the best model.
 
     A run that is shared between several GPUs is trained by processes that it starts: see
     `distributed`. This function is then what each of them does, and what the run does with
-    what they leave.
+    what they leave. `saved` is whether the best model is written where a run keeps its model: a
+    run that keeps none evaluates the model that it has in memory.
     """
     kind = scores_registry.kind_of(run.args.task or "")
     progress.follow(trainer, kind.validation if kind is not None else ())
@@ -245,7 +253,8 @@ def train(run, trainer):
         trainer.train()
         trainer.evaluate()
 
-        trainer.save_model(run.model_path)
+        if saved:
+            trainer.save_model(run.model_path)
         run.hardware = hardware(run, trainer)
         if distributed.is_worker():
             # The processes of a distributed training only train: the run that started them evaluates and writes

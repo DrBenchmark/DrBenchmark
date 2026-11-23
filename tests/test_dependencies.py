@@ -160,6 +160,19 @@ def third_party_imports(directory):
     return found
 
 
+def test_training_is_loaded_without_a_warning_about_a_bound_of_the_requirements():
+    """`transformers` loads `peft` with its Trainer, and the last versions of `peft` before 1.0 warn that 1.0 needs transformers 5.
+
+    `requirements.txt` bounds the two libraries together: a run does not say it each time it trains.
+    """
+    code = "import warnings; warnings.simplefilter('default'); from drbenchmark.train import trainer; import peft"
+    completed = subprocess.run([sys.executable, "-c", code], cwd=REPO, capture_output=True, text=True, timeout=300)
+    assert completed.returncode == 0, completed.stderr[-3000:]
+    assert "Support for Transformers" not in completed.stderr and "peft" not in completed.stderr
+    bounds = {requirement.name: str(requirement.specifier) for requirement in REQUIREMENTS}
+    assert "<1" in bounds["peft"].split(",") and "<5" in bounds["transformers"].split(",")
+
+
 def test_libraries_are_the_ones_that_the_package_and_requirements_have():
     """A library that the code imports, or that requirements.txt installs, is one whose absence is said."""
     imported = {**third_party_imports(RECIPES), **third_party_imports(PACKAGE)}

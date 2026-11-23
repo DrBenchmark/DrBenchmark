@@ -10,6 +10,10 @@ of the model, an encoder or a decoder, and the method of the run say what is don
 - `one_shot` and `few_shot`, for a decoder: the same, after examples of the training set with their
   answers, which the model is shown before each example of the test set. One example, or the number
   that the run gives (`--shots`).
+- `full_finetuning`, `lora` and `qlora`, for a decoder: the model first learns to write the answer of
+  each example of the training set after its prompt. All its weights are trained, or small matrices
+  that are added to its layers (LoRA), on the weights as they are or loaded in 4 bits (QLoRA).
+  `drbenchmark.model.decoders.fine_tuning` does it.
 
 A run that names no method has the first one of its architecture. The architecture of a model is the
 one of its part of `models.yaml`; a model that the file does not have is an encoder, unless the run
@@ -24,12 +28,22 @@ from .store import DECODER, ENCODER, PARTS, architecture_in_the_file
 
 FULL_FINETUNING = "full_finetuning"
 ZERO_SHOT, ONE_SHOT, FEW_SHOT = "zero_shot", "one_shot", "few_shot"
+LORA, QLORA = "lora", "qlora"
 # The methods of each architecture: the first one is the one of a run that names none
-METHODS = {ENCODER: (FULL_FINETUNING,), DECODER: (ZERO_SHOT, ONE_SHOT, FEW_SHOT)}
+METHODS = {ENCODER: (FULL_FINETUNING,), DECODER: (ZERO_SHOT, ONE_SHOT, FEW_SHOT, FULL_FINETUNING, LORA, QLORA)}
 # The methods that train nothing: a run of one of them has neither the hyper-parameters of a training nor a model to keep
 WITHOUT_TRAINING = (ZERO_SHOT, ONE_SHOT, FEW_SHOT)
 # The examples of the training set that a `few_shot` run shows to its model, when it does not say how many
 FEW_SHOTS = 5
+# The methods that train small matrices which are added to the layers of a model, and what says how: their rank, what
+# they are multiplied by (`lora_alpha / lora_r`), and the proportion of their inputs that a training drops
+WITH_ADAPTERS = (LORA, QLORA)
+ADAPTERS = {"lora_r": 16, "lora_alpha": 32, "lora_dropout": 0.05}
+# The hyper-parameters of the training of a decoder, when neither `config.yaml` nor the command line gives them: the ones
+# of the YAML file of a task are the ones of the fine-tuning of an encoder. A few epochs, on batches of 4 x 4 examples; all
+# the weights are trained with the learning rate of an encoder, and the small matrices of LoRA with a larger one
+TRAINING_OF_A_DECODER = {"epochs": 3, "batch_size": 4, "gradient_accumulation_steps": 4, "learning_rate": 2e-5, "weight_decay": 0.0}
+LEARNING_RATE_OF_ADAPTERS = 2e-4
 # What a task names for the models of an architecture: an attribute of `drbenchmark.task.base.Task`
 OF_THE_TASK = {ENCODER: "encoder", DECODER: "decoder"}
 
@@ -72,6 +86,13 @@ def method_of(model, method=None, architecture=None):
     if method not in methods:
         raise NoMethod(f"`{method}` is not a method of {model}, which is {a(architecture)}: the methods of {a(architecture)} are {', '.join(methods)}.")
     return method
+
+
+def training_of_a_decoder(method):
+    """The hyper-parameters that a method which trains a decoder has when it is given none: {name: value}, with the ones of its small matrices."""
+    if method in WITH_ADAPTERS:
+        return {**TRAINING_OF_A_DECODER, "learning_rate": LEARNING_RATE_OF_ADAPTERS, **ADAPTERS}
+    return dict(TRAINING_OF_A_DECODER)
 
 
 def of_shots(shots):
@@ -123,4 +144,8 @@ def run(task):
         from .decoders import in_context
 
         return in_context.answer(task, args)
+    if args.architecture == DECODER and args.method in METHODS[DECODER]:
+        from .decoders import fine_tuning
+
+        return fine_tuning.fine_tune(task, args)
     raise NoMethod(f"`{args.method}` is not a method of {args.model}, which is {a(args.architecture)}.")

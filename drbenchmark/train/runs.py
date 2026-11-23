@@ -103,9 +103,13 @@ def read_run(path):
 
     model_dir, missing = None, None
     if results.get("model_name") is None:
-        # A run that trained nothing, as the one of a decoder that is only asked its answers, has no model of its own
+        # A run that trained nothing, as the one of a decoder that is only asked its answers, has no model of its own,
+        # and the one of a decoder that was trained keeps none
         method = hyperparameters.get("method")
-        missing = f"not trained ({method})" if method in WITHOUT_TRAINING else "not kept (--keep_model false)"
+        if method in WITHOUT_TRAINING:
+            missing = f"not trained ({method})"
+        else:
+            missing = "not kept (a decoder)" if hyperparameters.get("architecture") == "decoder" else "not kept (--keep_model false)"
     else:
         # The run wrote the path from the directory of its results
         model_dir = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(path)), results["model_name"]))
