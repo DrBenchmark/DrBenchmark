@@ -432,8 +432,10 @@ def read_arguments(argv=None):
             raise Refused(f"`--strategy {args['strategy']}` shares a training between several GPUs: a `{args['method']}` run trains nothing.")
         args.update({name: None for name in NOT_USED_WITHOUT_TRAINING})
     elif args['architecture'] == DECODER:
-        if args['strategy'] is not None:
-            raise Refused(f"`--strategy {args['strategy']}` shares the training of an encoder between several GPUs: a decoder is trained on one device.")
+        if args['strategy'] is not None and args['method'] in methods.ON_ONE_GPU:
+            raise Refused(
+                f"`--strategy {args['strategy']}` shares a training between several GPUs: a `{args['method']}` run loads the weights of its model in 4 bits "
+                f"on one GPU, and trains it there. `{methods.LORA}` trains the same matrices on several GPUs.")
         # The hyper-parameters of the YAML file of a task are the ones of the fine-tuning of an encoder: a decoder has the
         # ones of its method, unless `config.yaml` or the command line gives others
         for name, value in methods.training_of_a_decoder(args['method']).items():

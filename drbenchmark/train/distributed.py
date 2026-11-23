@@ -10,6 +10,10 @@ the best model and the state of the training, and stop. The run that started the
 this model, evaluates it on the test set and writes its results as a run on one GPU does: one
 process evaluates on the test set and writes.
 
+A run that keeps no model, as the one of a decoder, is left the weights that the processes
+trained: its small matrices, or all its weights. It gives them to the model that it loaded, which
+then answers the test set as the model of a run on one GPU does.
+
 A machine without GPUs can try it: with `DRBENCHMARK_DISTRIBUTED_ON_CPU=1` in the environment,
 the processes share the CPU instead. It is slower than one process: it is only a way to check
 that a task trains in this way.
@@ -29,6 +33,8 @@ ON_CPU = "DRBENCHMARK_DISTRIBUTED_ON_CPU"
 # What the first process of the training writes in the directory of the checkpoints, for the run that started it
 STATE = "state_of_the_training.json"
 HARDWARE = "hardware_of_the_training.json"
+# The weights that the processes trained, in the same directory: for a run that keeps no model
+WEIGHTS = "trained_weights.pt"
 
 
 def is_worker():
@@ -81,20 +87,67 @@ def train(run):
         sys.exit(f"The training on {run.args.devices} GPUs did not keep its state in {run.checkpoints}: its results cannot be written.")
 
 
-def leave(run, trainer, hardware):
-    """What the first process of the training leaves to the run that started it: the state of the training, and what it was computed on."""
+def release():
+    """Give back the memory that the run took on its GPU: its processes train on this GPU too.
+
+    A model that is moved to the CPU leaves its memory to the library, which keeps it for the next
+    tensors of the run. The one of a decoder is most of the memory of a GPU.
+    """
+    import torch
+
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
+
+
+def trained(model):
+    """The names of the weights that a training changes: the ones that the model has to train, as its small matrices."""
+    return [name for name, parameter in model.named_parameters() if parameter.requires_grad]
+
+
+def leave(run, trainer, hardware, weights=None):
+    """What the first process of the training leaves to the run that started it: the state of the training, and what it was computed on.
+
+    `weights` are the names of the weights that the training changed, for a run that keeps no
+    model: they are left too, as the processes trained them.
+    """
     if trainer.is_world_process_zero():
+        if weights is not None:
+            import torch
+
+            parameters = dict(trainer.model.named_parameters())
+            torch.save({name: parameters[name].detach().cpu() for name in weights}, os.path.join(run.checkpoints, WEIGHTS))
         trainer.state.save_to_json(os.path.join(run.checkpoints, STATE))
         with open(os.path.join(run.checkpoints, HARDWARE), "w", encoding="utf-8") as f:
             json.dump(hardware, f)
 
 
-def take(run, trainer):
-    """Give the trainer of the run what its processes trained: the best model, the state of the training, and what it was computed on."""
+def give(run, model):
+    """Give a model the weights that the processes of its training left: the run stops when they are not the ones that it trains."""
+    import torch
+
+    path = os.path.join(run.checkpoints, WEIGHTS)
+    if not os.path.isfile(path):
+        sys.exit(f"The training on {run.args.devices} GPUs did not leave the weights that it trained in {run.checkpoints}: the run has no model to ask.")
+    weights = torch.load(path, map_location="cpu", weights_only=True)
+    if sorted(weights) != sorted(trained(model)):
+        sys.exit(f"The training on {run.args.devices} GPUs left {len(weights)} weights, which are not the {len(trained(model))} that the run trains: "
+                 "its model cannot be given them.")
+    model.load_state_dict(weights, strict=False)
+
+
+def take(run, trainer, saved=True):
+    """Give the trainer of the run what its processes trained: the best model, the state of the training, and what it was computed on.
+
+    `saved` is whether the processes wrote the best model where the run keeps its model. A run that
+    keeps none is given the weights that they left.
+    """
     from transformers import TrainerState
 
-    trained = type(trainer.model).from_pretrained(run.model_path)
-    trainer.model.load_state_dict(trained.state_dict())
+    if saved:
+        kept = type(trainer.model).from_pretrained(run.model_path)
+        trainer.model.load_state_dict(kept.state_dict())
+    else:
+        give(run, trainer.model)
     trainer.state = TrainerState.load_from_json(os.path.join(run.checkpoints, STATE))
     with open(os.path.join(run.checkpoints, HARDWARE), encoding="utf-8") as f:
         return json.load(f)

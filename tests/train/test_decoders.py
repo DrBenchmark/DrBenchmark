@@ -4,6 +4,7 @@ The script of a task is started as the command that trains starts it. The small 
 the same token: what a run reads in its answers, and the scores that it computes, are known.
 """
 
+import math
 import os
 
 import pytest
@@ -278,6 +279,76 @@ def test_training_teaches_a_decoder_to_write_answers(method, learning_rate, run_
     assert result["hardware"]["device"] == "cpu" and result["hyperparameters"]["epochs"] == 4
     # Three updates of the weights at each epoch: 12 examples by batches of 4
     assert result["trainer_state"]["global_step"] == 12 and "Training: 12 examples, 4 epochs, 12 steps" in run.log
+
+
+@pytest.mark.parametrize("method, learning_rate", [("lora", "0.02"), ("full_finetuning", "0.005")])
+def test_training_of_a_decoder_is_shared_between_processes(method, learning_rate, run_recipe, drawn_decoder, monkeypatch):
+    """`--devices 2 --strategy ddp`: two processes train a decoder together, here on the CPU, and the run answers the test set alone, with the weights that they trained."""
+    monkeypatch.setenv("DRBENCHMARK_DISTRIBUTED_ON_CPU", "1")
+    options = (*DECODER, "--method", method, "--epochs", "2", "--learning_rate", learning_rate, "--gradient_accumulation_steps", "1")
+    shared = run_recipe("frenchmedmcqa-mcqa", drawn_decoder, *options, "--devices", "2", "--strategy", "ddp")
+    result = shared.result
+    alone = run_recipe("frenchmedmcqa-mcqa", drawn_decoder, *options)
+
+    assert result["hardware"] == {"device": "cpu", "gpus": [], "processes": 2, "strategy": "ddp", "dtype": "float32"}
+    hyperparameters = result["hyperparameters"]
+    assert (hyperparameters["method"], hyperparameters["devices"], hyperparameters["strategy"], hyperparameters["batch_size"]) == (method, 2, "ddp", 4)
+    # It is the same run as the one of one process, which is not computed twice
+    assert shared.run_files[0].name == alone.run_files[0].name and alone.result["hardware"]["processes"] == 1
+
+    # Each process reads half of a batch: the batch is the one of the run, and the weights are updated as often as by one process
+    state, reference = result["trainer_state"], alone.result["trainer_state"]
+    assert (state["train_batch_size"], reference["train_batch_size"]) == (2, 4)
+    assert state["global_step"] == reference["global_step"] == 2 * math.ceil(synthetic.SPLIT_SIZES["train"] / 4)
+    # The validation set after each epoch, then once more with the model that is kept: its loss is the one that chose it
+    evaluations = [entry for entry in state["log_history"] if "eval_loss" in entry]
+    assert [entry["epoch"] for entry in evaluations] == [1.0, 2.0, 2.0]
+    assert result["validation"] == {"metric": "loss", "score": state["best_metric"]} and state["best_metric"] == min(entry["eval_loss"] for entry in evaluations)
+
+    # The run says once what it does, and not each of its processes, which show the epochs of their training in one table
+    printed = shared.log.splitlines()
+    for beginning in ("Configuration: ", f"Fine-tuning ({method}): ", "Training: ", " epoch  train loss    loss", "Fine-tuned: ", "Test set: "):
+        assert sum(line.startswith(beginning) for line in printed) == 1, beginning
+    assert "Training: 12 examples, 2 epochs, 6 steps" in printed and "Traceback" not in shared.log
+
+    # One process answered the test set: every example once, in the order of the test set
+    assert result["predictions"]["identifiers"] == alone.result["predictions"]["identifiers"]
+    assert len(result["answers"]["texts"]) == len(result["predictions"]["system_predictions"]) == N_TEST
+    # The run keeps no model, and nothing is left of the training: neither its checkpoints, nor the weights that its processes left to it
+    assert result["model_name"] is None and list((shared.directory / "models").iterdir()) == []
+
+    # The model that answered is the one that the processes trained, and not the one that the run had before it started them: this
+    # one, which a run that trains nothing asks, writes other answers
+    untrained = run_recipe("frenchmedmcqa-mcqa", drawn_decoder, *DECODER)
+    assert result["answers"]["texts"] != untrained.result["answers"]["texts"]
+    assert alone.result["answers"]["texts"] != untrained.result["answers"]["texts"]
+
+
+def test_processes_do_not_say_again_what_the_run_said(run_recipe, tiny_decoder, tmp_path_factory, monkeypatch):
+    """The examples that the model cannot read whole are left out of a shared training as of any training: the run says how many, and not each of its processes."""
+    monkeypatch.setenv("DRBENCHMARK_DISTRIBUTED_ON_CPU", "1")
+    file = tmp_path_factory.mktemp("prompts") / "some.yaml"
+    # The questions of 9 and 10 words have a prompt that is longer than what the model reads: 4 of the 12 of the training set
+    file.write_text("some:\n  user: \"{{ question }}{% if question.split() | length > 8 %}{{ ' mot' * 5000 }}{% endif %}\"\n", encoding="utf-8")
+    run = run_recipe("frenchmedmcqa-mcqa", tiny_decoder, *DECODER, "--method", "lora", "--prompt", str(file), "--devices", "2", "--strategy", "ddp")
+    result, printed = run.result, run.log.splitlines()
+    said = [line for line in printed if "examples of the training set are left out" in line]
+    assert len(said) == 1 and said[0].endswith("4 of the 12 examples of the training set are left out: the model reads 4096 tokens, and they have more with their answers.")
+    assert sum("examples of the validation set are left out" in line for line in printed) == 1
+    # The processes share the examples that are left: 8, which are two batches of the run, and one update of the weights
+    assert "Training: 8 examples, 1 epochs, 1 steps" in printed and result["hardware"]["processes"] == 2
+    assert (result["trainer_state"]["global_step"], result["trainer_state"]["train_batch_size"]) == (1, 2)
+    # The run answers the examples of the test set that the model can read whole
+    assert result["answers"]["too_long"] == result["answers"]["texts"].count(None) == 3
+
+
+def test_weights_of_four_bits_are_not_shared_between_gpus(run_recipe, tiny_decoder, monkeypatch):
+    """`qlora` loads its weights on one GPU: a run that is given several stops before it loads anything, and says what shares its matrices."""
+    monkeypatch.setenv("DRBENCHMARK_DISTRIBUTED_ON_CPU", "1")
+    run = run_recipe("cas-cls", tiny_decoder, *DECODER, "--method", "qlora", "--devices", "2", "--strategy", "ddp")
+    assert run.returncode != 0 and run.run_files == [] and "Traceback" not in run.log
+    assert ("`--strategy ddp` shares a training between several GPUs: a `qlora` run loads the weights of its model in 4 bits on one GPU, and trains it there. "
+            "`lora` trains the same matrices on several GPUs.") in run.log
 
 
 def test_qlora_stops_on_a_machine_that_cannot_load_four_bits(run_recipe, tiny_decoder):

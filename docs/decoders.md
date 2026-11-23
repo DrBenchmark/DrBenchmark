@@ -11,6 +11,8 @@ python -m drbenchmark.train.cli --tasks frenchmedmcqa-mcqa --models mistralai/Mi
 python -m drbenchmark.train.cli --tasks frenchmedmcqa-mcqa --models mistralai/Mistral-7B-Instruct-v0.3 --architecture decoder --shots 5 --nb-run 4
 # The model is first trained to write the answers of the training set, with small matrices that are added to its layers
 python -m drbenchmark.train.cli --tasks frenchmedmcqa-mcqa --models mistralai/Mistral-7B-Instruct-v0.3 --architecture decoder --method lora
+# The same training, shared between four GPUs
+python -m drbenchmark.train.cli --tasks frenchmedmcqa-mcqa --models mistralai/Mistral-7B-Instruct-v0.3 --architecture decoder --method lora --devices 4 --strategy ddp
 # The models of models.yaml: the encoders on every task, and the decoders of its part `decoders:` on the tasks that have prompts
 python -m drbenchmark.train.cli --tasks all
 ```
@@ -64,7 +66,8 @@ python -m drbenchmark.train.cli --tasks all
 | Proportion of their inputs that the training drops |  | 0.05          | `--lora_dropout`                |
 
 - **The small matrices** of `lora` and `qlora` are added to every linear layer of the model, but the one that gives the scores of the tokens. They need the library `peft`, which `requirements.txt` has. `qlora` also needs `bitsandbytes`, which it does not have, and a GPU of NVIDIA: `pip install bitsandbytes` there. A run stops, and says so, where the weights cannot be loaded in 4 bits.
-- **The precision**: all the weights are trained in single precision, and a model of 8 billion weights then takes 32 GB before its training begins. Under small matrices, the weights are loaded as they are saved on a GPU of NVIDIA, in half precision for most decoders, and in single precision elsewhere. On a GPU of NVIDIA the computations are in half precision. A decoder is trained on one device: `--strategy ddp` is the one of the encoders.
+- **The precision**: all the weights are trained in single precision, and a model of 8 billion weights then takes 32 GB before its training begins. Under small matrices, the weights are loaded as they are saved on a GPU of NVIDIA, in half precision for most decoders, and in single precision elsewhere. On a GPU of NVIDIA the computations are in half precision.
+- **Several GPUs for a training**: `--devices N --strategy ddp` shares the training of `full_finetuning` and of `lora` between N GPUs, as the fine-tuning of an encoder ([train.md](./train.md)). N processes train together, one per GPU. Each of them loads the model and reads `batch_size / N` examples of a batch: the batch is the one of the run, 4 examples unless it gives another number, which has to be divisible by N. The weights are updated as often as on one GPU, and each GPU only has the memory of its part of a batch. The processes leave the weights that they trained to the run, its small matrices or all its weights, and the run answers the test set alone, on one GPU. It is the same run as on one GPU: it has the same name, and is not computed twice. `qlora` is trained on one GPU, where its weights are loaded in 4 bits, and a run that trains nothing has nothing to share: such a run is refused several GPUs, and says so.
 - **`--train_ratio`, `--max_train_samples` and `--max_val_samples`** choose the examples of the training and validation sets, as for an encoder. `--max_position_embeddings` is not used: a prompt is not cut.
 - **A run of a decoder keeps no model**, whatever `--keep_model` says: neither the weights that it trained nor its small matrices. The command that predicts takes the model of a run that fine-tuned an encoder.
 

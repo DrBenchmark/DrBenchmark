@@ -13,6 +13,7 @@ import yaml
 from helpers import ALL_TASKS, RECIPES, REPO, Task, relative_path, use_stores
 
 from drbenchmark import paths
+from drbenchmark.model import methods
 from drbenchmark.train import arguments as script_arguments, run as run_module
 
 MODEL = "Dr-BERT/DrBERT-7GB"
@@ -989,6 +990,36 @@ def test_decoder_that_is_trained_has_the_values_of_its_method(parse, models_file
         assert str(error.value).startswith(said)
 
 
+def test_training_of_a_decoder_is_shared_between_gpus(parse, models_file):
+    """`--devices N --strategy ddp` shares the training of all the weights of a decoder, or of its small matrices, as the one of an encoder: each GPU reads its part of a batch."""
+    alone = parse("cas-cls", "--seed", "1", "--method", "lora", model="Writer")
+    for method in ("lora", "full_finetuning"):
+        shared = parse("cas-cls", "--seed", "1", "--method", method, "--devices", "2", "--strategy", "ddp", model="Writer")
+        assert (shared.method, shared.devices, shared.strategy, shared.batch_size, shared.gradient_accumulation_steps) == (method, 2, "ddp", 4, 4)
+    # It is the same run as on one GPU: what a run is computed on is not part of its name
+    shared = parse("cas-cls", "--seed", "1", "--method", "lora", "--devices", "4", "--strategy", "ddp", model="Writer")
+    assert run_module.create_run_name(shared) == run_module.create_run_name(alone) and but(shared, "devices", "strategy") == but(alone, "devices", "strategy")
+
+    # The batch of a decoder has 4 examples, unless the run gives another number: each GPU reads the same number of them
+    with pytest.raises(script_arguments.Refused) as error:
+        parse("cas-cls", "--seed", "1", "--method", "lora", "--devices", "3", "--strategy", "ddp", model="Writer")
+    assert str(error.value) == "The batch size of the run, 4, cannot be divided between 3 GPUs: each of them reads the same number of examples of a batch."
+    with pytest.raises(script_arguments.Refused, match="^The batch size of the run, 4, cannot be divided between 8 GPUs: "):
+        parse("cas-cls", "--seed", "1", "--method", "full_finetuning", "--devices", "8", "--strategy", "ddp", model="Writer")
+    assert parse("cas-cls", "--seed", "1", "--method", "lora", "--devices", "8", "--strategy", "ddp", "--batch_size", "8", model="Writer").devices == 8
+
+    # The weights of 4 bits are loaded on one GPU, where they stay
+    assert methods.ON_ONE_GPU == ("qlora",)
+    with pytest.raises(script_arguments.Refused) as error:
+        parse("cas-cls", "--seed", "1", "--method", "qlora", "--devices", "2", "--strategy", "ddp", model="Writer")
+    assert str(error.value) == ("`--strategy ddp` shares a training between several GPUs: a `qlora` run loads the weights of its model in 4 bits on one GPU, "
+                                "and trains it there. `lora` trains the same matrices on several GPUs.")
+    assert parse("cas-cls", "--seed", "1", "--method", "qlora", model="Writer").devices == 1
+    # As any run, the one of a decoder is not given several GPUs without what shares its training
+    with pytest.raises(script_arguments.Refused, match="^`--devices 2`: a run uses several GPUs with `--strategy ddp`."):
+        parse("cas-cls", "--seed", "1", "--method", "lora", "--devices", "2", model="Writer")
+
+
 def test_small_matrices_are_the_ones_of_the_methods_that_train_some(parse, models_file):
     """`--lora_r`, `--lora_alpha` and `--lora_dropout` are values of `lora` and `qlora`: another method refuses them, and they refuse what is not a rank or a proportion."""
     for options, said in (
@@ -999,7 +1030,6 @@ def test_small_matrices_are_the_ones_of_the_methods_that_train_some(parse, model
         (("--method", "qlora", "--lora_alpha", "0"), "`lora_alpha` must be above 0, got 0.0: the small matrices are multiplied by it, divided by their rank."),
         (("--method", "lora", "--lora_dropout", "1"), "`lora_dropout` must be at least 0 and below 1, got 1.0: it is the proportion of the inputs that the training drops."),
         (("--method", "lora", "--shots", "2"), "`--shots 2`: a `lora` run shows no example of the training set to its model: a decoder is shown some by `one_shot` and `few_shot`."),
-        (("--method", "lora", "--devices", "2", "--strategy", "ddp"), "`--strategy ddp` shares the training of an encoder between several GPUs: a decoder is trained on one device."),
     ):
         with pytest.raises(script_arguments.Refused) as error:
             parse("cas-cls", "--seed", "1", *options, model="Writer")

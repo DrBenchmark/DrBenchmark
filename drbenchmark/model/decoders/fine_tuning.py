@@ -12,6 +12,11 @@ loss is the one of the tokens of the answer: the model does not learn to write t
 of the run is the one of the epoch whose loss on the validation set is the lowest. It then answers
 the test set as a model that is not trained does: its answers are read and scored in the same way.
 
+`--devices N --strategy ddp` shares the training of `full_finetuning` and of `lora` between N GPUs:
+N processes train together, each on its part of a batch, and leave the weights that they trained to
+the run, which answers the test set alone, on one GPU (`drbenchmark.train.distributed`). `qlora` is
+trained on one GPU.
+
 A run of a decoder keeps no model.
 """
 
@@ -25,7 +30,7 @@ from transformers import AutoTokenizer
 
 from . import generation, in_context, of, prompts
 from .. import methods
-from ...train import display, trainer as training
+from ...train import display, distributed, trainer as training
 
 # The label of a token that the loss does not count: the ones of the prompt, and what fills a batch
 NOT_COUNTED = -100
@@ -162,13 +167,15 @@ def fine_tune(task, args=None):
     learned = []
     for name, split in (("training", train), ("validation", validation)):
         fits = split.select([number for number, whole in enumerate(split["fits"]) if whole])
-        if len(fits) < len(split):
+        # The processes that share a training are this script too: the run says it once, and not each of them
+        if len(fits) < len(split) and not distributed.is_worker():
             logging.warning(f"{len(split) - len(fits)} of the {len(split)} examples of the {name} set are left out: the model reads {context} tokens, and they have more with their answers.")
         if len(fits) == 0:
             sys.exit(f"No example of the {name} set is left to train the model: it reads {context} tokens, and each of them has more with its answer.")
         learned.append(fits.remove_columns([column for column in fits.column_names if column not in OF_THE_MODEL]))
 
-    display.write(f"Fine-tuning ({args.method}): the model learns to write the answers of the training set after the prompt `{prompt.name}` of {display.shown_path(prompt.file)}")
+    if not distributed.is_worker():
+        display.write(f"Fine-tuning ({args.method}): the model learns to write the answers of the training set after the prompt `{prompt.name}` of {display.shown_path(prompt.file)}")
     padding = tokenizer.pad_token_id if tokenizer.pad_token_id is not None else tokenizer.eos_token_id
     trainer = training.create_trainer(model, arguments_of_the_training(run, model), learned[0], learned[1], tokenizer, None, data_collator=batches(padding))
     training.train(run, trainer, saved=False)

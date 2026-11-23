@@ -238,7 +238,8 @@ def train(run, trainer, saved=True):
     A run that is shared between several GPUs is trained by processes that it starts: see
     `distributed`. This function is then what each of them does, and what the run does with
     what they leave. `saved` is whether the best model is written where a run keeps its model: a
-    run that keeps none evaluates the model that it has in memory.
+    run that keeps none evaluates the model that it has in memory, which is given the weights
+    that its processes trained when it has some.
     """
     kind = scores_registry.kind_of(run.args.task or "")
     progress.follow(trainer, kind.validation if kind is not None else ())
@@ -246,10 +247,14 @@ def train(run, trainer, saved=True):
         # The GPU of the run is left to the processes while they train
         device = trainer.model.device
         trainer.model.to("cpu")
+        distributed.release()
         distributed.train(run)
         trainer.model.to(device)
-        run.hardware = distributed.take(run, trainer)
+        run.hardware = distributed.take(run, trainer, saved)
     else:
+        # A run that keeps no model is left the weights that its processes train. They are named before the training:
+        # what they are does not depend on what the libraries do with a model once they have loaded its best weights
+        left = distributed.trained(trainer.model) if distributed.is_worker() and not saved else None
         trainer.train()
         trainer.evaluate()
 
@@ -258,7 +263,7 @@ def train(run, trainer, saved=True):
         run.hardware = hardware(run, trainer)
         if distributed.is_worker():
             # The processes of a distributed training only train: the run that started them evaluates and writes
-            distributed.leave(run, trainer, run.hardware)
+            distributed.leave(run, trainer, run.hardware, left)
             sys.exit(0)
     shutil.rmtree(run.checkpoints)
 

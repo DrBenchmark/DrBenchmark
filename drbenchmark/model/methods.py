@@ -44,6 +44,9 @@ ADAPTERS = {"lora_r": 16, "lora_alpha": 32, "lora_dropout": 0.05}
 # the weights are trained with the learning rate of an encoder, and the small matrices of LoRA with a larger one
 TRAINING_OF_A_DECODER = {"epochs": 3, "batch_size": 4, "gradient_accumulation_steps": 4, "learning_rate": 2e-5, "weight_decay": 0.0}
 LEARNING_RATE_OF_ADAPTERS = 2e-4
+# The methods whose training is the one of one GPU, whatever the run is given: several GPUs share the other trainings
+# (`--strategy ddp`). The weights of `qlora` are loaded in 4 bits on the GPU itself, and are not moved
+ON_ONE_GPU = (QLORA,)
 # What a task names for the models of an architecture: an attribute of `drbenchmark.task.base.Task`
 OF_THE_TASK = {ENCODER: "encoder", DECODER: "decoder"}
 
