@@ -88,24 +88,80 @@ class CopyError(Exception):
     """A model of the HuggingFace Hub cannot be saved: the message says why, and what to do."""
 
 
-def models_file():
-    """The models of `models.yaml`, in its order: {short name: name on the HuggingFace Hub, or path of a directory}.
+# The architectures of the models: an encoder, as BERT and the models that were built after it, or a decoder, which
+# generates a text. The architecture of a model says what a run can do with it
+ENCODER, DECODER = "encoder", "decoder"
+# The parts of `models.yaml`, and the architecture of the models of each of them
+PARTS = {"encoders": ENCODER, "decoders": DECODER}
 
-    `FileNotFoundError` when the file is not there.
+
+def models_by_architecture():
+    """The models of `models.yaml`, by architecture: {architecture: {short name: name on the HuggingFace Hub, or path of a directory}}.
+
+    The file has a part for the encoders and a part for the decoders, `encoders:` and `decoders:`, each with
+    one line for each of its models. A file without parts, as the ones that were written before, lists
+    encoders. `FileNotFoundError` when the file is not there.
     """
     # Imported where it is used: a command starts without the libraries, and says the one that is not installed (see `dependencies`)
     import yaml
 
     with open(paths.MODELS_FILE, encoding="utf-8") as f:
         try:
-            models = yaml.safe_load(f)
+            written = yaml.safe_load(f)
         except yaml.YAMLError as error:
             raise ModelsFileError(f"{paths.MODELS_FILE} is not a YAML file: {error}")
-    if models is None:
-        return {}
-    if not isinstance(models, dict) or not all(isinstance(short, str) and isinstance(model, str) and model.strip() for short, model in models.items()):
-        raise ModelsFileError(f"{paths.MODELS_FILE}: each line has a short name, then a model: `DrBERT-FS: Dr-BERT/DrBERT-7GB`")
-    return {short.strip(): model.strip() for short, model in models.items()}
+
+    def lines(part):
+        """Whether a part of the file has one line for each model: a short name, then the model."""
+        return isinstance(part, dict) and all(isinstance(short, str) and isinstance(model, str) and model.strip() for short, model in part.items())
+
+    if written is None:
+        parts = {}
+    elif lines(written):
+        # A file without parts: every model is an encoder
+        parts = {"encoders": written}
+    elif isinstance(written, dict) and set(written) <= set(PARTS) and all(part is None or lines(part) for part in written.values()):
+        parts = {name: part or {} for name, part in written.items()}
+    else:
+        raise ModelsFileError(
+            f"{paths.MODELS_FILE}: each line has a short name, then a model: `DrBERT-FS: Dr-BERT/DrBERT-7GB`, "
+            f"in the part of the architecture of the model, `{'`, `'.join(f'{name}:' for name in PARTS)}`")
+    # In the order of the file, then the architecture that it has no part for
+    models = {PARTS[name]: {short.strip(): model.strip() for short, model in part.items()} for name, part in parts.items()}
+    models.update({architecture: {} for architecture in PARTS.values() if architecture not in models})
+    # A short name stands for one model, whatever its case, and a model has one architecture
+    seen = {}
+    for architecture, of_the_part in models.items():
+        for short, model in of_the_part.items():
+            for name, what in ((short.lower(), "the short name of two models"), (model.lower(), "a model of two architectures")):
+                if seen.setdefault((name, what), architecture) != architecture:
+                    raise ModelsFileError(f"{paths.MODELS_FILE}: {short if what.startswith('the') else model} is {what}, in `encoders:` and in `decoders:`")
+    return models
+
+
+def models_file():
+    """The models of `models.yaml`, in its order: {short name: name on the HuggingFace Hub, or path of a directory}.
+
+    The encoders and the decoders, whatever their part of the file: see `models_by_architecture`.
+    `FileNotFoundError` when the file is not there.
+    """
+    return {short: model for models in models_by_architecture().values() for short, model in models.items()}
+
+
+def architecture_of(model):
+    """The architecture of a model: the one of its part of `models.yaml`, and an encoder for a model that the file does not have.
+
+    The model is given by its name or by its short name, whatever their case. Without the file, every model is an encoder.
+    """
+    try:
+        models = models_by_architecture()
+    except FileNotFoundError:
+        return ENCODER
+    name = str(model).lower()
+    for architecture, of_the_part in models.items():
+        if any(name in (short.lower(), written.lower()) for short, written in of_the_part.items()):
+            return architecture
+    return ENCODER
 
 
 def models_to_evaluate():

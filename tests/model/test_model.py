@@ -134,8 +134,69 @@ ADDED_MODELS = {
 }
 
 
+def test_models_file_has_a_part_for_each_architecture(repository):
+    """The encoders and the decoders: a model is the one of a part, which says its architecture, and it is still named by its short name."""
+    (repository / "models.yaml").write_text(
+        "# The models\nencoders:\n  # The ones of the paper\n  First: first/model\n\n  Second:   second/model  \n"
+        "decoders:\n  Writer: writer/model\n  Mine: /a/directory\n")
+    assert store.models_by_architecture() == {
+        "encoder": {"First": "first/model", "Second": "second/model"}, "decoder": {"Writer": "writer/model", "Mine": "/a/directory"}}
+    # The models of the file are the ones of its parts, in its order: what reads the file reads them as before
+    assert store.models_file() == {"First": "first/model", "Second": "second/model", "Writer": "writer/model", "Mine": "/a/directory"}
+    assert list(store.models_file()) == ["First", "Second", "Writer", "Mine"] and store.models_to_evaluate()[2:] == ["writer/model", "/a/directory"]
+    assert store.model_of_short_name("writer") == "writer/model" and store.short_name("writer/model") == "Writer"
+    # The architecture of a model, by its name or its short name, whatever their case: an encoder for a model that the file does not have
+    assert [store.architecture_of(name) for name in ("First", "second/model", "WRITER", "Writer/Model", "/a/directory", "mine")] == [
+        "encoder", "encoder", "decoder", "decoder", "decoder", "decoder"]
+    assert store.architecture_of("another/model") == "encoder" and (store.ENCODER, store.DECODER) == ("encoder", "decoder")
+    # The parts in another order, and a part that has no model or that is not there
+    (repository / "models.yaml").write_text("decoders:\n  Writer: writer/model\nencoders:\n")
+    assert store.models_by_architecture() == {"decoder": {"Writer": "writer/model"}, "encoder": {}} and list(store.models_file()) == ["Writer"]
+    (repository / "models.yaml").write_text("encoders:\n  First: first/model\n")
+    assert store.models_by_architecture() == {"encoder": {"First": "first/model"}, "decoder": {}}
+    (repository / "models.yaml").write_text("encoders:\ndecoders:\n")
+    assert store.models_by_architecture() == {"encoder": {}, "decoder": {}} and store.models_to_evaluate() == []
+
+
+def test_models_file_without_parts_lists_encoders(repository):
+    """The file as it was written before it had parts: one line for each model, which are all encoders."""
+    (repository / "models.yaml").write_text(MODELS_FILE)
+    assert store.models_by_architecture() == {"encoder": {"First": "first/model", "Second": "second/model"}, "decoder": {}}
+    assert [store.architecture_of(name) for name in ("first", "second/model", "another/model")] == ["encoder"] * 3
+    (repository / "models.yaml").write_text("# Nothing yet\n")
+    assert store.models_by_architecture() == {"encoder": {}, "decoder": {}}
+    # Without the file, a model is an encoder: what needs the file says that it is not there
+    (repository / "models.yaml").unlink()
+    assert store.architecture_of("first/model") == "encoder"
+    with pytest.raises(FileNotFoundError):
+        store.models_by_architecture()
+
+
+@pytest.mark.parametrize("content, expected", [
+    # A line out of the parts, a part that is not one of them, and a part that is not made of lines
+    ("encoders:\n  First: first/model\nSecond: second/model\n", "each line has a short name, then a model: `DrBERT-FS: Dr-BERT/DrBERT-7GB`, in the part of the architecture of the model, `encoders:`, `decoders:`"),
+    ("encoders:\n  First: first/model\nseq2seq:\n  Second: second/model\n", "each line has a short name, then a model: `DrBERT-FS: Dr-BERT/DrBERT-7GB`, in the part of the architecture of the model, `encoders:`, `decoders:`"),
+    ("encoders:\n  - first/model\n", "each line has a short name, then a model: `DrBERT-FS: Dr-BERT/DrBERT-7GB`, in the part of the architecture of the model, `encoders:`, `decoders:`"),
+    ("encoders:\n  First:\n    model: first/model\n", "each line has a short name, then a model: `DrBERT-FS: Dr-BERT/DrBERT-7GB`, in the part of the architecture of the model, `encoders:`, `decoders:`"),
+    ("encoders: first/model\ndecoders:\n", "each line has a short name, then a model: `DrBERT-FS: Dr-BERT/DrBERT-7GB`, in the part of the architecture of the model, `encoders:`, `decoders:`"),
+    # A short name stands for one model, and a model has one architecture
+    ("encoders:\n  Same: first/model\ndecoders:\n  same: second/model\n", "same is the short name of two models, in `encoders:` and in `decoders:`"),
+    ("encoders:\n  First: some/model\ndecoders:\n  Second: Some/Model\n", "Some/Model is a model of two architectures, in `encoders:` and in `decoders:`"),
+])
+def test_parts_of_the_models_file_that_cannot_be_read_are_said(content, expected, repository):
+    (repository / "models.yaml").write_text(content)
+    with pytest.raises(store.ModelsFileError) as error:
+        store.models_by_architecture()
+    assert str(error.value) == f"{repository}/models.yaml: {expected}"
+    with pytest.raises(store.ModelsFileError):
+        store.models_file()
+
+
 def test_models_file_of_the_repository_has_the_models_of_the_paper():
-    """The eight models of the paper, in its order, then the ones that were added since."""
+    """The eight models of the paper, in its order, then the ones that were added since: they are its encoders."""
+    parts = read_parts(REPO / "models.yaml")
+    # A part for each architecture: the decoders have theirs, which has no model yet
+    assert list(parts) == ["encoders", "decoders"] and parts["decoders"] is None
     models = read_models(REPO / "models.yaml")
     assert list(models)[:8] == ["CamemBERT", "CamemBERTa", "FlauBERT", "XLM-RoBERTa", "PubMedBERT", "DrBERT-FS", "DrBERT-CP", "CamemBERT-BIO"]
     assert models["DrBERT-FS"] == "Dr-BERT/DrBERT-7GB" and len(set(models.values())) == len(models) == 24
@@ -155,10 +216,15 @@ def test_models_whose_code_may_be_executed_are_models_of_the_file():
     assert named == ["EuroBERT/EuroBERT-210m", "EuroBERT/EuroBERT-610m"] and set(named) <= set(read_models(REPO / "models.yaml").values())
 
 
-def read_models(path):
+def read_parts(path):
     import yaml
 
     return yaml.safe_load(path.read_text())
+
+
+def read_models(path):
+    """The encoders of the file of the repository: the models that it had before it had parts."""
+    return read_parts(path)["encoders"]
 
 
 @pytest.mark.parametrize("content, expected", [
@@ -2320,7 +2386,7 @@ def test_command_says_why_it_stops(tmp_path):
     (repository / "models.yaml").write_text("- one/model\n")
     completed = python_m("drbenchmark.model.cli", "list", repository=repository)
     assert completed.returncode == 1 and "Traceback" not in completed.stderr
-    assert completed.stderr == f"{repository}/models.yaml: each line has a short name, then a model: `DrBERT-FS: Dr-BERT/DrBERT-7GB`\n"
+    assert completed.stderr == f"{repository}/models.yaml: each line has a short name, then a model: `DrBERT-FS: Dr-BERT/DrBERT-7GB`, in the part of the architecture of the model, `encoders:`, `decoders:`\n"
 
     (repository / "models.yaml").write_text("Mine: one/model\n")
     completed = python_m("drbenchmark.model.cli", "remove", "mine", "--yes", repository=repository)

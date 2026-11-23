@@ -5,13 +5,16 @@ Two kinds of models: the ones that are fine-tuned, which `models.yaml` lists, an
 ## The models to evaluate
 
 ```yaml
-# models.yaml: a short name, then the name of the model on the HuggingFace Hub, or the path of its directory
-CamemBERT: almanach/camembert-base
-DrBERT-FS: Dr-BERT/DrBERT-7GB
-Mine: /path/to/my_model
+# models.yaml: in the part of its architecture, a short name, then the name of the model on the HuggingFace Hub, or the path of its directory
+encoders:
+  CamemBERT: almanach/camembert-base
+  DrBERT-FS: Dr-BERT/DrBERT-7GB
+  Mine: /path/to/my_model
+decoders:
 ```
 
 - Without `--models`, the command that trains evaluates the models of this file.
+- **The architecture of a model** is the one of its part of the file: `encoders:` for BERT and the models that were built after it, `decoders:` for the models that generate a text. A file without parts, as the ones that were written before, lists encoders, and a model that the file does not have is an encoder. A short name stands for one model, and a model has one architecture.
 - **The short name** of a model is its name in the tables and the figures. It also names the model on a command line, whatever its case: `--models drbert-fs`.
 - **The name of a model of the file is the one of the file**, whatever the case that is typed. The HuggingFace Hub answers for `dr-bert/drbert-7gb` as for `Dr-BERT/DrBERT-7GB`: typed in lower case, the model is the one of the file, with its copy and its runs, and not a second model. Runs that took the name that was typed, before a name was read so, are read as the runs of the model of the file; the command that trains does not take them for runs that are already computed, since the name of a run is made of the name of its model. For a model that the file does not have, `download` says how the Hub writes a name that is typed in another case: its copy and its runs keep the name that is typed.
 - **A model is given** by its short name, by its name on the Hub, or by the path of its directory: from the current directory, or from the root of the repository. [drbenchmark/model/store.py](../drbenchmark/model/store.py) is the one place that says what a model is and where it is read (`resolve`): the runs, the command that predicts and the tools call it.

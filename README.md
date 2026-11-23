@@ -99,19 +99,20 @@ corpus = load_corpus("CAS", "pos")
 ## Evaluate other models
 
 1. Open the `./models.yaml` file.
-2. Add a line for each model you wish to evaluate: a short name, then the name of its repository on the HuggingFace Hub, or the path of its directory (_prefer absolute file path_). The lines that start with `#` are ignored.
+2. Add a line for each model you wish to evaluate, in the part of its architecture: a short name, then the name of its repository on the HuggingFace Hub, or the path of its directory (_prefer absolute file path_). The file has a part for the encoders, `encoders:`, which are BERT and the models that were built after it, and a part for the decoders, `decoders:`. The lines that start with `#` are ignored.
 
 For example, we chose the following models for the DrBenchmark paper:
 
 ```yaml
-CamemBERT: almanach/camembert-base
-CamemBERTa: almanach/camemberta-base
-FlauBERT: flaubert/flaubert_base_uncased
-XLM-RoBERTa: FacebookAI/xlm-roberta-base
-PubMedBERT: microsoft/BiomedNLP-PubMedBERT-base-uncased-abstract-fulltext
-DrBERT-FS: Dr-BERT/DrBERT-7GB
-DrBERT-CP: Dr-BERT/DrBERT-4GB-CP-PubMedBERT
-CamemBERT-BIO: almanach/camembert-bio-base
+encoders:
+  CamemBERT: almanach/camembert-base
+  CamemBERTa: almanach/camemberta-base
+  FlauBERT: flaubert/flaubert_base_uncased
+  XLM-RoBERTa: FacebookAI/xlm-roberta-base
+  PubMedBERT: microsoft/BiomedNLP-PubMedBERT-base-uncased-abstract-fulltext
+  DrBERT-FS: Dr-BERT/DrBERT-7GB
+  DrBERT-CP: Dr-BERT/DrBERT-4GB-CP-PubMedBERT
+  CamemBERT-BIO: almanach/camembert-bio-base
 ```
 
 `models.yaml` also has sixteen models that were added since the paper, as ModernBERT, EuroBERT and French or biomedical models that were built from them: [docs/model.md](./docs/model.md#the-models-of-the-file) lists them, with what they need.
