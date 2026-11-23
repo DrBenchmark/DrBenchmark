@@ -36,8 +36,10 @@ import tempfile
 
 from . import arguments as recipe_arguments, display, slurm
 from .. import dependencies, paths
-from ..model.store import ModelsFileError, model_of_short_name, models_to_evaluate
-from ..task.registry import TASKS, command
+from ..model import methods
+from ..model.decoders import prompts
+from ..model.store import DECODER, ModelsFileError, model_of_short_name, models_to_evaluate
+from ..task.registry import TASKS, command, config_of
 from .run import ALREADY_COMPUTED, STATUS_FILE, get_run_path
 from .runs import shown_scores
 
@@ -173,6 +175,26 @@ def shown_model(model):
         return model
 
 
+def without_a_prompt(tasks, models, args):
+    """The pairs of a task and a model that are not runs: the ones of a decoder and of a task that has no prompt for it.
+
+    A decoder is asked something for each example: a task without a file of prompts has nothing to ask.
+    The models of `models.yaml` are then evaluated on the tasks of their architecture, and not on every task.
+    """
+    if args.prompt is not None and os.path.isfile(args.prompt):
+        # A file of prompts that is given for every run
+        return []
+    decoders = []
+    for model in models:
+        try:
+            if methods.architecture_for(shown_model(model), args.architecture) == DECODER:
+                decoders.append(model)
+        except (methods.NoMethod, ModelsFileError):
+            # What the run of this model says, and stops on
+            pass
+    return [(task, model) for task in tasks if not os.path.isfile(prompts.file_of(config_of(task))) for model in decoders]
+
+
 def named(runs, args):
     """What names each run in the messages: its rank among the runs that are asked for, its task, its model and its seed."""
     # The file of the models is read once for each model, and not for each run
@@ -288,6 +310,9 @@ def write_job_array(runs, args, options):
 @dependencies.said
 def main():
     args, given_to_the_recipes = arguments()
+    if args.prompt is not None and os.path.isfile(args.prompt):
+        # A file of prompts is given whole: the job of a job array goes to the repository first
+        args.prompt = os.path.abspath(args.prompt)
     # The options that were typed, as the recipes read them: `--epochs 2`
     recipe_options = [
         argument
@@ -315,8 +340,16 @@ def main():
     if args.tasks == ['all']:
         args.tasks = sorted(list(TASKS.keys()))
 
+    # A decoder is only evaluated on the tasks that have a prompt for it
+    not_runs = without_a_prompt(args.tasks, args.models, args)
+    if not_runs:
+        tasks, models = (list(dict.fromkeys(names)) for names in zip(*not_runs))
+        logging.warning(
+            f'{len(not_runs)} pair(s) of a task and a model are not runs: a decoder has no prompt for {", ".join(tasks)} '
+            f'({", ".join(shown_model(model) for model in models)}). The prompts of a task are in recipes/<recipe>/prompts/.')
+
     # The runs that are asked for, in the order they are done: (task, model, number of the run)
-    runs = [(task, model, iteration) for task in args.tasks for model in args.models for iteration in range(args.nb_run)]
+    runs = [(task, model, iteration) for task in args.tasks for model in args.models if (task, model) not in not_runs for iteration in range(args.nb_run)]
     names = named(runs, args)
     if args.slurm is not None:
         write_job_array(runs, args, recipe_options)

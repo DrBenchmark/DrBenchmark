@@ -7,6 +7,8 @@ A decoder is a model that generates a text, as the large language models: Mistra
 python -m drbenchmark.train.cli --tasks frenchmedmcqa-mcqa cas-cls --models mistralai/Mistral-7B-Instruct-v0.3 --architecture decoder
 # A prompt of the task, by its name in the file of its prompts
 python -m drbenchmark.train.cli --tasks frenchmedmcqa-mcqa --models mistralai/Mistral-7B-Instruct-v0.3 --architecture decoder --prompt default
+# The models of models.yaml: the encoders on every task, and the decoders of its part `decoders:` on the tasks that have prompts
+python -m drbenchmark.train.cli --tasks all
 ```
 
 ## What a run does with a decoder
@@ -55,7 +57,7 @@ default:
 - **A template is given the columns that the task gives to read**, the ones of `inputs` in its script, and the names of its classes, `labels`. A column of words is a list: `{{ tokens | join(' ') }}`. The other columns of an example are not given: the one that has what the model should predict is among them, and a template that names it stops the run. `{% if clinical_case %} ... {% endif %}` writes a part for the examples that have it, and `{% for label in labels %}` lists the classes.
 - **A model that has a chat template** is given `system` and `user` as its template writes them. A template that knows no `system` message is given both in what the model is asked. **A model that has none** continues a text: `system`, `user`, then `answer`.
 - **A run is named with what its prompt has**: its texts and its number of tokens, and neither its name nor its file. A prompt whose text changes is another prompt: its runs are computed again, under other names, and the runs of the earlier text stay. The results of a run have its prompt, with its texts.
-- **A task without a file of prompts is not a task of a decoder**: its script stops, and says that the task has no prompt.
+- **A task without a file of prompts is not a task of a decoder.** The command that trains leaves these pairs out of its runs, and says so: with the models of `models.yaml`, an encoder is evaluated on every task and a decoder on the ones that have prompts.
 
 ## How an answer is read
 

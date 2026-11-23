@@ -522,6 +522,71 @@ def test_run_is_named_with_the_model_that_its_short_name_stands_for(fake_reposit
     assert "INFO::Run 1 of 1: cas-pos, second, seed 0\n" in completed.stderr
 
 
+def test_decoder_is_only_given_the_tasks_that_have_a_prompt(fake_repository):
+    """The models of `models.yaml` are evaluated on the tasks of their architecture: a task without prompts is not a run of a decoder, and the command says so."""
+    fake_repository.create_scripts({"cas-pos": 0, "cas-cls": 0, "essai-cls": 0})
+    (fake_repository.directory / "models.yaml").write_text("encoders:\n  Reader: reader/model\ndecoders:\n  Writer: writer/model\n  Other: other/writer\n")
+    for recipe in ("cas", "essai"):
+        (fake_repository.directory / "recipes" / recipe / "prompts").mkdir()
+        (fake_repository.directory / "recipes" / recipe / "prompts" / "cls.yaml").write_text("default:\n  user: \"{{ tokens | join(' ') }}\"\n")
+
+    def runs():
+        calls = [(call.task, call.arguments[0]) for call in fake_repository.recorded_calls()]
+        fake_repository.calls.unlink(missing_ok=True)
+        return calls
+
+    completed = fake_repository.run("--tasks", "cas-pos", "cas-cls")
+    assert completed.returncode == 0, completed.stderr
+    assert runs() == [("cas-pos", "reader/model"), ("cas-cls", "reader/model"), ("cas-cls", "writer/model"), ("cas-cls", "other/writer")]
+    assert ("WARNING::2 pair(s) of a task and a model are not runs: a decoder has no prompt for cas-pos (writer/model, other/writer). "
+            "The prompts of a task are in recipes/<recipe>/prompts/.\n") in completed.stderr
+    # The runs are numbered among the ones that are done
+    assert "INFO::Run 4 of 4: cas-cls, other/writer, seed 0\n" in completed.stderr and "INFO::4 run(s): 4 computed, 0 already computed, 0 failed" in completed.stderr
+
+    # Nothing is said when every pair is a run: for encoders, and for a decoder on the tasks that have prompts
+    completed = fake_repository.run("--tasks", "cas-pos", "cas-cls", "--models", "Reader")
+    assert runs() == [("cas-pos", "Reader"), ("cas-cls", "Reader")] and "are not runs" not in completed.stderr
+    completed = fake_repository.run("--tasks", "cas-cls", "essai-cls", "--models", "writer", "--nb-run", "2")
+    assert runs() == [("cas-cls", "writer")] * 2 + [("essai-cls", "writer")] * 2 and "are not runs" not in completed.stderr
+
+    # A model that the file does not have is a decoder when it is said: `--architecture` is given to its runs
+    completed = fake_repository.run("--tasks", "cas-pos", "cas-cls", "--models", "another/writer", "--architecture", "decoder")
+    assert [(call.task, call.arguments) for call in fake_repository.recorded_calls()] == [("cas-cls", ["another/writer", "--seed", "0", "--architecture", "decoder"])]
+    assert runs() == [("cas-cls", "another/writer")]
+    assert "WARNING::1 pair(s) of a task and a model are not runs: a decoder has no prompt for cas-pos (another/writer)." in completed.stderr
+    # Without it, it is an encoder: every task is a run
+    completed = fake_repository.run("--tasks", "cas-pos", "cas-cls", "--models", "another/writer")
+    assert runs() == [("cas-pos", "another/writer"), ("cas-cls", "another/writer")] and "are not runs" not in completed.stderr
+
+    # A file of prompts that is given to every run: each task has a prompt, and its script says whether a decoder answers it
+    prompts = fake_repository.directory / "mine.yaml"
+    prompts.write_text("mine:\n  user: \"{{ tokens | join(' ') }}\"\n")
+    completed = fake_repository.run("--tasks", "cas-pos", "cas-cls", "--models", "Writer", "--prompt", "mine.yaml")
+    # The file is given whole to the runs, which may be started from another directory
+    assert [call.arguments for call in fake_repository.recorded_calls()] == [["Writer", "--seed", "0", "--prompt", str(prompts)]] * 2
+    assert runs() == [("cas-pos", "Writer"), ("cas-cls", "Writer")] and "are not runs" not in completed.stderr
+    # The name of a prompt gives none to a task that has no file of prompts
+    completed = fake_repository.run("--tasks", "cas-pos", "cas-cls", "--models", "Writer", "--prompt", "default")
+    assert runs() == [("cas-cls", "Writer")] and "a decoder has no prompt for cas-pos (writer/model)" in completed.stderr
+
+    # No run is left: the command says it, and does nothing
+    completed = fake_repository.run("--tasks", "cas-pos", "--models", "Writer")
+    assert completed.returncode == 0 and not fake_repository.calls.exists()
+    assert "INFO::0 run(s): 0 computed, 0 already computed, 0 failed" in completed.stderr
+
+
+def test_job_array_has_no_job_for_a_decoder_without_a_prompt(fake_repository):
+    """The jobs of a job array are the runs: a task without prompts gives none for a decoder."""
+    fake_repository.create_scripts({"cas-pos": 0, "cas-cls": 0})
+    (fake_repository.directory / "models.yaml").write_text("encoders:\n  Reader: reader/model\ndecoders:\n  Writer: writer/model\n")
+    (fake_repository.directory / "recipes" / "cas" / "prompts").mkdir()
+    (fake_repository.directory / "recipes" / "cas" / "prompts" / "cls.yaml").write_text("default:\n  user: \"{{ tokens | join(' ') }}\"\n")
+    completed = fake_repository.run("--tasks", "cas-pos", "cas-cls", "--job", "2")
+    assert completed.returncode == 0, completed.stderr
+    assert [(call.task, call.arguments[0]) for call in fake_repository.recorded_calls()] == [("cas-cls", "writer/model")]
+    assert "INFO::Run 3 of 3: cas-cls, writer/model, seed 0\n" in completed.stderr
+
+
 @pytest.mark.parametrize("from_the_repository", [True, False])
 def test_models_are_given_as_they_are_typed(from_the_repository, fake_repository, elsewhere):
     """A relative path is relative to the current directory: the scripts are started there, and look for the model there."""
