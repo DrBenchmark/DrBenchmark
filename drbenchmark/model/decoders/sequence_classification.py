@@ -10,6 +10,8 @@ not read.
 import re
 import unicodedata
 
+# How the answer of an example is written, when a run shows examples to the model and its prompt does not say it: the name of its class
+REFERENCE = "{{ reference }}"
 # What may be written around the name of a class, and is not part of it
 AROUND = " \t\r\n\"'`*_.,;:!?()[]{}«»“”‘’"
 

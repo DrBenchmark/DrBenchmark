@@ -59,7 +59,9 @@ def test_decoder_answers_a_task(task, run_recipe, tiny_decoder, synthetic_data):
     hyperparameters = result["hyperparameters"]
     assert run.run_files[0].name.startswith(f"DrBenchmark-{task.name}-")
     assert (hyperparameters["task"], hyperparameters["subset"], hyperparameters["model"]) == (task.name, task.subset, str(tiny_decoder))
-    assert (hyperparameters["architecture"], hyperparameters["method"]) == ("decoder", "zero_shot")
+    assert (hyperparameters["architecture"], hyperparameters["method"], hyperparameters["shots"]) == ("decoder", "zero_shot", None)
+    # It is shown no example of the training set
+    assert "shots" not in result
     # Nothing is trained: the run has no value of a training, keeps no model and chose no checkpoint
     assert [hyperparameters[name] for name in ("epochs", "batch_size", "learning_rate", "weight_decay", "train_ratio", "max_position_embeddings")] == [None] * 6
     assert result["model_name"] is None and result["validation"] is None and "trainer_state" not in result
@@ -107,6 +109,62 @@ def test_answers_are_read_as_the_predictions_of_the_task(task_name, answer, run_
     # Some examples have this class, or this answer: the scores are not the ones of a model that is always wrong
     assert predicted in references or any(predicted in reference for reference in references)
     assert all(value > 0 for value in (result["metrics"].get("accuracy"), result["metrics"].get("hamming_score")) if value is not None)
+
+
+@pytest.mark.parametrize("task_name, options, method, shots", [
+    ("frenchmedmcqa-mcqa", ("--method", "one_shot"), "one_shot", 1),
+    ("frenchmedmcqa-mcqa", ("--shots", "3"), "few_shot", 3),
+    ("cas-cls", ("--method", "few_shot"), "few_shot", 5),
+    ("diamed-cls", ("--shots", "2"), "few_shot", 2),
+])
+def test_decoder_is_shown_examples_of_the_training_set(task_name, options, method, shots, run_recipe, tiny_decoder, synthetic_data):
+    """A run that shows examples to its model says which ones, with their answers as the model read them: they are chosen with its seed."""
+    from datasets import load_from_disk
+
+    from drbenchmark.model.decoders import in_context
+
+    task = Task(task_name)
+    run = run_recipe(task_name, tiny_decoder, *DECODER, *options)
+    result = run.result
+    hyperparameters = result["hyperparameters"]
+    assert (hyperparameters["method"], hyperparameters["shots"], hyperparameters["seed"]) == (method, shots, 0)
+    script = defined(task)
+    train = load_from_disk(str(synthetic.corpus_dir(synthetic_data, task.recipe, task.subset) / "dataset"))["train"]
+    labels = script.label_names(synthetic.dataset_of(task.recipe, task.subset))
+    shown = in_context.shown_to_the_model(script, prompts.find(task.config_path), train, shots, 0, labels)
+    assert len(shown) == shots and result["shots"] == {"identifiers": [example["identifier"] for example in shown], "answers": [example["answer"] for example in shown]}
+    # The answers of the examples, as the prompt of the task writes them: the letters of a question, the name of a class, the code of a chapter
+    references = {example[script.id_column]: script.reference(example, labels, train.features) for example in train}
+    for identifier, answer in zip(result["shots"]["identifiers"], result["shots"]["answers"]):
+        expected = {"frenchmedmcqa-mcqa": ", ".join(references[identifier].upper()), "cas-cls": references[identifier], "diamed-cls": references[identifier].split()[0]}[task_name]
+        assert answer == expected
+    # The same prompt and the same test set as the run that shows none, which is another run
+    without = run_recipe(task_name, tiny_decoder, *DECODER)
+    assert result["prompt"] == without.result["prompt"] and result["predictions"]["identifiers"] == without.result["predictions"]["identifiers"]
+    assert run.run_files[0].name != without.run_files[0].name
+    title = "One-shot" if shots == 1 else "Few-shot"
+    examples = f"each after {shots} example{'s' if shots > 1 else ''} of the training set"
+    assert f"{title}: {N_TEST} examples of the test set, {examples}, prompt `default` of {prompts.find(task.config_path).file}" in run.log.splitlines()
+
+
+def test_another_seed_shows_other_examples(run_recipe, tiny_decoder, synthetic_data):
+    """The runs of a task with several seeds show different examples to the model: their scores say what the choice of the examples changes."""
+    first = run_recipe("frenchmedmcqa-mcqa", tiny_decoder, *DECODER, "--shots", "3").result
+    directory = synthetic_data.parent / "other_seed"
+    arguments = ["--data_dir", f"{synthetic_data}/", "--run_dir", f"{directory / 'runs'}/", "--output_dir", f"{directory / 'models'}/", "--offline", "True", "--seed", "1"]
+    second_run = run_command(Task("frenchmedmcqa-mcqa").command(tiny_decoder) + [*arguments, *DECODER, "--shots", "3"], cwd=synthetic_data.parent)
+    assert second_run.returncode == 0, second_run.stdout + second_run.stderr
+    [path] = sorted((directory / "runs").glob("*.json"))
+    second = read_json(path)
+    assert second["hyperparameters"]["seed"] == 1 and second["shots"]["identifiers"] != first["shots"]["identifiers"]
+    assert len(second["shots"]["identifiers"]) == len(first["shots"]["identifiers"]) == 3
+
+
+def test_more_examples_than_the_training_set_has_stop_the_run(run_recipe, tiny_decoder):
+    """The examples are the ones of the training set: a run that asks for more says how many it has, before its model is loaded."""
+    run = run_recipe("frenchmedmcqa-mcqa", tiny_decoder, *DECODER, "--shots", str(synthetic.SPLIT_SIZES["train"] + 1))
+    assert run.returncode == 1 and run.run_files == [] and "Traceback" not in run.log
+    assert run.log.strip().splitlines()[-1] == f"`--shots {synthetic.SPLIT_SIZES['train'] + 1}`: the training set of the task has {synthetic.SPLIT_SIZES['train']} examples."
 
 
 def test_model_without_a_chat_template_continues_a_text(run_recipe, decoder_of):

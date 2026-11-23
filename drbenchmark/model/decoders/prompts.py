@@ -21,6 +21,9 @@ prompt a name:
 - `answer`: what begins the answer, for a model that has no chat template and continues a text
   (optional: `Réponse :`).
 - `max_new_tokens`: the number of tokens that the model may generate for an example (optional: 32).
+- `reference`: how the answer of an example is written, for the examples of the training set that a
+  run shows to the model (`one_shot`, `few_shot`). A template that is also given `reference`, what
+  should be predicted for the example (optional: the letters of the answers, `A, C`, or the name of the class).
 
 A run has one prompt: the first one of the file, or the one that `--prompt` names. A file of
 another place is given by its path: the prompt is then its first one.
@@ -39,8 +42,8 @@ import os
 from ..store import in_repository
 
 # What a prompt may have, and the ones of them that are texts
-KEYS = ("system", "user", "answer", "max_new_tokens")
-TEXTS = ("system", "user", "answer")
+KEYS = ("system", "user", "answer", "max_new_tokens", "reference")
+TEXTS = ("system", "user", "answer", "reference")
 # What begins the answer of a model that continues a text, and the tokens that a model may generate, when a prompt does not say them
 ANSWER = "Réponse :"
 MAX_NEW_TOKENS = 32
@@ -60,6 +63,8 @@ class Prompt:
     system: str = None
     answer: str = ANSWER
     max_new_tokens: int = MAX_NEW_TOKENS
+    # How the answer of an example that is shown is written: None for the way of the kind of the task
+    reference: str = None
 
     @property
     def digest(self):
@@ -67,17 +72,21 @@ class Prompt:
 
         Two prompts that have the same texts and the same number of tokens are the same prompt,
         whatever their names and their files. A prompt that changes is another prompt: its runs
-        are computed again, under other names.
+        are computed again, under other names. A prompt that does not say how the answer of an
+        example is written has the digest that it had before a prompt could say it.
         """
         content = {"system": self.system, "user": self.user, "answer": self.answer, "max_new_tokens": self.max_new_tokens}
+        if self.reference is not None:
+            content["reference"] = self.reference
         return hashlib.sha256(json.dumps(content, sort_keys=True, ensure_ascii=True).encode()).hexdigest()[:16]
 
     def described(self):
         """The prompt as the results of a run have it: a path of the repository is written from its root."""
-        return {
+        described = {
             "name": self.name, "file": in_repository(self.file), "digest": self.digest,
             "system": self.system, "user": self.user, "answer": self.answer, "max_new_tokens": self.max_new_tokens,
         }
+        return described if self.reference is None else {**described, "reference": self.reference}
 
 
 def file_of(config):
@@ -119,9 +128,12 @@ def read(path):
             raise PromptError(f"{where}: `max_new_tokens` is a whole number, at least 1, got {tokens!r}.")
         prompt = Prompt(
             name=name, file=os.path.abspath(path), user=texts["user"], system=texts.get("system") or None,
-            answer=ANSWER if texts.get("answer") is None else texts["answer"], max_new_tokens=tokens or MAX_NEW_TOKENS)
+            answer=ANSWER if texts.get("answer") is None else texts["answer"], max_new_tokens=tokens or MAX_NEW_TOKENS,
+            reference=texts.get("reference") or None)
         # What cannot be read as a template is said before anything is loaded
         compiled(prompt)
+        if prompt.reference is not None:
+            compiled(prompt, "reference")
         found[name] = prompt
     return found
 
@@ -164,15 +176,19 @@ def environment():
     return jinja2.sandbox.ImmutableSandboxedEnvironment(undefined=jinja2.StrictUndefined, trim_blocks=True, lstrip_blocks=True)
 
 
-def compiled(prompt):
-    """The template of what a prompt asks for an example: `rendered` fills it. `PromptError` when it cannot be read."""
+def compiled(prompt, key="user", otherwise=None):
+    """A template of a prompt, which `rendered` fills: what it asks for an example, `user`, or how the answer of an example is written, `reference`.
+
+    `otherwise` is the template of a prompt that does not have this one. `PromptError` when the template cannot be read.
+    """
     import jinja2
 
+    template = getattr(prompt, key)
     try:
-        return environment().from_string(prompt.user)
+        return environment().from_string(otherwise if template is None else template)
     except jinja2.TemplateError as error:
         line = f", line {error.lineno}" if getattr(error, "lineno", None) else ""
-        raise PromptError(f"{prompt.file}, prompt `{prompt.name}`: `user` is not a template that Jinja reads{line}: {error}")
+        raise PromptError(f"{prompt.file}, prompt `{prompt.name}`: `{key}` is not a template that Jinja reads{line}: {error}")
 
 
 def values_of(task, example, labels):

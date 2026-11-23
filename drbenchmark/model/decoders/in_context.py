@@ -1,13 +1,18 @@
 """The run of a decoder that is not trained: it is asked for its answer to each example of the test set, and its answers are scored.
 
 - `zero_shot`: the model is given the prompt of the run for an example, and nothing else.
+- `one_shot`, `few_shot`: the model is first shown examples of the training set, each with its
+  answer. One example, or the number that the run gives: the same ones before every example of the
+  test set. They are chosen with the seed of the run: another seed shows other examples.
 
 The run reads one prompt, writes what the model is given for each example, reads the prediction
 that each answer gives, and computes the scores of its task: the ones that a fine-tuned model has,
 on the same test set. An answer that cannot be read is a wrong prediction, and the run says how
-many there are. The results of the run have its prompt and every answer as the model wrote it.
+many there are. The results of the run have its prompt, the examples that it showed, and every
+answer as the model wrote it.
 """
 
+import hashlib
 import logging
 import sys
 
@@ -18,16 +23,60 @@ from ...train import display, trainer as training
 
 # Where no progress bar is drawn, in the log of a job, the number of the example is written every so many examples
 EXAMPLES = 500
+# What a run is called, by the number of examples that it shows: several for any other number
+NAMES = {None: "Zero-shot", 1: "One-shot"}
 
 
-def answers_of(model, tokenizer, prompt, task, examples, labels):
-    """What the model answers for each example: its text, None for an example whose prompt the model cannot read whole."""
+def shown_examples(task, train, number, seed):
+    """The examples of the training set that a run shows to its model, in the order it shows them: their numbers in the training set.
+
+    The ones whose identifier, hashed with the seed, comes first. The choice does not depend on
+    what draws random numbers, on its version or on the machine, and the examples of a run that
+    shows fewer of them are the first ones of a run that shows more, with the same seed.
+    """
+    identifiers = list(train[task.id_column])
+    ranked = sorted(range(len(identifiers)), key=lambda index: (hashlib.sha256(f"{seed}|{identifiers[index]}".encode()).hexdigest(), index))
+    return ranked[:number]
+
+
+def shown_to_the_model(task, prompt, train, number, seed, labels):
+    """What a run shows to its model before each example of the test set: [{identifier, asked, answer}], for examples of the training set.
+
+    `asked` is what the prompt asks for the example, and `answer` its answer as the prompt writes it,
+    or as the kind of the task does. The run stops when the training set does not have this number of
+    examples, and when the answer of an example is not read as what it should be: the model would be
+    shown answers that the run does not read in its own.
+    """
+    if number > len(train):
+        sys.exit(f"`--shots {number}`: the training set of the task has {len(train)} examples.")
+    kind = of(task)
+    asked, answered = prompts.compiled(prompt), prompts.compiled(prompt, "reference", kind.REFERENCE)
+    shown = []
+    for index in shown_examples(task, train, number, seed):
+        example = train[index]
+        reference = task.reference(example, labels, train.features)
+        values = prompts.values_of(task, example, labels)
+        answer = prompts.rendered(prompt, answered, {**values, "reference": reference})
+        if kind.read(task, answer, labels) != reference:
+            sys.exit(
+                f"{prompt.file}, prompt `{prompt.name}`: the answer of the example {example[task.id_column]} of the training set is written {answer!r}, "
+                f"which is not read as {reference!r}. `reference` is how the answer of an example is written for the model.")
+        shown.append({"identifier": example[task.id_column], "asked": prompts.rendered(prompt, asked, values), "answer": answer})
+    return shown
+
+
+def answers_of(model, tokenizer, prompt, task, examples, labels, shown=()):
+    """What the model answers for each example: its text, None for an example whose prompt the model cannot read whole.
+
+    `shown` are the examples that the model reads before each of them, as `shown_to_the_model` gives them.
+    """
     template = prompts.compiled(prompt)
+    before = [(example["asked"], example["answer"]) for example in shown]
     bar = tqdm(total=len(examples), desc="Test set", unit=" examples", disable=None)
     answers = []
     for number, example in enumerate(examples, start=1):
         asked = prompts.rendered(prompt, template, prompts.values_of(task, example, labels))
-        text, add_special_tokens = generation.text_of(tokenizer, asked, prompt.system, prompt.answer)
+        text, add_special_tokens = generation.text_of(tokenizer, asked, prompt.system, prompt.answer, before)
         answers.append(generation.answer_to(model, tokenizer, text, add_special_tokens, prompt.max_new_tokens))
         bar.update(1)
         if bar.disable and number % EXAMPLES == 0 and number < len(examples):
@@ -45,10 +94,12 @@ def predictions_of(task, answers, labels):
     return [None if answer is None else kind.read(task, generation.without_thoughts(answer), labels) for answer in answers]
 
 
-def zero_shot(task, args=None):
+def answer(task, args=None):
     """Ask a decoder for its answer to each example of the test set, with the prompt of the run, and write the results of the run.
 
-    `args` are the arguments of the run, when what starts it read them: the ones of the command line otherwise.
+    The model is first shown the examples of the training set that the method of the run shows:
+    none, one, or the number of the run. `args` are the arguments of the run, when what starts it
+    read them: the ones of the command line otherwise.
     """
     run = training.start(task.dataset, task=task, args=args)
     args, dataset = run.args, run.dataset
@@ -62,11 +113,17 @@ def zero_shot(task, args=None):
     test = dataset["test"]
     if args.max_test_samples:
         test = training.at_most(test, args.max_test_samples, "max_test_samples", "test")
+    try:
+        shown = shown_to_the_model(task, prompt, dataset["train"], args.shots, args.seed, labels) if args.shots else []
+    except prompts.PromptError as error:
+        sys.exit(str(error))
 
     tokenizer, model, run.hardware = generation.load(args)
-    display.write(f"Zero-shot: {len(test)} examples of the test set, prompt `{prompt.name}` of {display.shown_path(prompt.file)}")
+    # Which examples are shown is in the results of the run: an identifier may be as long as a line
+    after = f"each after {len(shown)} example{'s' if len(shown) > 1 else ''} of the training set, " if shown else ""
+    display.write(f"{NAMES.get(args.shots, 'Few-shot')}: {len(test)} examples of the test set, {after}prompt `{prompt.name}` of {display.shown_path(prompt.file)}")
     try:
-        answers = answers_of(model, tokenizer, prompt, task, test, labels)
+        answers = answers_of(model, tokenizer, prompt, task, test, labels, shown)
     except prompts.PromptError as error:
         sys.exit(str(error))
 
@@ -88,4 +145,6 @@ def zero_shot(task, args=None):
         loaded=model,
         answers={"texts": answers, "unread": unread, "too_long": too_long},
         prompt={**prompt.described(), "chat_template": tokenizer.chat_template is not None},
+        # The examples that the model was shown, with their answers as it read them
+        **({"shots": {"identifiers": [example["identifier"] for example in shown], "answers": [example["answer"] for example in shown]}} if shown else {}),
     )

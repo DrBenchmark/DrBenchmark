@@ -7,6 +7,8 @@ réponse est B.`. An answer that names no letter is not read.
 
 import re
 
+# How the answer of an example is written, when a run shows examples to the model and its prompt does not say it: `A, C`
+REFERENCE = "{{ reference | upper | join(', ') }}"
 # What is written between two letters, and is none
 BETWEEN = ("et", "and", "ou", "or")
 # The words of a line: letters and digits, without what is around them

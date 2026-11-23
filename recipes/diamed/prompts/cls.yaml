@@ -13,3 +13,5 @@ default:
     {% endfor %}
 
     Réponds uniquement par le code du chapitre, tel qu'il est écrit dans la liste, sans explication.
+  # The answer of an example that the model is shown (`one_shot`, `few_shot`): the code of its chapter, as the model is asked to write it
+  reference: "{{ reference.split()[0] }}"

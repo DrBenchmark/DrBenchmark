@@ -115,7 +115,9 @@ def test_prompt_that_is_not_there_is_said(recipe, tmp_path):
     ("first: a text\n", ", prompt `first`: a prompt has a name, then its texts, `user` and `system`."),
     ("first:\n  system: Tu es un assistant.\n", ", prompt `first`: `user` is not given. It is what the model is asked for an example."),
     ("first:\n  user: '  '\n", ", prompt `first`: `user` is not given. It is what the model is asked for an example."),
-    ("first:\n  user: '{{ text }}'\n  assistant: Oui\n", ", prompt `first`: `assistant` is not known. A prompt has `system`, `user`, `answer`, `max_new_tokens`."),
+    ("first:\n  user: '{{ text }}'\n  assistant: Oui\n", ", prompt `first`: `assistant` is not known. A prompt has `system`, `user`, `answer`, `max_new_tokens`, `reference`."),
+    ("first:\n  user: '{{ text }}'\n  reference: [a]\n", ", prompt `first`: `reference` is a text, got ['a']."),
+    ("first:\n  user: '{{ text }}'\n  reference: '{{ reference'\n", ", prompt `first`: `reference` is not a template that Jinja reads, line 1: "),
     ("first:\n  user: '{{ text }}'\n  system: [a, b]\n", ", prompt `first`: `system` is a text, got ['a', 'b']."),
     ("first:\n  user: '{{ text }}'\n  max_new_tokens: 0\n", ", prompt `first`: `max_new_tokens` is a whole number, at least 1, got 0."),
     ("first:\n  user: '{{ text }}'\n  max_new_tokens: '8'\n", ", prompt `first`: `max_new_tokens` is a whole number, at least 1, got '8'."),
@@ -151,6 +153,25 @@ def test_prompt_is_named_by_what_it_has(recipe, tmp_path):
     # What a prompt does not say is what a run does without it: saying it changes nothing
     other.write_text(PROMPTS.replace("first:\n", "first:\n  answer: 'Réponse :'\n  max_new_tokens: 32\n"), encoding="utf-8")
     assert prompts.find(recipe, str(other)).digest == first.digest
+
+
+def test_prompt_says_how_the_answer_of_an_example_is_written(recipe, tmp_path):
+    """`reference` is a template for the answers of the examples that a run shows: a prompt that does not say it is the prompt that it was before."""
+    first = prompts.find(recipe)
+    assert first.reference is None and "reference" not in first.described()
+    # The digests that the code gave before a prompt could say it: a run that was computed with such a prompt keeps its name
+    assert (first.digest, prompts.find(recipe, "second").digest) == ("6ddf2ecc04a5d31b", "b33ba43c7ba44ca1")
+    other = tmp_path / "other.yaml"
+    other.write_text(PROMPTS.replace("first:\n", "first:\n  reference: '{{ reference | upper }}'\n"), encoding="utf-8")
+    with_it = prompts.find(recipe, str(other))
+    assert with_it.reference == "{{ reference | upper }}" and with_it.described()["reference"] == "{{ reference | upper }}"
+    # Another way to write the answers is another prompt
+    assert with_it.digest != first.digest
+    # The template of the prompt, or the one that is given for a prompt that has none: it is also given what should be predicted
+    values = {"text": "Le patient tousse.", "labels": ["negation", "neutral"], "reference": "neutral"}
+    assert prompts.rendered(with_it, prompts.compiled(with_it, "reference", "{{ reference }}"), values) == "NEUTRAL"
+    assert prompts.rendered(first, prompts.compiled(first, "reference", "{{ reference }} ({{ labels | length }})"), values) == "neutral (2)"
+    assert prompts.rendered(first, prompts.compiled(first), values) == "Le patient tousse.\nRéponds par une classe : negation, neutral."
 
 
 def test_prompt_is_described_in_the_results_with_its_texts(recipe, monkeypatch):
@@ -244,7 +265,7 @@ def test_prompts_of_a_task_are_filled_with_its_examples(task):
     found = prompts.read(prompts.file_of(task.config_path))
     assert list(found)[0] == "default" and prompts.find(task.config_path) == found["default"]
     for prompt in found.values():
-        assert prompt.system and prompt.answer == "Réponse :" and prompt.max_new_tokens == 32
+        assert prompt.system and prompt.answer == "Réponse :" and prompt.max_new_tokens == 32 and (prompt.reference is None) == (task.name != "diamed-cls")
         template = prompts.compiled(prompt)
         for example in dataset["test"]:
             asked = prompts.rendered(prompt, template, prompts.values_of(defined, example, labels))
@@ -440,6 +461,31 @@ def test_text_of_a_model_whose_template_knows_no_first_message(generation, token
     assert generation.text_of(tokenizers["without_system"], "Une question ?") == ("<s><|user|>\nUne question ?\n<|assistant|>\n", False)
 
 
+SHOWN = [("Première question ?", "A"), ("Deuxième question ?", "B, C")]
+
+
+def test_examples_are_earlier_turns_of_a_conversation(generation, tokenizers):
+    """A model that has a chat template reads each example as what it was asked, then what it answered, before what it is asked."""
+    assert generation.text_of(tokenizers["chat"], "Une question ?", "Tu es un assistant.", "Réponse :", SHOWN) == (
+        "<s><|system|>\nTu es un assistant.\n<|user|>\nPremière question ?\n<|assistant|>\nA\n<|user|>\nDeuxième question ?\n<|assistant|>\nB, C\n"
+        "<|user|>\nUne question ?\n<|assistant|>\n", False)
+    assert generation.text_of(tokenizers["chat"], "Une question ?", None, "", SHOWN[:1]) == (
+        "<s><|user|>\nPremière question ?\n<|assistant|>\nA\n<|user|>\nUne question ?\n<|assistant|>\n", False)
+    # A template that knows no first message: what the model is told first is written before the first example
+    assert generation.text_of(tokenizers["without_system"], "Une question ?", "Tu es un assistant.", "Réponse :", SHOWN) == (
+        "<s><|user|>\nTu es un assistant.\n\nPremière question ?\n<|assistant|>\nA\n<|user|>\nDeuxième question ?\n<|assistant|>\nB, C\n"
+        "<|user|>\nUne question ?\n<|assistant|>\n", False)
+
+
+def test_examples_are_written_with_their_answers_in_a_text(generation, tokenizers):
+    """A model that continues a text reads each example with its answer after what begins an answer, then what it is asked, which ends with what begins an answer."""
+    assert generation.text_of(tokenizers["text"], "Une question ?", "Tu es un assistant.", "Réponse :", SHOWN) == (
+        "Tu es un assistant.\n\nPremière question ?\nRéponse : A\n\nDeuxième question ?\nRéponse : B, C\n\nUne question ?\nRéponse :", True)
+    assert generation.text_of(tokenizers["text"], "Une question ?", None, "Réponse :", SHOWN[:1]) == ("Première question ?\nRéponse : A\n\nUne question ?\nRéponse :", True)
+    # A prompt that begins an answer with nothing: the answer of an example is on the next line
+    assert generation.text_of(tokenizers["text"], "Une question ?", None, "", SHOWN[:1]) == ("Première question ?\nA\n\nUne question ?", True)
+
+
 def test_text_of_a_model_that_continues_a_text(generation, tokenizers):
     """Without a chat template, the text ends with what begins an answer, and the tokenizer begins it."""
     assert generation.text_of(tokenizers["text"], "Une question ?", "Tu es un assistant.", "Réponse :") == ("Tu es un assistant.\n\nUne question ?\nRéponse :", True)
@@ -539,6 +585,139 @@ def test_model_is_asked_the_prompt_of_the_run_for_each_example(generation, token
     short = Writer([tokenizer.convert_tokens_to_ids("B")], n_positions=lengths[1] + 4)
     assert in_context.answers_of(short, tokenizer, prompts.find(recipe, "second"), task, examples, ["negation", "neutral"]) == [None, "B"]
     assert len(short.given) == 1
+
+
+def training_set(examples, **features):
+    """A training set, as a corpus has it."""
+    from datasets import Dataset, Features
+
+    return Dataset.from_list(examples, features=Features(features))
+
+
+def test_examples_that_a_run_shows_are_chosen_with_its_seed():
+    """The same examples for the same seed, whatever the machine: the ones of a run that shows fewer are the first ones of a run that shows more."""
+    from datasets import Value
+
+    from drbenchmark.model.decoders import in_context
+
+    task = classes.Task(dataset="Some/Dataset", build_text=None, inputs={"text": "text"})
+    train = training_set([{"id": f"example-{number}", "text": f"Phrase {number}."} for number in range(40)], id=Value("string"), text=Value("string"))
+    five = in_context.shown_examples(task, train, 5, 0)
+    # What the identifiers and the seed give, and nothing else: these numbers do not change with a version of Python or of a library
+    assert five == [26, 29, 5, 33, 36]
+    assert in_context.shown_examples(task, train, 5, 0) == five and len(set(five)) == 5
+    assert in_context.shown_examples(task, train, 1, 0) == five[:1] and in_context.shown_examples(task, train, 8, 0)[:5] == five
+    assert in_context.shown_examples(task, train, 0, 0) == [] and sorted(in_context.shown_examples(task, train, 40, 0)) == list(range(40))
+    # Another seed shows other examples
+    others = [in_context.shown_examples(task, train, 5, seed) for seed in (1, 2, 3)]
+    assert all(other != five for other in others) and len({tuple(other) for other in others}) == 3
+    # The examples are chosen by their identifiers, not by where they are in the training set
+    reversed_train = training_set([train[number] for number in reversed(range(40))], id=Value("string"), text=Value("string"))
+    assert [reversed_train[number]["id"] for number in in_context.shown_examples(task, reversed_train, 5, 0)] == [train[number]["id"] for number in five]
+
+
+def test_examples_are_shown_with_their_answers_as_the_prompt_writes_them(recipe, tmp_path):
+    """What the prompt asks for each example of the training set that is shown, and its answer: as the kind of the task writes it, or as the prompt does."""
+    from datasets import ClassLabel, Sequence, Value
+
+    from drbenchmark.model.decoders import in_context
+
+    task = classes.Task(dataset="Some/Dataset", build_text=None, inputs={"text": "text", "tokens": "words"})
+    train = training_set(
+        [{"id": str(number), "text": f"Phrase {number}.", "tokens": ["Phrase", str(number), "."], "label": number % 2} for number in range(6)],
+        id=Value("string"), text=Value("string"), tokens=Sequence(Value("string")), label=ClassLabel(names=["negation", "neutral"]))
+    first = prompts.find(recipe)
+    chosen = in_context.shown_examples(task, train, 2, 0)
+    assert in_context.shown_to_the_model(task, first, train, 2, 0, ["negation", "neutral"]) == [
+        {"identifier": str(number), "asked": f"Phrase {number}.\nRéponds par une classe : negation, neutral.", "answer": ["negation", "neutral"][number % 2]}
+        for number in chosen]
+    # The prompt says how an answer is written
+    other = tmp_path / "other.yaml"
+    other.write_text("mine:\n  user: '{{ text }}'\n  reference: 'Classe : {{ reference | upper }}.'\n", encoding="utf-8")
+    mine = prompts.find(recipe, str(other))
+    assert [example["answer"] for example in in_context.shown_to_the_model(task, mine, train, 2, 0, ["negation", "neutral"])] == [
+        f"Classe : {['NEGATION', 'NEUTRAL'][number % 2]}." for number in chosen]
+    # The letters of the answers of a question, in upper case
+    question = questions.Task(dataset="Some/Dataset", build_text=None, inputs={"question": "text"}, labels=questions.LETTERS)
+    asked = training_set([{"id": "q1", "question": "Une question ?", "correct_answers": [0, 2]}], id=Value("string"), question=Value("string"),
+                         correct_answers=Sequence(ClassLabel(names=list(questions.LETTERS))))
+    other.write_text("mine:\n  user: '{{ question }}'\n", encoding="utf-8")
+    assert in_context.shown_to_the_model(question, prompts.find(recipe, str(other)), asked, 1, 0, questions.LETTERS) == [{"identifier": "q1", "asked": "Une question ?", "answer": "A, C"}]
+
+
+def test_run_stops_on_examples_that_it_cannot_show(recipe, tmp_path):
+    """More examples than the training set has, an answer that the run would not read as what it is, or a template that names what it is not given."""
+    from datasets import ClassLabel, Value
+
+    from drbenchmark.model.decoders import in_context
+
+    task = classes.Task(dataset="Some/Dataset", build_text=None, inputs={"text": "text"})
+    train = training_set([{"id": str(number), "text": f"Phrase {number}.", "label": number % 2} for number in range(3)],
+                         id=Value("string"), text=Value("string"), label=ClassLabel(names=["negation", "neutral"]))
+    other = tmp_path / "other.yaml"
+    other.write_text("mine:\n  user: '{{ text }}'\n", encoding="utf-8")
+    with pytest.raises(SystemExit) as error:
+        in_context.shown_to_the_model(task, prompts.find(recipe, str(other)), train, 4, 0, ["negation", "neutral"])
+    assert str(error.value) == "`--shots 4`: the training set of the task has 3 examples."
+    assert len(in_context.shown_to_the_model(task, prompts.find(recipe, str(other)), train, 3, 0, ["negation", "neutral"])) == 3
+
+    other.write_text("mine:\n  user: '{{ text }}'\n  reference: 'negation ou neutral'\n", encoding="utf-8")
+    with pytest.raises(SystemExit) as error:
+        in_context.shown_to_the_model(task, prompts.find(recipe, str(other)), train, 1, 0, ["negation", "neutral"])
+    shown = train[in_context.shown_examples(task, train, 1, 0)[0]]
+    assert str(error.value) == (
+        f"{other}, prompt `mine`: the answer of the example {shown['id']} of the training set is written 'negation ou neutral', which is not read as "
+        f"{['negation', 'neutral'][shown['label']]!r}. `reference` is how the answer of an example is written for the model.")
+
+    other.write_text("mine:\n  user: '{{ text }}'\n  reference: '{{ answer }}'\n", encoding="utf-8")
+    with pytest.raises(prompts.PromptError) as error:
+        in_context.shown_to_the_model(task, prompts.find(recipe, str(other)), train, 1, 0, ["negation", "neutral"])
+    assert str(error.value).startswith(f"{other}, prompt `mine`: 'answer' is undefined. The template is given `text`, `labels`, `reference`: ")
+
+
+def test_model_reads_the_examples_before_what_it_is_asked(generation, tokenizers, recipe):
+    """Each example of the test set is asked after the same examples of the training set, with their answers."""
+    from drbenchmark.model.decoders import in_context
+
+    task = classes.Task(dataset="Some/Dataset", build_text=None, inputs={"text": "text", "tokens": "words"})
+    examples = [{"id": "1", "text": "Le patient tousse.", "tokens": ["Le", "patient", "tousse", "."], "label": 1},
+                {"id": "2", "text": "Pas de fièvre.", "tokens": ["Pas", "de", "fièvre", "."], "label": 0}]
+    shown = [{"identifier": "7", "asked": "Phrase : Aucune douleur .", "answer": "negation"}, {"identifier": "3", "asked": "Phrase : Il dort .", "answer": "neutral"}]
+    tokenizer = tokenizers["text"]
+    model = Writer([tokenizer.convert_tokens_to_ids("B")], n_positions=4096)
+    assert in_context.answers_of(model, tokenizer, prompts.find(recipe, "second"), task, examples, ["negation", "neutral"], shown) == ["B", "B"]
+    before = "Phrase : Aucune douleur .\nClasse : negation\n\nPhrase : Il dort .\nClasse : neutral\n\n"
+    assert [tokenizer.decode(read, skip_special_tokens=True, clean_up_tokenization_spaces=False) for read, _ in model.given] == [
+        before + "Phrase : Le patient tousse .\nClasse :", before + "Phrase : Pas de fièvre .\nClasse :"]
+
+    tokenizer, model = tokenizers["chat"], Writer([tokenizer.convert_tokens_to_ids("B")], n_positions=4096)
+    in_context.answers_of(model, tokenizer, prompts.find(recipe), task, examples[:1], ["negation", "neutral"], shown[:1])
+    assert [tokenizer.decode(read, clean_up_tokenization_spaces=False) for read, _ in model.given] == [
+        "<s><|system|>\nTu es un assistant.\n<|user|>\nPhrase : Aucune douleur .\n<|assistant|>\nnegation\n"
+        "<|user|>\nLe patient tousse.\nRéponds par une classe : negation, neutral.\n<|assistant|>\n"]
+
+
+@pytest.mark.parametrize("task", WITH_PROMPTS, ids=lambda task: task.name)
+def test_examples_of_a_task_are_shown_with_answers_that_are_read(task):
+    """Each prompt of a task of the benchmark writes the answer of an example of its training set as the run reads it: the model is shown what it is asked to write."""
+    from drbenchmark.model.decoders import in_context
+
+    defined = task_of(task.name)
+    dataset = synthetic.dataset_of(task.recipe, task.subset)
+    labels = defined.label_names(dataset)
+    train = dataset["train"]
+    for prompt in prompts.read(prompts.file_of(task.config_path)).values():
+        shown = in_context.shown_to_the_model(defined, prompt, train, len(train), 0, labels)
+        references = {example[defined.id_column]: defined.reference(example, labels, train.features) for example in train}
+        assert len(shown) == len(train) == len({example["identifier"] for example in shown})
+        for example in shown:
+            assert decoders.of(defined).read(defined, example["answer"], labels) == references[example["identifier"]]
+            assert "{{" not in example["asked"] + example["answer"] and example["answer"] == example["answer"].strip() != ""
+    # The chapters of DiaMED are written by their codes, as the model is asked to write them
+    if task.name == "diamed-cls":
+        assert {example["answer"] for example in shown} == {label.split()[0] for label in labels} and prompt.reference == "{{ reference.split()[0] }}"
+    else:
+        assert prompt.reference is None
 
 
 def test_model_is_loaded_where_it_is_computed(generation, monkeypatch):

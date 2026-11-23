@@ -881,12 +881,67 @@ def test_run_of_a_decoder_answers_without_training(parse, models_file):
 
     with pytest.raises(script_arguments.Refused) as error:
         parse("cas-cls", "--seed", "1", "--method", "full_finetuning", model="Writer")
-    assert str(error.value) == "`full_finetuning` is not a method of writer/model, which is a decoder: the methods of a decoder are zero_shot."
+    assert str(error.value) == "`full_finetuning` is not a method of writer/model, which is a decoder: the methods of a decoder are zero_shot, one_shot, few_shot."
     with pytest.raises(script_arguments.Refused) as error:
         parse("cas-cls", "--seed", "1", "--devices", "2", "--strategy", "ddp", model="Writer")
     assert str(error.value) == "`--strategy ddp` shares a training between several GPUs: a `zero_shot` run trains nothing."
     with pytest.raises(script_arguments.Refused, match="^`--devices 2`: a run uses several GPUs with `--strategy ddp`."):
         parse("cas-cls", "--seed", "1", "--devices", "2", model="Writer")
+
+
+def test_decoder_is_shown_examples_of_the_training_set(parse, models_file, tmp_path):
+    """`one_shot` shows one example to the model before each example of the test set, and `few_shot` the number of `--shots`: this number names the method of a run that names none."""
+    zero = parse("cas-cls", "--seed", "1", model="Writer")
+    assert (zero.method, zero.shots) == ("zero_shot", None)
+    assert vars(parse("cas-cls", "--seed", "1", "--shots", "0", model="Writer")) == vars(zero)
+    one = parse("cas-cls", "--seed", "1", "--method", "one_shot", model="Writer")
+    assert (one.method, one.shots) == ("one_shot", 1)
+    assert vars(parse("cas-cls", "--seed", "1", "--shots", "1", model="Writer")) == vars(one) == vars(parse("cas-cls", "--seed", "1", "--method", "one_shot", "--shots", "1", model="Writer"))
+    few = parse("cas-cls", "--seed", "1", "--method", "few_shot", model="Writer")
+    assert (few.method, few.shots) == ("few_shot", 5)
+    assert vars(parse("cas-cls", "--seed", "1", "--shots", "5", model="Writer")) == vars(few)
+    three = parse("cas-cls", "--seed", "1", "--shots", "3", model="Writer")
+    assert (three.method, three.shots) == ("few_shot", 3) and vars(parse("cas-cls", "--seed", "1", "--method", "few_shot", "--shots", "3", model="Writer")) == vars(three)
+    # Each of them is another run, which has no value of a training either
+    names = [run_module.create_run_name(args) for args in (zero, one, three, few)]
+    assert len(set(names)) == 4
+    assert all(getattr(args, name) is None for args in (one, three, few) for name in script_arguments.NOT_USED_WITHOUT_TRAINING)
+    # Another seed shows other examples: it is another run
+    assert run_module.create_run_name(parse("cas-cls", "--seed", "2", "--shots", "3", model="Writer")) != run_module.create_run_name(three)
+    # The same prompt as the run that shows no example
+    assert {args.prompt_digest for args in (zero, one, three, few)} == {zero.prompt_digest}
+
+    for options, said in (
+        (("--method", "few_shot", "--shots", "1"), "`--shots 1`: a `few_shot` run shows at least 2 examples. `one_shot` shows one, and `zero_shot` none."),
+        (("--method", "one_shot", "--shots", "3"), "`--shots 3`: a `one_shot` run shows one example. `few_shot` shows several, and `zero_shot` none."),
+        (("--method", "zero_shot", "--shots", "3"), "`--shots 3`: a `zero_shot` run shows no example of the training set to its model: `one_shot` shows one, and `few_shot` several."),
+        (("--shots", "-1"), "`--shots -1`: a `few_shot` run shows at least 2 examples. `one_shot` shows one, and `zero_shot` none."),
+    ):
+        with pytest.raises(script_arguments.Refused) as error:
+            parse("cas-cls", "--seed", "1", *options, model="Writer")
+        assert str(error.value) == said
+    # An encoder is trained with the examples of the training set: it is not shown some
+    assert parse("cas-cls", "--seed", "1").shots is None
+    with pytest.raises(script_arguments.Refused) as error:
+        parse("cas-cls", "--seed", "1", "--shots", "3")
+    assert str(error.value) == "`--shots 3`: a `full_finetuning` run shows no example of the training set to its model: a decoder is shown some by `one_shot` and `few_shot`."
+    with pytest.raises(script_arguments.Refused) as error:
+        parse("cas-cls", "--seed", "1", "--method", "few_shot")
+    assert str(error.value) == f"`few_shot` is not a method of {MODEL}, which is an encoder: the methods of an encoder are full_finetuning."
+
+    # A YAML file gives a number as it reads one
+    config = tmp_path / "yaml" / "cls.yaml"
+    config.parent.mkdir()
+    (tmp_path / "prompts").mkdir()
+    (tmp_path / "prompts" / "cls.yaml").write_text("only:\n  user: '{{ text }}'\n")
+    config.write_text("task: mine-cls\ndataset: Some/Dataset\nmodel_name: writer/model\nshots: 4\n")
+    assert [script_arguments.read_arguments([f"--config={config}", "--seed", "1"])[name] for name in ("method", "shots")] == ["few_shot", 4]
+    config.write_text("task: mine-cls\ndataset: Some/Dataset\nmodel_name: writer/model\nshots: '4'\n")
+    with pytest.raises(script_arguments.Refused, match="^`shots` must be a number, got '4': "):
+        script_arguments.read_arguments([f"--config={config}", "--seed", "1"])
+    config.write_text("task: mine-cls\ndataset: Some/Dataset\nmodel_name: writer/model\nshots: 4.0\n")
+    with pytest.raises(script_arguments.Refused, match="^`shots` must be a whole number, got 4.0: "):
+        script_arguments.read_arguments([f"--config={config}", "--seed", "1"])
 
 
 def test_architecture_of_a_model_that_the_file_does_not_have_is_given(parse, models_file):
@@ -962,11 +1017,13 @@ def test_name_of_a_run_does_not_have_the_method_of_the_earlier_runs():
     earlier = "DrBenchmark-cas-pos-261a37e7dc0e846f"
     assert run_module.create_run_name({**arguments, "method": "full_finetuning"}) == run_module.create_run_name(arguments) == earlier
     assert run_module.create_run_name({**arguments, "method": "full_finetuning", "architecture": "encoder", "prompt": None, "prompt_digest": None}) == earlier
+    assert run_module.create_run_name({**arguments, "method": "full_finetuning", "architecture": "encoder", "prompt_digest": None, "shots": None}) == earlier
     # Another method is another run, and so are another architecture and another prompt
     others = {run_module.create_run_name({**arguments, "method": method}) for method in ("lora", "zero_shot", None)}
     others |= {run_module.create_run_name({**arguments, "architecture": "decoder"}), run_module.create_run_name({**arguments, "prompt_digest": "0123456789abcdef"})}
-    assert len(others) == 5 and earlier not in others
-    assert run_module.UNNAMED_VALUES == {"method": "full_finetuning", "architecture": "encoder", "prompt_digest": None}
+    others |= {run_module.create_run_name({**arguments, "shots": shots}) for shots in (1, 5)}
+    assert len(others) == 7 and earlier not in others
+    assert run_module.UNNAMED_VALUES == {"method": "full_finetuning", "architecture": "encoder", "prompt_digest": None, "shots": None}
 
 
 def test_options_of_a_command_line_are_shown_as_they_are_typed(said, monkeypatch):

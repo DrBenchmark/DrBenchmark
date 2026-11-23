@@ -70,17 +70,28 @@ def context_of(model):
     return None
 
 
-def text_of(tokenizer, user, system=None, answer=""):
+def text_of(tokenizer, user, system=None, answer="", shown=()):
     """The text that the model continues for a prompt, and whether the tokenizer still has to add what begins a text: (text, bool).
 
     - A tokenizer that has a chat template writes the text: what the model is told first, `system`, and
       what it is asked, `user`, then what begins an answer. A template that knows no first message of
       this kind is given both in what the model is asked.
     - Without a chat template, the model continues a text: `system`, `user`, then `answer`, as `Réponse :`.
+
+    `shown` are the examples that the model reads before what it is asked, each with its answer:
+    [(what is asked for the example, its answer)]. They are earlier turns of the conversation, for a
+    chat template: what was asked, then what the model answered. In a text, each of them is written
+    as what the model is asked, with its answer after what begins an answer.
     """
     if tokenizer.chat_template is None:
-        asked = "\n".join(part for part in (user, answer) if part)
-        return "\n\n".join(part for part in (system, asked) if part), True
+        def with_what_begins_an_answer(asked, answered=None):
+            beginning = "\n".join(part for part in (asked, answer) if part)
+            if answered is None:
+                return beginning
+            return f"{beginning} {answered}" if answer else f"{beginning}\n{answered}"
+
+        parts = [system, *(with_what_begins_an_answer(asked, answered) for asked, answered in shown), with_what_begins_an_answer(user)]
+        return "\n\n".join(part for part in parts if part), True
 
     import jinja2
 
@@ -88,13 +99,15 @@ def text_of(tokenizer, user, system=None, answer=""):
         # A model that may write what it thinks before its answer is asked for its answer: a template that does not know this ignores it
         return tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True, enable_thinking=False)
 
-    asked = [{"role": "user", "content": user}]
+    messages = [message for asked, answered in shown for message in ({"role": "user", "content": asked}, {"role": "assistant", "content": answered})]
+    messages.append({"role": "user", "content": user})
     if not system:
-        return written(asked), False
+        return written(messages), False
     try:
-        return written([{"role": "system", "content": system}] + asked), False
+        return written([{"role": "system", "content": system}] + messages), False
     except jinja2.TemplateError:
-        return written([{"role": "user", "content": f"{system}\n\n{user}"}]), False
+        # Before the first thing that the model is asked: the first example that it is shown, when it is shown some
+        return written([{"role": "user", "content": f"{system}\n\n{messages[0]['content']}"}] + messages[1:]), False
 
 
 def answer_to(model, tokenizer, text, add_special_tokens, max_new_tokens):

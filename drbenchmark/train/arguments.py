@@ -63,7 +63,7 @@ def devices(value):
 
 # The arguments of a run that are numbers: the command line makes numbers of them, and a YAML file gives what it reads.
 # The first ones are whole numbers: the libraries that train stop on a seed, a size or a length that is written with a dot
-WHOLE_NUMBERS = ("seed", "batch_size", "gradient_accumulation_steps", "max_position_embeddings")
+WHOLE_NUMBERS = ("seed", "batch_size", "gradient_accumulation_steps", "max_position_embeddings", "shots")
 NUMBERS = WHOLE_NUMBERS + ("epochs", "weight_decay", "learning_rate")
 # The arguments that a run cannot do without. The YAML file of its task gives them; the command line has no option for the first two
 REQUIRED = ("task", "dataset", "model_name")
@@ -201,8 +201,12 @@ def add_arguments(parser, but=()):
         help="What the model is, for a model that models.yaml does not have: an encoder, as BERT, or a decoder, which generates "
              "a text (default: encoder). The models of models.yaml have the architecture of their part of the file.")
     add("--method", type=str, required=False,
-        help="What the run does with its model, among the methods of its architecture: full_finetuning for an encoder, "
-             "zero_shot for a decoder. They are the methods of a run that names none.")
+        help="What the run does with its model, among the methods of its architecture: full_finetuning for an encoder; "
+             "zero_shot, one_shot or few_shot for a decoder. The first ones are the methods of a run that names none.")
+    add("--shots", type=int, required=False,
+        help="For a decoder that is not trained, the number of examples of the training set that the model is shown, with their answers, "
+             "before each example of the test set: 0 is zero_shot, 1 one_shot, and 2 or more few_shot (5 with --method few_shot alone). "
+             "The examples are drawn with the seed of the run.")
     add("--prompt", type=str, required=False,
         help="For a decoder, the prompt of the run: its name in the file of the prompts of the task, recipes/<recipe>/prompts/<task>.yaml "
              "(default: the first prompt of this file), or the path of another file of prompts, whose first prompt is taken.")
@@ -398,7 +402,12 @@ def read_arguments(argv=None):
     # What the run does with its model: a method of its architecture, the first one when none is named
     try:
         args['architecture'] = methods.architecture_for(model.name, args['architecture'])
-        args['method'] = methods.method_of(model.name, args['method'], args['architecture'])
+        method = args['method']
+        if method is None and args['shots'] is not None and args['architecture'] == DECODER:
+            # The number of examples that a decoder is shown names its method
+            method = methods.of_shots(args['shots'])
+        args['method'] = methods.method_of(model.name, method, args['architecture'])
+        args['shots'] = methods.shots_of(args['method'], args['shots'])
     except methods.NoMethod as error:
         raise Refused(str(error))
     if args['method'] in methods.WITHOUT_TRAINING:
