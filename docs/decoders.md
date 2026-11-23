@@ -86,6 +86,8 @@ The results of a run of a decoder are the ones of any run, `runs/<task>/<run>.js
 | `answers.too_long`         | The number of examples whose prompt the model cannot read whole, with its answer: they have no answer             |
 | `predictions`              | The references and the predictions as a person reads them: letters, or the name of a class. `null` for an answer that was not read |
 
+`collect-and-average-scores` averages the runs of a model on a task when they have the same prompt, and says which runs differ otherwise. `show-prediction-errors` shows an answer that was not read as `(no answer)`. Where the runs are listed with the models that they kept, such a run is `not trained (zero_shot)`: the command that predicts takes the model of a run that fine-tuned one.
+
 ## A task for decoders
 
 A task names what a decoder does for it, `decoder`, as it names what an encoder does, `encoder`: a module of [drbenchmark/model/decoders/](../drbenchmark/model/decoders/), which reads an answer (`read`). The tasks of a kind have it from their class. A task that names none has nothing for a decoder, and one that names no `encoder` nothing for an encoder: a task may be one of decoders only.

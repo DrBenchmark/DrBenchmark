@@ -435,8 +435,39 @@ def test_kinds_of_predictions_and_names_of_their_classes():
     assert tool.names_of_classes(test, tool.LABEL_SETS, [[1, 0], [0, 1], [0, 0]]) is None
 
 
+def test_answer_of_a_decoder_that_could_not_be_read_is_shown_as_no_answer():
+    """A decoder writes the name of a class, or letters: an example whose answer could not be read has no prediction, which is an error."""
+    from drbenchmark.tools.runs import show_prediction_errors as tool
+
+    assert tool.kind_of(["negation", "neutral"]) == tool.ANSWERS
+    assert tool.errors_of(tool.ANSWERS, ["negation", "neutral", "ab", "c"], ["negation", None, None, "c"], None) == [
+        ("negation", "negation", []), ("neutral", "(no answer)", [("neutral", "(no answer)")]), ("ab", "(no answer)", [("ab", "(no answer)")]), ("c", "c", [])]
+
+
 def show_prediction_errors(repository, elsewhere, *arguments):
     return run_tool("show-prediction-errors", repository, *arguments, "--offline", cwd=elsewhere)
+
+
+@pytest.mark.e2e
+@pytest.mark.parametrize("task_name", ["cas-cls", "frenchmedmcqa-mcqa"])
+def test_show_prediction_errors_of_a_decoder(task_name, repository, elsewhere, offline_datasets, synthetic_data, run_recipe, tiny_decoder):
+    """The predictions of the run of a decoder are shown as the ones of any run: the name of a class or letters, and the answers that were not read."""
+    task = Task(task_name)
+    run = run_recipe(task_name, tiny_decoder, "--architecture", "decoder")
+    predictions = run.result["predictions"]
+    test = synthetic.test_set(synthetic_data, task.recipe, task.subset)
+    completed = show_prediction_errors(repository, elsewhere, "--run", str(run.run_files[0]), "--max-examples", "0", "--max-confusions", "0")
+    assert completed.returncode == 0, completed.stderr[-3000:]
+    lines = completed.stdout.splitlines()
+    assert lines[:2] == [f"Run: {run.run_files[0]}", f"Task {task_name}, model {tiny_decoder}, seed 0"]
+    # The small decoder writes `A`: the first answer of a question, and the name of no class
+    predicted = [prediction or "(no answer)" for prediction in predictions["system_predictions"]]
+    assert set(predicted) == ({"a"} if task_name == "frenchmedmcqa-mcqa" else {"(no answer)"})
+    wrong = [(expected, given) for expected, given in zip(predictions["real_labels"], predicted) if expected != given]
+    assert lines[2] == f"{len(test)} examples of the test set, {len(wrong)} with an error"
+    shown = [line for line in lines if line.startswith("[")]
+    assert shown == [f"[{identifier}] expected: {expected} | predicted: {given}" for identifier, expected, given
+                     in zip(predictions["identifiers"], predictions["real_labels"], predicted) if expected != given]
 
 
 # One task for each kind of predictions that the recipes write: a label per word, a class, classes, a score, letters

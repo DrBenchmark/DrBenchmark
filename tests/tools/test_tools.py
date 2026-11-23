@@ -637,6 +637,26 @@ def test_runs_that_were_computed_before_a_run_had_a_method_are_averaged_with_the
     assert "        lora: 1 run(s)\n" in completed.stderr
 
 
+def test_runs_of_a_decoder_are_averaged_when_they_have_the_same_prompt(runs):
+    """A prompt is compared by what it has: its name and its file are not a difference, and another prompt is another way to evaluate."""
+    decoder = {"model": "some/writer", "architecture": "decoder", "method": "zero_shot", "epochs": None, "batch_size": None, "learning_rate": None,
+               "weight_decay": None, "max_position_embeddings": None, "train_ratio": None}
+    runs.write_run("first", scores=(0.5, 0.25), seed=0, prompt="default", prompt_file="recipes/morfitt/prompts/cls.yaml", prompt_digest="0123456789abcdef", **decoder)
+    runs.write_run("second", scores=(1.0, 0.75), seed=1, prompt="mine", prompt_file="/somewhere/else.yaml", prompt_digest="0123456789abcdef", **decoder)
+    completed = runs.collect_and_average_scores()
+    assert completed.returncode == 0, completed.stderr[-3000:]
+    assert {metric: sorted(values) for metric, values in runs.results()["some/writer"]["morfitt|cls|1.0"].items()} == {
+        "macro_f1": [0.5, 1.0], "weighted_f1": [0.25, 0.75]}
+    assert read_json(runs.reports / "overall_averaged_metrics.json") == {"some/writer": {"morfitt|cls|1.0": {"macro_f1": 0.75, "weighted_f1": 0.5}}}
+
+    runs.write_run("another_prompt", scores=(1.0, 1.0), seed=0, prompt="default", prompt_file="recipes/morfitt/prompts/cls.yaml", prompt_digest="fedcba9876543210", **decoder)
+    completed = runs.collect_and_average_scores()
+    assert completed.returncode == 1
+    assert ("some/writer | morfitt-cls | 1.0 of the training set\n    prompt_digest (what the prompt of a decoder has: its texts, and the number of tokens that the model "
+            "may generate)\n        0123456789abcdef: 2 run(s)\n") in completed.stderr
+    assert "        fedcba9876543210: 1 run(s)\n" in completed.stderr and "--ignore prompt_digest" in completed.stderr
+
+
 def test_tries_are_left_out_of_the_scores(runs):
     """A run that was given a number of examples: its scores are the ones of a few examples, not the ones of its task."""
     runs.write_run("whole", scores=(0.5, 0.5))

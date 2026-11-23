@@ -30,8 +30,10 @@ TOKENS = "tokens"
 CLASSES = "classes"
 # 0 or 1 for each class (multi-label classification)
 LABEL_SETS = "label sets"
-# the letters of the right answers (multiple-choice question answering)
+# the letters of the right answers (multiple-choice question answering), or the name of a class, as a decoder writes it
 ANSWERS = "answers"
+# What is shown as the prediction of an example that has none: the answer of a decoder that could not be read
+NO_ANSWER = "(no answer)"
 # a number (semantic textual similarity)
 SCORES = "scores"
 
@@ -181,7 +183,8 @@ def errors_of(kind, references, predictions, names):
             confusions += [("(none)", label) for label in predicted if label not in expected]
             described.append((", ".join(expected) or "(none)", ", ".join(predicted) or "(none)", confusions))
         elif kind == ANSWERS:
-            described.append((reference, prediction, [(reference, prediction)] if reference != prediction else []))
+            predicted = NO_ANSWER if prediction is None else prediction
+            described.append((reference, predicted, [(reference, predicted)] if reference != prediction else []))
         else:
             described.append((f"{reference:.2f}", f"{prediction:.2f}", abs(reference - prediction)))
     return described

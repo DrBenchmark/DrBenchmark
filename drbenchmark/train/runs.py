@@ -7,6 +7,7 @@ from glob import glob
 
 from .. import paths
 from ..metrics import registry
+from ..model.methods import WITHOUT_TRAINING
 from ..model.store import is_same, name_in_results
 from .run import written
 
@@ -102,7 +103,9 @@ def read_run(path):
 
     model_dir, missing = None, None
     if results.get("model_name") is None:
-        missing = "not kept (--keep_model false)"
+        # A run that trained nothing, as the one of a decoder that is only asked its answers, has no model of its own
+        method = hyperparameters.get("method")
+        missing = f"not trained ({method})" if method in WITHOUT_TRAINING else "not kept (--keep_model false)"
     else:
         # The run wrote the path from the directory of its results
         model_dir = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(path)), results["model_name"]))

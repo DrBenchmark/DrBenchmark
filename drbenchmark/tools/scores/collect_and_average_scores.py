@@ -42,10 +42,11 @@ except ModuleNotFoundError:
 # Hyper-parameters that the runs of a task do not have to share to be averaged: the seed is what
 # distinguishes them, and the others say where the files are, whether the model is kept, or name
 # the model and the task (the runs are averaged by model, task and proportion of the training set, which the runs
-# that were computed before `train_ratio` had its name wrote as `fewshot`).
+# that were computed before `train_ratio` had its name wrote as `fewshot`). The prompt of a decoder is compared by
+# what it has, `prompt_digest`: neither by its name nor by its file.
 NOT_COMPARED = {
     "seed", "config", "model", "model_name", "hub_model_name", "output_dir", "run_dir", "data_dir", "offline",
-    "task", "subset", "dataset", "train_ratio", "fewshot", "keep_model",
+    "task", "subset", "dataset", "train_ratio", "fewshot", "keep_model", "prompt", "prompt_file",
 }
 EFFECTIVE_BATCH_SIZE = "effective_batch_size"
 UPDATES_PER_EPOCH = "updates_per_epoch"
@@ -56,6 +57,7 @@ DESCRIPTIONS = {
     UPDATES_PER_EPOCH: "measured: updates of the weights during the training / epochs",
     CORPUS_FINGERPRINT: "the examples of the corpus that the run read",
     MODEL_REVISION: "the commit, on the HuggingFace Hub, of the model that the run fine-tuned",
+    "prompt_digest": "what the prompt of a decoder has: its texts, and the number of tokens that the model may generate",
 }
 # What a run was computed on, among its hyper-parameters. The first scripts did not write it: they gave a run every GPU of the machine
 DEVICES = "devices"

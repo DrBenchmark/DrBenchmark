@@ -10,7 +10,7 @@ import pytest
 
 import conftest
 import synthetic
-from helpers import ALL_TASKS, RECIPES, Task, close, load_module, run_command
+from helpers import ALL_TASKS, RECIPES, Task, close, load_module, read_json, run_command
 
 from drbenchmark.model.decoders import prompts
 
@@ -202,3 +202,14 @@ def test_prompt_that_names_what_the_task_does_not_give_stops_the_run(run_recipe,
     assert run.log.strip().splitlines()[-1] == (
         f"{file}, prompt `leak`: 'correct_answers' is undefined. The template is given `question`, `answer_a`, `answer_b`, `answer_c`, `answer_d`, `answer_e`, `labels`: "
         "the columns that the task gives to read, and the names of its classes.")
+
+
+def test_results_of_a_decoder_are_read_as_the_ones_of_a_run(run_recipe, tiny_decoder):
+    """What reads the runs reads the one of a decoder: it has no model of its own, since it trained nothing, and no score of a validation set."""
+    from drbenchmark.train import runs
+
+    run = run_recipe("frenchmedmcqa-mcqa", tiny_decoder, *DECODER)
+    read = runs.read_run(str(run.run_files[0]))
+    assert (read.task, read.model, read.seed, read.train_ratio) == ("frenchmedmcqa-mcqa", str(tiny_decoder), 0, 1.0)
+    assert (read.model_dir, read.missing, read.validation, read.validation_metric, read.limits) == (None, "not trained (zero_shot)", None, None, {})
+    assert read.metrics == read_json(run.run_files[0])["metrics"] and runs.best_run([read]) is None
