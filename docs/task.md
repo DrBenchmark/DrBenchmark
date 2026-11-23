@@ -12,20 +12,21 @@ A task of the benchmark is a Python script and a YAML file in the recipe of its 
 
 - **A task is named `<recipe>-<task>`**: `cas-pos`, `quaero-ner_medline`. The name says its kind: `pos` and `ner` label words, `cls` gives a class or several labels, `regr` a similarity score, `mcqa` the answers of a question.
 - **A script only states what is specific to its task**, in a line `TASK = ...`: the dataset, the columns, the text that the model reads. The code that trains and evaluates is in the package, with one module for each kind of task.
+- **A task says what does not depend on the model**: its dataset, what an example gives to read, what should be predicted for it, and the scores of predictions. What a model does for a task depends on its architecture: for an encoder, BERT and the models that were built after it, it is in [drbenchmark/model/encoders/](../drbenchmark/model/encoders/), with one module for each kind of task too.
 - **The same script trains and predicts**: the command that predicts loads it, and builds what the model reads with the same function.
 
-| Kind of task                         | Module of [drbenchmark/task/](../drbenchmark/task/)   |
-|:-------------------------------------|:------------------------------------------------------|
-| A label for each word (POS, NER)     | `token_classification`                                |
-| One class for a text                 | `sequence_classification`                             |
-| Several labels for a text            | `multi_label_classification`                          |
-| A similarity score for two sentences | `regression`                                          |
-| The right answers of a question      | `multiple_choice`                                     |
+| Kind of task                         | Module of [drbenchmark/task/](../drbenchmark/task/)   | What an encoder does for it, in [drbenchmark/model/encoders/](../drbenchmark/model/encoders/) |
+|:-------------------------------------|:------------------------------------------------------|:-------------------------------------------------|
+| A label for each word (POS, NER)     | `token_classification`                                | `token_classification`                           |
+| One class for a text                 | `sequence_classification`                             | `sequence_classification`                        |
+| Several labels for a text            | `multi_label_classification`                          | `multi_label_classification`                     |
+| A similarity score for two sentences | `regression`                                          | `regression`                                     |
+| The right answers of a question      | `multiple_choice`                                     | `sequence_classification`: a class is a set of answers |
 
 **The words of a sentence are split as in the sentence.** A task that labels words gives the words of a sentence to the tokenizer, which says the word of each sub-token. Most tokenizers split a word that is given alone as they split it in a text. A byte-level one, as the ones of ModernBERT and of EuroBERT, writes the space that is before a word in the first sub-token of this word, `Ġpatient`, and splits `patient` alone otherwise: each word but the first one is given with its space, and the sub-tokens are the ones of the sentence that the words make. The tokenizer of FlauBERT does not say the word of a sub-token: it is given the words one by one.
 
 **Several texts are given as one.** The tasks that give a model several texts, the two sentences of CLISTER and of DEFT-2020 and a question with its answers or its candidates (FrenchMedMCQA, MediQAl, MedExpQA, FrBMedQA), write them in one text with the special tokens of the tokenizer: the one that begins a text, the one between two texts and the one that ends a text, `<s> ... </s> ... </s>` for CamemBERT. A tokenizer that has neither `[CLS]` nor `[SEP]`, as the one of EuroBERT, gives the tokens that begin and end its texts in their place. A tokenizer that has no token to end a text has the word `None` at the end of these texts, as in the runs of the paper. The tokenizers of FlauBERT, PubMedBERT and DrBERT-CP are such tokenizers, and, among the models that were added since, the ones of ModernBERT, ModernBERT-BIO and BioClinical-ModernBERT.
 
-`base` has what a task is for the package (`Task`): how an example is given to a model (`encode`), how its output is read (`decode`), what a model should predict for an annotated example (`reference`), and its scores (`metrics`).
+`base` has what a task is for the package (`Task`): what a model should predict for an annotated example (`reference`) and its scores (`metrics`), then what an encoder does for it, which are the functions of the module that the task names (`Task.encoder`) unless the task has its own: how an example is given to the model (`encode`), how its output is read (`decode`), and its fine-tuning (`train`).
 
 [adding_a_task.md](./adding_a_task.md) adds a task in seven steps, from a template recipe. The scores of each kind of task are in [metrics.md](./metrics.md).

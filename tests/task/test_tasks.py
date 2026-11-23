@@ -5,8 +5,6 @@ model reads for an example is built by the task, in one place: these tests give 
 to the tasks, without any training.
 """
 
-import sys
-
 import pytest
 
 import conftest
@@ -42,8 +40,10 @@ def bert_tokenizer(tiny_bert):
 
 @pytest.fixture(scope="module")
 def token_classification():
-    """The module of the tasks that label words, as their scripts import it."""
-    return sys.modules[type(task_of("cas-pos")).__module__]
+    """The module that has what an encoder does for the tasks that label words: the one that such a task names."""
+    from drbenchmark.model import encoders
+
+    return encoders.of(task_of("cas-pos"))
 
 
 @pytest.mark.parametrize("task", ALL_TASKS, ids=task_ids)

@@ -317,8 +317,12 @@ def test_script_of_a_task_says_the_library(tmp_path):
 
 def test_scores_of_a_file_say_the_library(tmp_path):
     (tmp_path / "words.conll").write_text("Le DET\n\n")
-    done = without(["transformers"], "drbenchmark.metrics.cli", "--task", "cas-pos", "--predictions", tmp_path / "words.conll", "--references", tmp_path / "words.conll")
-    assert (done.returncode, done.stdout, done.stderr) == (1, "", message("transformers") + "\n")
+    scored = ("drbenchmark.metrics.cli", "--task", "cas-pos", "--predictions", tmp_path / "words.conll", "--references", tmp_path / "words.conll")
+    done = without(["seqeval"], *scored)
+    assert (done.returncode, done.stdout, done.stderr) == (1, "", message("seqeval") + "\n")
+    # No model is needed to score a file: a task is read without the library that loads the models, which may not be installed
+    done = without(["transformers"], *scored)
+    assert done.returncode == 0 and done.stdout.startswith(f"1 examples of {tmp_path / 'words.conll'}\n")
 
 
 def test_tool_says_the_library(tmp_path):

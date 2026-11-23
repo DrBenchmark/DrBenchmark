@@ -4,7 +4,7 @@
 #            2023 Mickael Rouvier (Avignon University - LIA)
 # Apache 2.0
 
-"""Fine-tuning for the questions whose answers are chosen among the ones that they give: one class per question, the set of its right answers."""
+"""The questions whose answers are chosen among the ones that they give: one class per question, the set of its right answers."""
 
 import itertools
 
@@ -47,10 +47,12 @@ def validation_of_questions(task, labels):
     run computes on the test set. The model that is kept is still chosen by the accuracy of the
     classes, which is the exact match ratio.
     """
+    from ..model.encoders import sequence_classification as encoder
+
     def compute_metrics(pred):
         expected = [labels[index] for index in pred.label_ids]
         predicted = [labels[index] for index in pred.predictions.argmax(-1)]
-        return {**task.metrics(expected, predicted, labels), **sequence_classification.compute_metrics(pred)}
+        return {**task.metrics(expected, predicted, labels), **encoder.compute_metrics(pred)}
 
     return compute_metrics
 

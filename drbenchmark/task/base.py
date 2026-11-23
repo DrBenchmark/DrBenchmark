@@ -1,5 +1,10 @@
 """What a task is: the script of its recipe creates one, to train a model and to predict with it.
 
+A task says what does not depend on the model: its dataset, what an example gives to read, what
+should be predicted for it, and the scores of predictions. What an encoder does for a task of its
+kind is in `drbenchmark.model.encoders`, which the task names: `encode`, `decode` and `train` are
+the functions of the module of its kind, unless the task has its own.
+
 This module does not load the libraries that train.
 """
 
@@ -21,8 +26,8 @@ class Task:
 
     #: Name of the kind of task
     kind = None
-    #: Class of `transformers` that loads a model of the task
-    model_class = None
+    #: The module of `drbenchmark.model.encoders` that has what an encoder does for a task of this kind
+    encoder = None
     #: The columns of an example that the model reads, in their order: {column: "text" or "words"}
     inputs = {}
     #: The column of an annotated example that has what the model should predict
@@ -34,20 +39,33 @@ class Task:
     #: The names of the classes, for a task whose classes are not the ones of a column of its dataset
     labels = None
 
+    @property
+    def model_class(self):
+        """Class of `transformers` that loads a model which was fine-tuned for the task."""
+        return self._encoder().MODEL_CLASS
+
+    def _encoder(self):
+        """The module that has what an encoder does for the task: it loads the libraries that train."""
+        if self.encoder is None:
+            raise NotImplementedError(f"{type(self).__name__} does not name what an encoder does for it: `encoder`, a module of `drbenchmark.model.encoders`")
+        from ..model import encoders
+
+        return encoders.of(self)
+
     def train(self):
         """Fine-tune a model, evaluate it on the test set and write the results of the run."""
-        raise NotImplementedError
+        self._encoder().fine_tune(self)
 
-    def encode(self, example, tokenizer, max_length, model_name):
+    def encode(self, example, tokenizer, max_length, model_name=None):
         """What is given to the model for an example: its arguments in `inputs`, and what `decode` needs.
 
         `model_name` is the name of the model that is fine-tuned, as `model_of` gives it.
         """
-        raise NotImplementedError
+        return self._encoder().encode(self, example, tokenizer, max_length, model_name)
 
     def decode(self, logits, encoded, labels):
         """The prediction for an example, from the output of the model for what `encode` returned."""
-        raise NotImplementedError
+        return self._encoder().decode(self, logits, encoded, labels)
 
     def reference(self, example, labels, features=None):
         """What a model should predict for an annotated example, in the form of a prediction.

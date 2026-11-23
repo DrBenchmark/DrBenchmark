@@ -90,7 +90,7 @@ def test_recipe_with_a_modernbert(task_name, run_recipe, tiny_modernbert):
     predictions = run.result["predictions"]
     assert len(predictions["system_predictions"]) == synthetic.SPLIT_SIZES["test"]
     if task_name == "cas-pos":
-        from drbenchmark.task import token_classification
+        from drbenchmark.model.encoders import token_classification
 
         for reference, prediction in zip(predictions["real_labels"], predictions["system_predictions"]):
             assert len(reference) == len(prediction)

@@ -4,7 +4,7 @@ The number of tokens per word of every example of the test sets is written in
 `reports/tokens.json`. Its averages are printed as the rows of a LaTeX table.
 
 The words are split as the tasks that label words give them to the tokenizer: as in the sentence
-that they make, see `drbenchmark.task.token_classification`.
+that they make, see `drbenchmark.model.encoders.token_classification`.
 """
 
 import os
@@ -14,9 +14,9 @@ import argparse
 from transformers import AutoTokenizer
 
 from ...corpus.store import load_for_tool
+from ...model.encoders.token_classification import reads_the_space_before_a_word, with_their_spaces
 from ...model.store import local_model, models_to_evaluate, short_name
 from ...task.base import tokens_of_a_text
-from ...task.token_classification import reads_the_space_before_a_word, with_their_spaces
 from ... import paths
 
 # The datasets: "model" is their name on the HuggingFace Hub

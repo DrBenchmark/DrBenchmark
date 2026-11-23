@@ -86,7 +86,7 @@ The best model is saved with the names of its classes, with a description (`drbe
 
 ## The script of a task
 
-The Python script of a task only states what is specific to the task, in a line `TASK = ...`, and trains a model when it is started (`TASK.train()`). The rest is in [drbenchmark/task/](../drbenchmark/task/), which has one module for each kind of task: `token_classification`, `sequence_classification`, `multi_label_classification` and `regression`.
+The Python script of a task only states what is specific to the task, in a line `TASK = ...`, and trains a model when it is started (`TASK.train()`). The rest is in the package, which has one module for each kind of task, `token_classification`, `sequence_classification`, `multi_label_classification` and `regression`: [drbenchmark/task/](../drbenchmark/task/) for what a task is, and [drbenchmark/model/encoders/](../drbenchmark/model/encoders/) for what fine-tunes an encoder for it.
 
 ```python
 def build_text(e, tokenizer):
