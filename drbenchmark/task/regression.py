@@ -23,6 +23,7 @@ class Task(base.Task):
 
     kind = "semantic textual similarity"
     encoder = "regression"
+    decoder = "regression"
 
     def __init__(self, dataset, text_columns, label_column):
         self.dataset = dataset
@@ -37,5 +38,6 @@ class Task(base.Task):
     def metrics(self, references, predictions, labels, identifiers=None):
         if identifiers is None:
             identifiers = range(len(references))
-        # The numbers of a run have 32 bits: its scores are computed with them
-        return similarity.scores(list(identifiers), np.asarray(references, dtype=np.float32), np.asarray(predictions, dtype=np.float32))
+        # The numbers of a run have 32 bits: its scores are computed with them. An example that has no prediction has no number
+        predicted = [np.nan if prediction is None else prediction for prediction in predictions]
+        return similarity.scores(list(identifiers), np.asarray(references, dtype=np.float32), np.asarray(predicted, dtype=np.float32))

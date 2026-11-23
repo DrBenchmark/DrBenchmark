@@ -26,12 +26,17 @@ class Task(base.Task):
 
     kind = "multi-label classification"
     encoder = "multi_label_classification"
+    decoder = "multi_label_classification"
     reference_column = "specialities"
 
     def __init__(self, dataset, text_column):
         self.dataset = dataset
         self.text_column = text_column
         self.inputs = {text_column: "text"}
+
+    def label_names(self, dataset):
+        """Names of the classes: the outputs of the model, in their order."""
+        return dataset["train"].features["specialities"].feature.names
 
     def reference(self, example, labels, features=None):
         specialities = example.get("specialities")
@@ -44,6 +49,7 @@ class Task(base.Task):
 
     def metrics(self, references, predictions, labels, identifiers=None):
         def vectors(examples):
-            return np.array([[float(label in example) for label in labels] for example in examples])
+            # An example that has no prediction is given no class
+            return np.array([[float(label in (example or ())) for label in labels] for example in examples])
 
         return multi_label.scores(vectors(references), vectors(predictions))

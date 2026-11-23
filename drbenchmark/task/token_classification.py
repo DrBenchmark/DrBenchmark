@@ -22,6 +22,7 @@ class Task(base.Task):
 
     kind = "token classification"
     encoder = "token_classification"
+    decoder = "token_classification"
     inputs = {"tokens": "words"}
     word_labels = True
 
@@ -31,9 +32,15 @@ class Task(base.Task):
         self.reference_column = tag_column
         self.metric_for_best_model = metric_for_best_model
 
+    def label_names(self, dataset):
+        """Names of the labels of the words: the outputs of the model, in their order."""
+        return base.class_names(dataset["train"].features, self.tag_column)
+
     def reference(self, example, labels, features=None):
         names = base.class_names(features, self.tag_column) or labels
         return [base.name_of(tag, names) for tag in example[self.tag_column]]
 
     def metrics(self, references, predictions, labels, identifiers=None):
-        return seqeval.scores(references, predictions)
+        # A sentence that has no prediction has no entity: each of its words is outside of everything
+        predicted = [["O"] * len(reference) if prediction is None else prediction for reference, prediction in zip(references, predictions)]
+        return seqeval.scores(references, predicted)

@@ -5,6 +5,9 @@ import logging
 from scipy import stats
 from sklearn.metrics import root_mean_squared_error
 
+# The lowest and the highest similarity scores
+LOWEST, HIGHEST = 0, 5
+
 
 def validation(labels, predictions):
     """The score that a training computes on the validation set: the root of the mean squared error."""
@@ -28,7 +31,9 @@ def edrm(ref, systm):
             else:
                 dmax = abs(maxVal - systm[id])
         else:
-            logging.info(f"{id} not in system answers!!!")
+            if id not in systm or systm[id] == systm[id]:
+                # An example that has no prediction is counted by what read the answers: it is not said once more
+                logging.info(f"{id} not in system answers!!!")
             d = maxVal
             dmax = maxVal
         dsum += 1 - d / dmax
@@ -48,13 +53,23 @@ def spearman_correlation(ref, systm):
         return ["error", "error"]
 
 
+def farthest(reference):
+    """The score that is the farthest from the one of an example: the lowest or the highest one."""
+    return HIGHEST if reference - LOWEST < HIGHEST - reference else LOWEST
+
+
 def scores(identifiers, references, predictions):
-    """The scores of a run, from the similarity scores of the examples and their identifiers."""
+    """The scores of a run, from the similarity scores of the examples and their identifiers.
+
+    An example that has no prediction, whose score is not a number, is as wrong as an example can
+    be: the EDRM counts it as an example without an answer, and the correlation is computed with
+    the score that is the farthest from its reference.
+    """
     predictions = {id: p for id, p in zip(identifiers, predictions)}
     labels = {id: p for id, p in zip(identifiers, references)}
 
     value = edrm(labels, predictions)
-    coeff, p = spearman_correlation(labels, predictions)
+    coeff, p = spearman_correlation(labels, {id: farthest(labels[id]) if p != p else p for id, p in predictions.items()})
 
     return {
         "EDRM": float(value),

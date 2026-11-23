@@ -49,9 +49,7 @@ def test_what_cannot_be_trained_is_said():
     # A method that is not one of the architecture of the model
     with pytest.raises(ValueError, match="`zero_shot` is not a method of a/model, which is an encoder: the methods of an encoder are full_finetuning."):
         train("cas-pos", "a/model", method="zero_shot")
-    # A decoder is asked a prompt of its task: a task that has none, and a prompt that the task does not have, are refused before the run is started
-    with pytest.raises(ValueError, match="^A decoder has no prompt for this task: .*recipes/cas/prompts/pos.yaml is not there. "):
-        train("cas-pos", "a/model", architecture="decoder")
+    # A decoder is asked a prompt of its task: a prompt that the task does not have is refused before the run is started
     with pytest.raises(ValueError, match="^`another` is neither a prompt of .*recipes/cas/prompts/cls.yaml, which has `default`, nor a file of prompts.$"):
         train("cas-cls", "a/model", architecture="decoder", prompt="another")
     with pytest.raises(ValueError, match="^`--prompt default`: a prompt is what a decoder is asked, and a/model is an encoder.$"):

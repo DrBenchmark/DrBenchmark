@@ -152,6 +152,57 @@ def test_example_without_a_prediction_is_wrong_for_its_class_and_is_no_class():
     assert nothing["accuracy"] == 0.0 and nothing["macro avg"]["f1-score"] == 0.0 and nothing["weighted avg"]["f1-score"] == 0.0
 
 
+def test_example_without_a_prediction_has_none_of_several_classes():
+    """A task that gives several labels to an example: the one that has no prediction is given no class, and misses each of its own."""
+    from drbenchmark.task import multi_label_classification
+
+    task = multi_label_classification.Task(dataset="Some/Dataset", text_column="abstract")
+    labels = ["microbiology", "etiology", "virology"]
+    references = [["microbiology"], ["etiology", "virology"], ["virology"]]
+    without = task.metrics(references, [["microbiology"], None, ["virology"]], labels)
+    assert without == task.metrics(references, [["microbiology"], [], ["virology"]], labels)
+    assert without["accuracy"] == pytest.approx(2 / 3) and without["1"]["recall"] == 0.0 and without["2"]["recall"] == 0.5
+
+
+def test_sentence_without_a_prediction_has_no_entity():
+    """A task that gives a label to each word: each word of a sentence that has no prediction is outside of everything."""
+    from drbenchmark.task import token_classification
+
+    task = token_classification.Task(dataset="Some/Dataset")
+    labels = ["O", "B-DISO", "I-DISO"]
+    without = task.metrics(GOLD, [PREDICTED[0], None], labels)
+    assert without == task.metrics(GOLD, [PREDICTED[0], ["O", "O"]], labels)
+    assert without["LIVB"]["recall"] == 0.0 and without["overall_accuracy"] == pytest.approx(3 / 5)
+    assert task.metrics(GOLD, [None, None], labels)["overall_f1"] == 0.0
+
+
+def test_pair_without_a_prediction_is_as_wrong_as_a_pair_can_be(caplog):
+    """A similarity score: the EDRM counts the pair as one without an answer, and the correlation has the score that is the farthest from its own."""
+    from drbenchmark.metrics import similarity
+    from drbenchmark.task import regression
+
+    task = regression.Task(dataset="Some/Dataset", text_columns=("text_1", "text_2"), label_column="label")
+    references, predictions = [0.0, 1.0, 4.0, 5.0, 2.0], [0.0, 1.5, None, 4.0, None]
+    with caplog.at_level("INFO"):
+        without = task.metrics(references, predictions, None, ["a", "b", "c", "d", "e"])
+    # Nothing is said of these pairs: what read the answers counted them
+    assert "not in system answers" not in caplog.text
+    # Each of the three other pairs has what it has in a run where every pair has a score, and the two pairs without one have nothing
+    with_them = similarity.edrm({"a": 0.0, "b": 1.0, "d": 5.0}, {"a": 0.0, "b": 1.5, "d": 4.0})
+    assert without["EDRM"] == pytest.approx(with_them * 3 / 5)
+    farthest = task.metrics(references, [0.0, 1.5, 0.0, 4.0, 5.0], None, ["a", "b", "c", "d", "e"])
+    assert without["spearman_correlation_coef"] == pytest.approx(farthest["spearman_correlation_coef"])
+    assert (similarity.farthest(0.0), similarity.farthest(2.4), similarity.farthest(2.5), similarity.farthest(2.6), similarity.farthest(5.0)) == (5, 5, 0, 0, 0)
+    assert (similarity.LOWEST, similarity.HIGHEST) == (0, 5)
+    # A score that is not one is still said, as before
+    with caplog.at_level("INFO"):
+        task.metrics(references, [0.0, 1.5, 7.0, 4.0, 2.0], None, ["a", "b", "c", "d", "e"])
+    assert "c not in system answers!!!" in caplog.text
+    # And the scores of a run where every pair has a score are what they were
+    assert task.metrics(references, [0.0, 1.5, 3.0, 4.0, 2.5], None, ["a", "b", "c", "d", "e"]) == similarity.scores(
+        ["a", "b", "c", "d", "e"], np.asarray(references, dtype=np.float32), np.asarray([0.0, 1.5, 3.0, 4.0, 2.5], dtype=np.float32))
+
+
 def test_scores_of_predictions_that_all_have_a_class_do_not_change():
     """What a classification computed before an example could have no prediction: the report of the library, as it is."""
     from sklearn.metrics import classification_report

@@ -1,0 +1,12 @@
+# The prompts of the task for a decoder, each under its name: `--prompt <name>` chooses one, and the first one is the
+# prompt of a run that names none. `user` is what the model is asked for an example: a template, which is given the
+# columns that the task gives to read. See docs/decoders.md.
+default:
+  system: |-
+    Tu es un assistant spécialisé dans l'analyse de textes médicaux en français.
+  user: |-
+    Phrase 1 : {{ text_1 }}
+    Phrase 2 : {{ text_2 }}
+
+    À quel point ces deux phrases ont-elles le même sens ? Donne une note de 0 (aucun rapport) à 5 (même sens).
+    Réponds uniquement par la note, sans explication.

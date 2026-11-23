@@ -1094,14 +1094,19 @@ def test_architecture_of_a_model_that_the_file_does_not_have_is_given(parse, mod
         parse("cas-cls", "--seed", "1", "--architecture", "seq2seq", model="another/model")
 
 
-def test_decoder_is_refused_a_task_that_has_no_prompt(parse, models_file):
-    """A decoder is asked something for each example: a task without prompts is refused when the arguments are read, before anything is loaded."""
-    for options in ((), ("--prompt", "default"), ("--method", "zero_shot")):
+def test_decoder_is_refused_a_task_that_has_no_prompt(parse, models_file, stores, tmp_path):
+    """A decoder is asked something for each example: a task without prompts, as one of a recipe of one's own, is refused when the arguments are read, before anything is loaded."""
+    (tmp_path / "yaml").mkdir()
+    config = tmp_path / "yaml" / "pos.yaml"
+    config.write_text(Task("cas-pos").config_path.read_text())
+    for options in ((), ("--prompt", "default"), ("--method", "zero_shot"), ("--method", "lora")):
         with pytest.raises(script_arguments.Refused) as error:
-            parse("cas-pos", "--seed", "1", *options, model="Writer")
+            script_arguments.read_arguments([f"--config={config}", "--seed", "1", "--model_name", "Writer", *options])
         assert str(error.value) == (
-            f"A decoder has no prompt for this task: {RECIPES / 'cas' / 'prompts' / 'pos.yaml'} is not there. The prompts of a task are written in this "
+            f"A decoder has no prompt for this task: {tmp_path / 'prompts' / 'pos.yaml'} is not there. The prompts of a task are written in this "
             "file, which gives each of them a name, then its texts, `user` and `system`.")
+    # An encoder needs none
+    assert script_arguments.read_arguments([f"--config={config}", "--seed", "1", "--model_name", "Reader"])["method"] == "full_finetuning"
     with pytest.raises(script_arguments.Refused) as error:
         parse("cas-cls", "--seed", "1", "--prompt", "another", model="Writer")
     assert str(error.value) == f"`another` is neither a prompt of {RECIPES / 'cas' / 'prompts' / 'cls.yaml'}, which has `default`, nor a file of prompts."

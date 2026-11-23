@@ -23,7 +23,7 @@ def plain(text):
 
 
 def named(text, names):
-    """The classes that a text names: the ones whose name is written in it as words, and not inside the name of another class that is."""
+    """The classes that a text names, in the order it names them: the ones whose name is written in it as words, and not inside the name of another class that is."""
     found = []
     for name, label in names.items():
         for match in re.finditer(rf"(?<!\w){re.escape(name)}(?!\w)", text):
@@ -32,10 +32,10 @@ def named(text, names):
         (start, end, label) for start, end, label in found
         if any(other_start <= start and end <= other_end and (other_start, other_end) != (start, end) for other_start, other_end, _ in found)
     }
-    return {label for start, end, label in found if (start, end, label) not in inside}
+    return list(dict.fromkeys(label for start, end, label in sorted(found) if (start, end, label) not in inside))
 
 
-def read(task, answer, labels):
+def read(task, answer, labels, example=None):
     """The prediction that an answer gives: the name of the class that it names. None when it names none, or several.
 
     The first line of the answer is read first: what follows it is often an explanation, which
@@ -56,7 +56,7 @@ def read(task, answer, labels):
     for text in dict.fromkeys((lines[0], " ".join(lines))):
         classes = named(text, names)
         if len(classes) == 1:
-            return classes.pop()
+            return classes[0]
         if classes:
             return None
     # The beginning of the name of one class, up to the end of a word

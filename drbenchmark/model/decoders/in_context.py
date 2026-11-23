@@ -18,7 +18,7 @@ import sys
 
 from tqdm.auto import tqdm
 
-from . import generation, of, prompts
+from . import generation, in_results, max_new_tokens, of, prompts, same, values
 from ...train import display, trainer as training
 
 # Where no progress bar is drawn, in the log of a job, the number of the example is written every so many examples
@@ -46,8 +46,8 @@ def answer_of(task, prompt, written, example, labels, features):
     model would be shown, or taught, answers that the run does not read in its own.
     """
     reference = task.reference(example, labels, features)
-    answer = prompts.rendered(prompt, written, {**prompts.values_of(task, example, labels), "reference": reference})
-    if of(task).read(task, answer, labels) != reference:
+    answer = prompts.rendered(prompt, written, {**prompts.values_of(task, example, labels), "reference": reference, **values(task, example, reference)})
+    if not same(task, of(task).read(task, answer, labels, example), reference):
         sys.exit(
             f"{prompt.file}, prompt `{prompt.name}`: the answer of the example {example[task.id_column]} of the training set is written {answer!r}, "
             f"which is not read as {reference!r}. `reference` is how the answer of an example is written for the model.")
@@ -85,7 +85,7 @@ def answers_of(model, tokenizer, prompt, task, examples, labels, shown=()):
     for number, example in enumerate(examples, start=1):
         asked = prompts.rendered(prompt, template, prompts.values_of(task, example, labels))
         text, add_special_tokens = generation.text_of(tokenizer, asked, prompt.system, prompt.answer, before)
-        answers.append(generation.answer_to(model, tokenizer, text, add_special_tokens, prompt.max_new_tokens))
+        answers.append(generation.answer_to(model, tokenizer, text, add_special_tokens, max_new_tokens(task, prompt, example)))
         bar.update(1)
         if bar.disable and number % EXAMPLES == 0 and number < len(examples):
             display.write(f"        example {number} of {len(examples)}")
@@ -93,13 +93,16 @@ def answers_of(model, tokenizer, prompt, task, examples, labels, shown=()):
     return answers
 
 
-def predictions_of(task, answers, labels):
+def predictions_of(task, answers, labels, examples=None):
     """The prediction that each answer gives, as the kind of the task reads it: None for an example that has no answer, and for an answer that cannot be read.
 
-    What a model wrote as its thoughts, before its answer, is not read.
+    What a model wrote as its thoughts, before its answer, is not read. `examples` are the examples
+    that the answers are the ones of: a kind may read an answer with its example, as the labels of
+    the words of a sentence.
     """
     kind = of(task)
-    return [None if answer is None else kind.read(task, generation.without_thoughts(answer), labels) for answer in answers]
+    examples = [None] * len(answers) if examples is None else examples
+    return [None if answer is None else kind.read(task, generation.without_thoughts(answer), labels, example) for answer, example in zip(answers, examples)]
 
 
 def answer(task, args=None):
@@ -147,7 +150,7 @@ def write_answers(run, task, model, tokenizer, prompt, test, labels, shown=(), *
         sys.exit(str(error))
 
     references = [task.reference(example, labels, test.features) for example in test]
-    predictions = predictions_of(task, answers, labels)
+    predictions = predictions_of(task, answers, labels, test)
     too_long = sum(answer is None for answer in answers)
     unread = sum(prediction is None for prediction in predictions)
     if too_long:
@@ -159,8 +162,8 @@ def write_answers(run, task, model, tokenizer, prompt, test, labels, shown=(), *
         run,
         metrics=task.metrics(references, predictions, labels),
         identifiers=list(test[task.id_column]),
-        real_labels=references,
-        system_predictions=predictions,
+        real_labels=[in_results(task, reference, labels) for reference in references],
+        system_predictions=[in_results(task, prediction, labels) for prediction in predictions],
         loaded=model,
         answers={"texts": answers, "unread": unread, "too_long": too_long},
         prompt={**prompt.described(), "chat_template": tokenizer.chat_template is not None},

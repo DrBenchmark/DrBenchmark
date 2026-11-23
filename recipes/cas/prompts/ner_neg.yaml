@@ -1,0 +1,16 @@
+# The prompts of the task for a decoder, each under its name: `--prompt <name>` chooses one, and the first one is the
+# prompt of a run that names none. `user` is what the model is asked for an example: a template, which is given the
+# columns that the task gives to read, here the words of a sentence, `tokens`, and the names of the labels, `labels`.
+# The model answers with one word on each line, followed by its label. See docs/decoders.md.
+default:
+  system: |-
+    Tu es un assistant spécialisé dans l'annotation de textes médicaux en français.
+  user: |-
+    Voici les mots d'une phrase, un par ligne :
+    {% for word in tokens %}
+    {{ word }}
+    {% endfor %}
+
+    Repère la portée des négations de cette phrase, c'est-à-dire les mots sur lesquels une négation porte, et donne une étiquette à chacun de ses mots : une étiquette qui commence par `B_` pour le premier mot de ce qu'elle marque, par `I_` pour ses mots suivants, et `O` pour les autres mots.
+    Les étiquettes possibles : {{ labels | join(', ') }}.
+    Réponds en recopiant chaque mot sur une ligne, suivi d'une espace et de son étiquette, sans rien d'autre.

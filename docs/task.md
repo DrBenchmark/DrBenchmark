@@ -15,13 +15,13 @@ A task of the benchmark is a Python script and a YAML file in the recipe of its 
 - **A task says what does not depend on the model**: its dataset, what an example gives to read, what should be predicted for it, and the scores of predictions. What a model does for a task depends on its architecture: for an encoder, BERT and the models that were built after it, it is in [drbenchmark/model/encoders/](../drbenchmark/model/encoders/), with one module for each kind of task too. For a decoder, a model that generates a text, it is in [drbenchmark/model/decoders/](../drbenchmark/model/decoders/), and the task has prompts in its recipe: see [decoders.md](./decoders.md).
 - **The same script trains and predicts**: the command that predicts loads it, and builds what the model reads with the same function.
 
-| Kind of task                         | Module of [drbenchmark/task/](../drbenchmark/task/)   | What an encoder does for it, in [drbenchmark/model/encoders/](../drbenchmark/model/encoders/) |
-|:-------------------------------------|:------------------------------------------------------|:-------------------------------------------------|
-| A label for each word (POS, NER)     | `token_classification`                                | `token_classification`                           |
-| One class for a text                 | `sequence_classification`                             | `sequence_classification`                        |
-| Several labels for a text            | `multi_label_classification`                          | `multi_label_classification`                     |
-| A similarity score for two sentences | `regression`                                          | `regression`                                     |
-| The right answers of a question      | `multiple_choice`                                     | `sequence_classification`: a class is a set of answers |
+| Kind of task                         | Module of [drbenchmark/task/](../drbenchmark/task/)   | What an encoder does for it, in [drbenchmark/model/encoders/](../drbenchmark/model/encoders/) | What a decoder answers, in [drbenchmark/model/decoders/](../drbenchmark/model/decoders/) |
+|:-------------------------------------|:------------------------------------------------------|:-------------------------------------------------|:-------------------------------------------------|
+| A label for each word (POS, NER)     | `token_classification`                                | `token_classification`                           | `token_classification`: each word with its label |
+| One class for a text                 | `sequence_classification`                             | `sequence_classification`                        | `sequence_classification`: the name of the class |
+| Several labels for a text            | `multi_label_classification`                          | `multi_label_classification`                     | `multi_label_classification`: the names of the classes |
+| A similarity score for two sentences | `regression`                                          | `regression`                                     | `regression`: a score                            |
+| The right answers of a question      | `multiple_choice`                                     | `sequence_classification`: a class is a set of answers | `multiple_choice`: the letters of the answers |
 
 **The words of a sentence are split as in the sentence.** A task that labels words gives the words of a sentence to the tokenizer, which says the word of each sub-token. Most tokenizers split a word that is given alone as they split it in a text. A byte-level one, as the ones of ModernBERT and of EuroBERT, writes the space that is before a word in the first sub-token of this word, `Ġpatient`, and splits `patient` alone otherwise: each word but the first one is given with its space, and the sub-tokens are the ones of the sentence that the words make. The tokenizer of FlauBERT does not say the word of a sub-token: it is given the words one by one.
 

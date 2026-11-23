@@ -12,6 +12,7 @@ import conftest
 import synthetic
 from helpers import ALL_TASKS, RECIPES, Task, close, load_module, read_json, run_command
 
+from drbenchmark.model import decoders
 from drbenchmark.model.decoders import prompts
 
 pytestmark = pytest.mark.e2e
@@ -77,16 +78,21 @@ def test_decoder_answers_a_task(task, run_recipe, tiny_decoder, synthetic_data):
     assert result["prompt"]["file"] == hyperparameters["prompt_file"] == f"recipes/{task.recipe}/prompts/{task.config_path.name}"
     assert hyperparameters["config"] == f"recipes/{task.recipe}/yaml/{task.config_path.name}"
 
-    # What the model wrote for each example, as it wrote it: the same token, as many times as it may generate
+    # What the model wrote for each example, as it wrote it: the same token, as many times as it may generate. The answer of a
+    # sentence whose words are labelled may have as many tokens as its words need
     predictions, answers = result["predictions"], result["answers"]
-    assert answers["texts"] == ["A" * 32] * N_TEST and answers["too_long"] == 0
+    script, test = defined(task), synthetic.test_set(synthetic_data, task.recipe, task.subset)
+    assert answers["texts"] == ["A" * decoders.max_new_tokens(script, prompt, example) for example in test] and answers["too_long"] == 0
+    assert {len(text) for text in answers["texts"]} == ({12 * len(example["tokens"]) for example in test} if script.word_labels else {32})
     references, labels = references_of(task, synthetic_data)
-    assert predictions["identifiers"] == list(synthetic.test_set(synthetic_data, task.recipe, task.subset)[defined(task).id_column])
-    assert predictions["real_labels"] == references
-    # `A` is the first answer of a question, and the name of no class
-    expected = ["a" if "a" in getattr(defined(task), "letters", ()) else None] * N_TEST
+    assert predictions["identifiers"] == list(test[script.id_column])
+    # What should be predicted, as a run of the task writes it: several classes are 0 or 1 for each class
+    assert predictions["real_labels"] == [decoders.in_results(script, reference, labels) for reference in references]
+    assert all(isinstance(reference, list) and set(reference) <= {0.0, 1.0} for reference in predictions["real_labels"]) == (script.decoder == "multi_label_classification")
+    # `A` is the first answer of a question, and neither the name of a class, nor a score, nor a word with its label
+    expected = ["a" if "a" in getattr(script, "letters", ()) else None] * N_TEST
     assert predictions["system_predictions"] == expected and answers["unread"] == expected.count(None)
-    assert close(result["metrics"], defined(task).metrics(references, expected, labels))
+    assert close(result["metrics"], script.metrics(references, expected, labels))
 
     # What the run shows: what it asks, then the scores of its test set, as a run that trains
     printed = run.log.splitlines()
@@ -109,6 +115,52 @@ def test_answers_are_read_as_the_predictions_of_the_task(task_name, answer, run_
     # Some examples have this class, or this answer: the scores are not the ones of a model that is always wrong
     assert predicted in references or any(predicted in reference for reference in references)
     assert all(value > 0 for value in (result["metrics"].get("accuracy"), result["metrics"].get("hamming_score")) if value is not None)
+
+
+@pytest.mark.parametrize("task_name, answer, predicted", [
+    # The names of several classes, which the results have as 0 or 1 for each class of the task
+    ("morfitt-cls", "virology, etiology\n", ["etiology", "virology"]),
+    ("deft2021-cls", "tumeur\n", ["tumeur"]),
+    # A score, on a line of its own
+    ("clister-regr", "3\n", 3.0),
+    ("deft2020-regr", "2,5\n", 2.5),
+])
+def test_answers_are_read_as_classes_and_as_scores(task_name, answer, predicted, run_recipe, decoder_of, synthetic_data):
+    """Several classes for an example, or a similarity score for two sentences: the answer of the model is the prediction of every example."""
+    task = Task(task_name)
+    script = defined(task)
+    result = run_recipe(task_name, decoder_of(answer), *DECODER).result
+    references, labels = references_of(task, synthetic_data)
+    assert result["answers"]["unread"] == 0 and result["answers"]["texts"] == [answer * 32] * N_TEST
+    written = decoders.in_results(script, predicted, labels)
+    assert result["predictions"]["system_predictions"] == [written] * N_TEST
+    assert written == ([float(label in predicted) for label in labels] if isinstance(predicted, list) else predicted)
+    assert close(result["metrics"], script.metrics(references, [predicted] * N_TEST, labels))
+    # The scores that are kept of a run of the task are numbers: the tools read them
+    from drbenchmark.metrics import registry
+
+    assert all(isinstance(score, float) for score in registry.scores_of(task_name, result["metrics"]).values())
+
+
+@pytest.mark.parametrize("task_name, label", [("cas-pos", "B-NOM"), ("quaero-ner_emea", "B-DISO"), ("essai-ner_neg", "B_scope_neg")])
+def test_answers_are_read_as_the_labels_of_words(task_name, label, run_recipe, decoder_of, synthetic_data):
+    """A label for each word of a sentence: the words that the model labels have its labels, wherever they are in the sentence, and the other ones are outside of everything."""
+    task = Task(task_name)
+    script = defined(task)
+    result = run_recipe(task_name, decoder_of(f"patient {label}\n"), *DECODER).result
+    references, labels = references_of(task, synthetic_data)
+    test = synthetic.test_set(synthetic_data, task.recipe, task.subset)
+    assert label in labels and all(example["tokens"].count("patient") <= 1 for example in test)
+    # A sentence that does not have the word of the answer has no label that is read: its answer labels none of its words
+    expected = [[label if word == "patient" else "O" for word in example["tokens"]] if "patient" in example["tokens"] else None for example in test]
+    assert 0 < expected.count(None) < N_TEST
+    assert result["predictions"]["system_predictions"] == expected and result["answers"]["unread"] == expected.count(None)
+    assert result["predictions"]["real_labels"] == references
+    assert [len(prediction) for prediction in expected if prediction is not None] == [len(reference) for reference, prediction in zip(references, expected) if prediction is not None]
+    # The model wrote as many lines as its answer may have tokens: each one is the same word with its label
+    assert result["answers"]["texts"] == [f"patient {label}\n" * 12 * len(example["tokens"]) for example in test]
+    assert close(result["metrics"], script.metrics(references, expected, labels))
+    assert result["metrics"]["overall_accuracy"] > 0
 
 
 @pytest.mark.parametrize("task_name, options, method, shots", [
@@ -311,24 +363,6 @@ def test_run_of_a_decoder_already_computed_shows_what_it_showed_when_it_ended(ru
     configuration = next(line for line in printed if line.startswith("Configuration: "))
     assert again.stdout.splitlines() == [configuration, f"This configuration was already computed (seed: 0, model: {tiny_decoder}).", "", *printed[first:last + 1]]
     assert "Zero-shot: " not in again.stdout + again.stderr and os.stat(run.run_files[0]).st_mtime_ns == written
-
-
-def test_task_without_prompts_is_refused_to_a_decoder(run_recipe, tiny_decoder):
-    """A task that has no prompt stops the script when its arguments are read: with one sentence, and nothing is loaded."""
-    run = run_recipe("cas-pos", tiny_decoder, *DECODER)
-    assert run.returncode == 1 and run.run_files == []
-    assert run.log.strip() == (
-        f"A decoder has no prompt for this task: {RECIPES / 'cas' / 'prompts' / 'pos.yaml'} is not there. The prompts of a task are written in this file, "
-        "which gives each of them a name, then its texts, `user` and `system`.")
-
-
-def test_task_that_no_decoder_answers_is_said_when_it_is_given_prompts(run_recipe, tiny_decoder, tmp_path_factory):
-    """Prompts are not enough for a task whose answers nothing reads: the script says that the task has nothing for a decoder."""
-    file = tmp_path_factory.mktemp("prompts") / "pos.yaml"
-    file.write_text("tags:\n  user: \"{{ tokens | join(' ') }}\"\n", encoding="utf-8")
-    run = run_recipe("cas-pos", tiny_decoder, *DECODER, "--prompt", str(file))
-    assert run.returncode == 1 and run.run_files == [] and "Traceback" not in run.log
-    assert run.log.strip().splitlines()[-1] == "cas-pos has nothing for a decoder to do: its task, Task, names no module of `drbenchmark.model.decoders` (`decoder`)."
 
 
 def test_prompt_that_names_what_the_task_does_not_give_stops_the_run(run_recipe, tiny_decoder, tmp_path_factory):

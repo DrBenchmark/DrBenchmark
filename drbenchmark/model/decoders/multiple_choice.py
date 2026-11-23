@@ -59,7 +59,7 @@ def read_line(line, among):
     return [word.lower() for word in words if len(word) == 1 and word.isupper() and word.lower() in among], False
 
 
-def read(task, answer, labels):
+def read(task, answer, labels, example=None):
     """The prediction that an answer gives: the letters of the answers that it names, in their order, e.g. `ab`. None when it names none.
 
     The letters are read on the first line that names one, and on the next ones while they are made

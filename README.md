@@ -84,7 +84,7 @@ python -m drbenchmark.train.cli --tasks all --nb-run 4 --slurm default --submit
 
 ### Documentation
 
-[docs/](./docs/README.md) has a page for each part of the toolkit: the [corpora](./docs/corpus.md), the [models](./docs/model.md), the [tasks](./docs/task.md), the [training](./docs/train.md), the [predictions](./docs/predict.md), the [metrics](./docs/metrics.md) and the [tools](./docs/tools.md). [docs/decoders.md](./docs/decoders.md) is for the models that generate a text, as the large language models: a run asks one the prompt of its task for each example, as it is, after a few examples, or once it is trained to write the answers of the training set (LoRA). [docs/migration.md](./docs/migration.md) is for a repository that was used before the package `drbenchmark`: it says where everything went, and how to keep the runs that were computed.
+[docs/](./docs/README.md) has a page for each part of the toolkit: the [corpora](./docs/corpus.md), the [models](./docs/model.md), the [tasks](./docs/task.md), the [training](./docs/train.md), the [predictions](./docs/predict.md), the [metrics](./docs/metrics.md) and the [tools](./docs/tools.md). [docs/decoders.md](./docs/decoders.md) is for the models that generate a text, as the large language models: a run asks one the prompt of its task for each example, as it is, after a few examples, or once it is trained to write the answers of the training set (LoRA). Every task of the benchmark has a prompt. [docs/migration.md](./docs/migration.md) is for a repository that was used before the package `drbenchmark`: it says where everything went, and how to keep the runs that were computed.
 
 The benchmark is also used from Python ([docs/api.md](./docs/api.md)):
 

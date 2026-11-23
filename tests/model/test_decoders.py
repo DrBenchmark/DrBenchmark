@@ -12,13 +12,16 @@ import synthetic
 from helpers import ALL_TASKS, REPO, Task, load_module
 
 from drbenchmark.model import decoders
-from drbenchmark.model.decoders import multiple_choice, prompts, sequence_classification
+from drbenchmark.model.decoders import multi_label_classification, multiple_choice, prompts, regression, sequence_classification, token_classification
 from drbenchmark.task import base
+from drbenchmark.task import multi_label_classification as several_classes
 from drbenchmark.task import multiple_choice as questions
+from drbenchmark.task import regression as similarity
 from drbenchmark.task import sequence_classification as classes
+from drbenchmark.task import token_classification as word_labels
 
 # The modules of the package that read an answer: one for each kind of task that a decoder answers
-KINDS = ("multiple_choice", "sequence_classification")
+KINDS = ("multiple_choice", "sequence_classification", "multi_label_classification", "regression", "token_classification")
 # The tasks of the benchmark that have prompts for a decoder
 WITH_PROMPTS = [task for task in ALL_TASKS if (task.config_path.parents[1] / "prompts" / task.config_path.name).is_file()]
 
@@ -233,10 +236,10 @@ def test_blocks_of_a_template_leave_no_empty_line(recipe, tmp_path):
 # ---------------------------------------------------------------------------------------------
 
 def test_tasks_that_have_prompts():
-    assert sorted(task.name for task in WITH_PROMPTS) == [
-        "cas-cls", "deft2020-cls", "diamed-cls", "essai-cls", "frbmedqa-mcqa", "frenchmedmcqa-cls", "frenchmedmcqa-mcqa", "medexpqa-mcqa",
-        "mediqal-mcqa_mcqm", "mediqal-mcqa_mcqu", "parhaf-cls", "pxcorpus-cls",
-    ]
+    """Every task of the benchmark is one that a decoder answers: each has prompts, in a file that has the name of its YAML file."""
+    assert WITH_PROMPTS == ALL_TASKS and len(ALL_TASKS) == 34
+    files = sorted(str(path.relative_to(REPO / "recipes")) for path in (REPO / "recipes").glob("*/prompts/*"))
+    assert files == sorted({f"{task.recipe}/prompts/{task.config_path.name}" for task in ALL_TASKS}) and len(files) == 30
 
 
 @pytest.mark.parametrize("task", ALL_TASKS, ids=lambda task: task.name)
@@ -251,9 +254,13 @@ def test_task_has_prompts_when_a_decoder_answers_it(task):
         return
     assert defined.decoder in KINDS
     module = decoders.of(defined)
-    assert module.__name__ == f"drbenchmark.model.decoders.{defined.decoder}" and callable(module.read)
-    # The questions whose answers have letters are answered by their letters, and the other tasks by the name of a class
-    assert (defined.decoder == "multiple_choice") == isinstance(defined, questions.Task)
+    assert module.__name__ == f"drbenchmark.model.decoders.{defined.decoder}" and callable(module.read) and isinstance(module.REFERENCE, str)
+    # The questions whose answers have letters are answered by their letters, and the tasks of the other kinds by what an encoder predicts for them:
+    # the name of a class, the names of several classes, a score, or a label for each word
+    expected = "multiple_choice" if isinstance(defined, questions.Task) else defined.encoder
+    assert defined.decoder == expected
+    assert (defined.decoder == "token_classification") == defined.word_labels == (task.kind in ("ner", "pos"))
+    assert (defined.decoder == "regression") == (task.kind == "regr") and (defined.label_names(synthetic.dataset_of(task.recipe, task.subset)) is None) == (task.kind == "regr")
 
 
 @pytest.mark.parametrize("task", WITH_PROMPTS, ids=lambda task: task.name)
@@ -271,9 +278,24 @@ def test_prompts_of_a_task_are_filled_with_its_examples(task):
             asked = prompts.rendered(prompt, template, prompts.values_of(defined, example, labels))
             # Every text that the task gives to read is in what the model is asked, and no line of the template is left as it is written
             for column, kind in defined.inputs.items():
-                value = " ".join(example[column]) if kind == "words" else example[column]
-                assert all(part.strip() in asked for part in value.split("|")), (prompt.name, column)
+                parts = example[column] if kind == "words" else example[column].split("|")
+                assert all(part.strip() in asked for part in parts), (prompt.name, column)
             assert "{{" not in asked and "{%" not in asked and "\n\n\n" not in asked
+            if defined.word_labels:
+                # The words of a sentence are given one on each line, in their order, as the model is asked to write them
+                assert "\n".join(example["tokens"]) in asked
+
+
+@pytest.mark.parametrize("task", [task for task in ALL_TASKS if task.kind in ("ner", "pos") or task.name in ("morfitt-cls", "deft2021-cls", "cas-cls", "essai-cls", "pxcorpus-cls")],
+                         ids=lambda task: task.name)
+def test_prompts_name_the_labels_that_the_model_writes(task):
+    """The labels of words, and the classes of a corpus, are names that a model cannot guess: its prompt gives each of them, as the corpus writes it."""
+    defined = task_of(task.name)
+    dataset = synthetic.dataset_of(task.recipe, task.subset)
+    labels = defined.label_names(dataset)
+    for prompt in prompts.read(prompts.file_of(task.config_path)).values():
+        asked = prompts.rendered(prompt, prompts.compiled(prompt), prompts.values_of(defined, dataset["test"][0], labels))
+        assert labels and all(label in asked for label in labels), prompt.name
 
 
 # ---------------------------------------------------------------------------------------------
@@ -419,6 +441,156 @@ def test_classes_that_have_the_same_name_without_their_case_are_not_read():
     """Two classes that only their case or their accents tell apart: an answer does not say which one it names."""
     assert sequence_classification.read(SENTENCE, "Aigu", ["aigu", "AIGU", "chronique"]) is None
     assert sequence_classification.read(SENTENCE, "chronique", ["aigu", "AIGU", "chronique"]) == "chronique"
+
+
+SPECIALITIES = ["microbiology", "etiology", "virology", "physiology"]
+ABSTRACT = several_classes.Task(dataset="Some/Dataset", text_column="abstract")
+
+
+@pytest.mark.parametrize("answer, labels, names", [
+    ("virology", SPECIALITIES, ["virology"]),
+    ("virology, microbiology", SPECIALITIES, ["virology", "microbiology"]),
+    ("Virology et Microbiology.", SPECIALITIES, ["virology", "microbiology"]),
+    ("- virology\n- etiology", SPECIALITIES, ["virology", "etiology"]),
+    ("Spécialités : physiology, virology", SPECIALITIES, ["physiology", "virology"]),
+    ("microbiology, virology, microbiology", SPECIALITIES, ["microbiology", "virology"]),
+    # What follows an empty line is an explanation
+    ("virology, physiology\n\nCe n'est pas de la microbiology.", SPECIALITIES, ["virology", "physiology"]),
+    ("Les spécialités sont :\n\nvirology", SPECIALITIES, ["virology"]),
+    ("génétique, IMMUNITAIRE", ["immunitaire", "genetique", "peau"], ["genetique", "immunitaire"]),
+    ("chirurgie vasculaire", ["chirurgie", "chirurgie vasculaire"], ["chirurgie vasculaire"]),
+    ("chirurgie vasculaire, chirurgie", ["chirurgie", "chirurgie vasculaire"], ["chirurgie vasculaire", "chirurgie"]),
+])
+def test_names_of_several_classes_are_read(answer, labels, names):
+    assert multi_label_classification.read(ABSTRACT, answer, labels) == names
+
+
+@pytest.mark.parametrize("answer", ["", "  \n", "aucune", "Je ne sais pas.", "virologie", "microbiologyst"])
+def test_answer_that_names_no_class_of_several_is_not_read(answer):
+    assert multi_label_classification.read(ABSTRACT, answer, SPECIALITIES) is None
+
+
+def test_classes_of_an_example_are_written_as_a_run_of_an_encoder_writes_them():
+    """In the results of a run: 0 or 1 for each class of the task. An example that has no prediction has none."""
+    assert decoders.in_results(ABSTRACT, ["virology", "microbiology"], SPECIALITIES) == [1.0, 0.0, 1.0, 0.0]
+    assert decoders.in_results(ABSTRACT, [], SPECIALITIES) == [0.0] * 4 and decoders.in_results(ABSTRACT, None, SPECIALITIES) is None
+    # The other kinds write what a person reads: letters, the name of a class, a score, the labels of words
+    assert decoders.in_results(QUESTION, "ab", questions.LETTERS) == "ab" and decoders.in_results(SENTENCE, "neutral", CLASSES) == "neutral"
+    assert decoders.in_results(PAIR, 3.5, None) == 3.5 and decoders.in_results(WORDS, ["O", "B-DISO"], TAGS) == ["O", "B-DISO"]
+    assert decoders.in_results(PAIR, None, None) is None
+
+
+PAIR = similarity.Task(dataset="Some/Dataset", text_columns=("text_1", "text_2"), label_column="label")
+
+
+@pytest.mark.parametrize("answer, score", [
+    ("3", 3.0),
+    (" 3 \n", 3.0),
+    ("3.5", 3.5),
+    ("3,5", 3.5),
+    ("0", 0.0),
+    ("5", 5.0),
+    ("1.25", 1.25),
+    ("Note : 4", 4.0),
+    ("**4**", 4.0),
+    ("4/5", 4.0),
+    ("3,5 / 5", 3.5),
+    ("4 sur 5", 4.0),
+    ("La note est 2.", 2.0),
+    ("Je ne sais pas.\n3", 3.0),
+    ("3\n\nLa phrase 1 parle d'un calcul, la phrase 2 aussi.", 3.0),
+])
+def test_score_is_read(answer, score):
+    assert regression.read(PAIR, answer, None) == score
+
+
+@pytest.mark.parametrize("answer", [
+    "", "aucune idée", "élevée", "6", "-1", "10/10", "5.5", "v2",
+    # Several numbers on the line: which one is the score?
+    "entre 2 et 3", "Phrase 1 et phrase 2 : 4", "3 ou 4",
+])
+def test_answer_that_gives_no_score_is_not_read(answer):
+    assert regression.read(PAIR, answer, None) is None
+
+
+def test_score_of_an_example_is_written_with_a_few_digits_and_read_as_its_score(recipe):
+    """The scores of a corpus have 32 bits: 3.6 is the score that is written 3.5999999046325684, and the model is shown `3.6`."""
+    prompt = prompts.find(recipe)
+    template = prompts.compiled(prompt, "reference", regression.REFERENCE)
+    for reference, written in ((3.0, "3"), (0.0, "0"), (1.25, "1.25"), (3.5999999046325684, "3.6"), (2.4000000953674316, "2.4"), (5.0, "5")):
+        answer = prompts.rendered(prompt, template, {"reference": reference})
+        assert answer == written
+        assert decoders.same(PAIR, regression.read(PAIR, answer, None), reference)
+    assert not decoders.same(PAIR, 3.5, 3.0) and not decoders.same(PAIR, None, 3.0)
+    # The other kinds: a prediction is what should be predicted, or it is not
+    assert decoders.same(SENTENCE, "neutral", "neutral") and not decoders.same(SENTENCE, None, "neutral") and not decoders.same(QUESTION, "a", "ab")
+
+
+WORDS = word_labels.Task(dataset="Some/Dataset")
+TAGS = ["O", "B-DISO", "I-DISO", "B-DET:ART", "B_scope_neg"]
+SENTENCE_OF_WORDS = {"id": "1", "tokens": ["Le", "patient", "présente", "une", "douleur", "thoracique", "."]}
+EXPECTED = ["O", "O", "O", "O", "B-DISO", "I-DISO", "O"]
+
+
+@pytest.mark.parametrize("answer", [
+    "Le O\npatient O\nprésente O\nune O\ndouleur B-DISO\nthoracique I-DISO\n. O",
+    "Le\tO\npatient\tO\nprésente\tO\nune\tO\ndouleur\tB-DISO\nthoracique\tI-DISO\n.\tO\n",
+    "Le | O\npatient | O\nprésente | O\nune | O\ndouleur | B-DISO\nthoracique | I-DISO\n. | O",
+    "Le : O\npatient : O\nprésente : O\nune : O\ndouleur : B-DISO\nthoracique : I-DISO\n. : O",
+    "Le/O\npatient/O\nprésente/O\nune/O\ndouleur/B-DISO\nthoracique/I-DISO\n./O",
+    "Le -> O\npatient -> O\nprésente -> O\nune -> O\ndouleur -> B-DISO\nthoracique -> I-DISO\n. -> O",
+    "le o\npatient o\nprésente o\nune o\ndouleur b-diso\nthoracique i-diso\n. o",
+    # What is not a word with its label is not a line of the answer
+    "Voici les étiquettes :\n\nLe O\npatient O\nprésente O\nune O\ndouleur B-DISO\nthoracique I-DISO\n. O\n\nJ'espère que cela convient.",
+    "```\nLe O\npatient O\nprésente O\nune O\ndouleur B-DISO\nthoracique I-DISO\n. O\n```",
+    # Lines that are numbered, or the items of a list, and words without their accents or in another case
+    "1. Le O\n2. patient O\n3. presente O\n4. une O\n5. douleur B-DISO\n6. thoracique I-DISO\n7. . O",
+    "- LE O\n- PATIENT O\n- PRÉSENTE O\n- UNE O\n- DOULEUR B-DISO\n- THORACIQUE I-DISO\n- . O",
+    # Fewer lines: the words that the answer has are the ones of the sentence, in their order
+    "douleur B-DISO\nthoracique I-DISO",
+    "Le O\npatient O\ndouleur B-DISO\nthoracique I-DISO\n. O",
+    # A label that is none of the task: the word is outside of everything
+    "Le DET\npatient O\nprésente VERBE\nune O\ndouleur B-DISO\nthoracique I-DISO\n. O",
+])
+def test_labels_of_the_words_are_read(answer):
+    assert token_classification.read(WORDS, answer, TAGS, SENTENCE_OF_WORDS) == EXPECTED
+
+
+def test_labels_are_the_ones_of_the_words_that_the_answer_has():
+    """A word that the model repeats, or adds, does not shift the labels of the other ones: the words of the answer are matched with the ones of the sentence."""
+    answer = "Le O\npatient O\npatient O\nprésente O\nune B-DET:ART\ndouleur B-DISO\nthoracique I-DISO\naiguë I-DISO\n. O"
+    assert token_classification.read(WORDS, answer, TAGS, SENTENCE_OF_WORDS) == ["O", "O", "O", "B-DET:ART", "B-DISO", "I-DISO", "O"]
+    # A line that has two words of the sentence is the line of none of them: the labels of the next words are still their own
+    merged = "Le patient O\nprésente O\nune O\ndouleur B-DISO\nthoracique I-DISO\n. O\nfin O"
+    assert len(merged.splitlines()) == len(SENTENCE_OF_WORDS["tokens"])
+    assert token_classification.read(WORDS, merged, TAGS, SENTENCE_OF_WORDS) == EXPECTED
+    assert token_classification.read(WORDS, "Le patient B-DISO\nprésente I-DISO\n. O", TAGS, {"tokens": ["Le", "patient", "présente"]}) == ["O", "O", "I-DISO"]
+    # A word of the sentence that is a number or a dash keeps its line
+    assert token_classification.read(WORDS, "- O\n1. B-DISO\n2 I-DISO", TAGS, {"tokens": ["-", "1.", "2"]}) == ["O", "B-DISO", "I-DISO"]
+    # A label that has a colon, or an underscore, is read whole
+    assert token_classification.read(WORDS, "une B-DET:ART\ndouleur B_scope_neg", TAGS, SENTENCE_OF_WORDS) == ["O", "O", "O", "B-DET:ART", "B_scope_neg", "O", "O"]
+    assert token_classification.lines_of("une : B-DET:ART\ndouleur/B-DISO\nmg/ml/O\nrien\nA B C O", TAGS) == [("une", "B-DET:ART"), ("douleur", "B-DISO"), ("mg/ml", "O"), ("A B C", "O")]
+
+
+@pytest.mark.parametrize("answer", ["", "aucune entité", "Le patient présente une douleur thoracique .", "fièvre B-DISO\ntoux B-DISO", "douleur B-XXX"])
+def test_answer_that_labels_no_word_of_the_sentence_is_not_read(answer):
+    assert token_classification.read(WORDS, answer, TAGS, SENTENCE_OF_WORDS) is None
+
+
+def test_words_of_an_example_are_written_with_their_labels(recipe):
+    """One word on each line, then its label: what the model is asked to write. The answer of a sentence may have many tokens, and the model is given them."""
+    prompt = prompts.find(recipe)
+    template = prompts.compiled(prompt, "reference", token_classification.REFERENCE)
+    given = decoders.values(WORDS, SENTENCE_OF_WORDS, EXPECTED)
+    assert given == {"words": list(zip(SENTENCE_OF_WORDS["tokens"], EXPECTED))}
+    answer = prompts.rendered(prompt, template, {"reference": EXPECTED, **given})
+    assert answer == "Le O\npatient O\nprésente O\nune O\ndouleur B-DISO\nthoracique I-DISO\n. O"
+    assert token_classification.read(WORDS, answer, TAGS, SENTENCE_OF_WORDS) == EXPECTED
+    # The other kinds give nothing more to the template of an answer, and their answers have the number of tokens of the prompt
+    assert decoders.values(SENTENCE, {"text": "Pas de fièvre."}, "negation") == {} and decoders.values(QUESTION, {"question": "?"}, "ab") == {}
+    assert decoders.max_new_tokens(WORDS, prompt, SENTENCE_OF_WORDS) == 12 * 7 and token_classification.TOKENS_OF_A_WORD == 12
+    assert decoders.max_new_tokens(WORDS, prompt, {"tokens": ["Bonjour", "."]}) == 32 == prompt.max_new_tokens
+    assert decoders.max_new_tokens(SENTENCE, prompt, {"text": "Pas de fièvre."}) == 32 and decoders.max_new_tokens(PAIR, prompts.find(recipe, "second"), {}) == 4
 
 
 # ---------------------------------------------------------------------------------------------
@@ -645,6 +817,28 @@ def test_examples_are_shown_with_their_answers_as_the_prompt_writes_them(recipe,
     assert in_context.shown_to_the_model(question, prompts.find(recipe, str(other)), asked, 1, 0, questions.LETTERS) == [{"identifier": "q1", "asked": "Une question ?", "answer": "A, C"}]
 
 
+def test_examples_of_every_kind_are_shown_with_answers_that_are_read(recipe, tmp_path):
+    """A score that has more digits than it is written with, the classes of an example and the labels of its words: each is shown as the run reads it."""
+    from datasets import ClassLabel, Sequence, Value
+
+    from drbenchmark.model.decoders import in_context
+
+    other = tmp_path / "other.yaml"
+    other.write_text("mine:\n  user: 'Une question ?'\n", encoding="utf-8")
+    prompt = prompts.find(recipe, str(other))
+    # The scores of a corpus have 32 bits: 3.6 is not the number that Python writes for it
+    pairs = training_set([{"id": "p1", "text_1": "a", "text_2": "b", "label": 3.6}, {"id": "p2", "text_1": "a", "text_2": "b", "label": 0.2}],
+                         id=Value("string"), text_1=Value("string"), text_2=Value("string"), label=Value("float32"))
+    assert sorted(float(pair["label"]) for pair in pairs) != [0.2, 3.6]
+    assert sorted(example["answer"] for example in in_context.shown_to_the_model(PAIR, prompt, pairs, 2, 0, None)) == ["0.2", "3.6"]
+    abstracts = training_set([{"id": "a1", "abstract": "Un résumé.", "specialities": [2, 0]}], id=Value("string"), abstract=Value("string"),
+                             specialities=Sequence(ClassLabel(names=SPECIALITIES)))
+    assert [example["answer"] for example in in_context.shown_to_the_model(ABSTRACT, prompt, abstracts, 1, 0, SPECIALITIES)] == ["virology, microbiology"]
+    sentences = training_set([{"id": "s1", "tokens": ["Pas", "de", "fièvre"], "ner_tags": [0, 0, 1]}], id=Value("string"), tokens=Sequence(Value("string")),
+                             ner_tags=Sequence(ClassLabel(names=TAGS)))
+    assert [example["answer"] for example in in_context.shown_to_the_model(WORDS, prompt, sentences, 1, 0, TAGS)] == ["Pas O\nde O\nfièvre B-DISO"]
+
+
 def test_run_stops_on_examples_that_it_cannot_show(recipe, tmp_path):
     """More examples than the training set has, an answer that the run would not read as what it is, or a template that names what it is not given."""
     from datasets import ClassLabel, Value
@@ -708,10 +902,11 @@ def test_examples_of_a_task_are_shown_with_answers_that_are_read(task):
     train = dataset["train"]
     for prompt in prompts.read(prompts.file_of(task.config_path)).values():
         shown = in_context.shown_to_the_model(defined, prompt, train, len(train), 0, labels)
-        references = {example[defined.id_column]: defined.reference(example, labels, train.features) for example in train}
+        annotated = {example[defined.id_column]: example for example in train}
         assert len(shown) == len(train) == len({example["identifier"] for example in shown})
         for example in shown:
-            assert decoders.of(defined).read(defined, example["answer"], labels) == references[example["identifier"]]
+            reference = defined.reference(annotated[example["identifier"]], labels, train.features)
+            assert decoders.same(defined, decoders.of(defined).read(defined, example["answer"], labels, annotated[example["identifier"]]), reference)
             assert "{{" not in example["asked"] + example["answer"] and example["answer"] == example["answer"].strip() != ""
     # The chapters of DiaMED are written by their codes, as the model is asked to write them
     if task.name == "diamed-cls":

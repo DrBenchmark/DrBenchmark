@@ -71,6 +71,10 @@ class Task:
         """The prediction for an example, from the output of the model for what `encode` returned."""
         return self._encoder().decode(self, logits, encoded, labels)
 
+    def label_names(self, dataset):
+        """The names of the labels of the task, in the order of its dataset: None for a task that has none, as a similarity score."""
+        return None
+
     def reference(self, example, labels, features=None):
         """What a model should predict for an annotated example, in the form of a prediction.
 

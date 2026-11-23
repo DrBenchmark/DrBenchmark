@@ -110,12 +110,18 @@ The prediction of an example is read in what the model writes. An answer that ca
 |:--------------------------------|:------------------------------------------------|:-----------------------------|:-------------------------------------------------------------------------------------------------------|
 | The right answers of a question | `multiple_choice`                               | Their letters, `ab`          | `B`, `A, C`, `a et c`, `Réponses : A, C et E`, `La bonne réponse est B.`, one letter on each line      |
 | One class for a text            | `sequence_classification`                       | The name of the class        | The name alone, a sentence that names one class, or the beginning of the name of one class, `A00-B99` |
+| Several labels for a text       | `multi_label_classification`                    | The names of the classes     | `virology, immunology`, or one name on each line                                                       |
+| A similarity score for two sentences | `regression`                               | A score from 0 to 5          | `3`, `3.5`, `3,5`, `Note : 4`, `4/5`                                                                   |
+| A label for each word (POS, NER) | `token_classification`                         | The label of each word       | One word on each line, followed by its label: `douleur B-DISO`                                         |
 
 - **The letters** are read on the first line that names one. What follows is not read: an explanation names other answers than the ones that the model chose. In a sentence, only upper-case letters are answers: `a` is also a word.
 - **The name of a class** is read whatever its case and its accents, as a word: `negation` is not read in `negation_speculation`. An answer that names several classes is not read.
-- **The scores** are the ones of the task. A question whose answer is not read has no right answer. An example whose class is not read is wrong for its class, and is the prediction of no class: the averages are the ones of the classes of the task.
+- **The names of several classes** are read in the first lines of the answer, up to its first empty line, in the same way. An answer that names none is not read.
+- **A score** is the number of the first line that has one. A line that has several numbers does not say which one is the score, and a number that is not between 0 and 5 is not one: the answer is not read.
+- **The labels of words** are the ones of the corpus, as it names them: `B-DISO`, `I-DISO`, `O`, or `B-NOM` for a part of speech. The model is given the words of the sentence, one on each line, and writes each of them with its label. The words of the answer are matched with the ones of the sentence, in their order, whatever their case and their accents: a word that the answer does not have, or that it writes on the line of another word, is outside of everything (`O`), and the labels of the next words are still their own. A label that is none of the task is not read. Such an answer is as long as its sentence: the model may generate 12 tokens for each word, or the number of the prompt when it is larger.
+- **The scores** are the ones of the task. A question whose answer is not read has no right answer. An example whose class is not read is wrong for its class, and is the prediction of no class: the averages are the ones of the classes of the task. An example that has no prediction has none of several classes; each word of a sentence that has none is outside of everything; and a pair of sentences that has none is as wrong as a pair can be: the EDRM counts it as a pair without an answer, and the correlation has the score that is the farthest from its own.
 
-The tasks that a decoder answers today are the questions (FrenchMedMCQA, MediQAl, MedExpQA, FrBMedQA) and the tasks that give one class to a text (CAS, ESSAI, DiaMED, PARHAF, PxCorpus, DEFT-2020, and the number of answers of FrenchMedMCQA).
+A decoder answers every task of the benchmark: each of the 34 tasks has a prompt, in the file of its recipe.
 
 ## The results of a run
 
@@ -129,10 +135,10 @@ The results of a run of a decoder are the ones of any run, `runs/<task>/<run>.js
 | `answers.texts`            | What the model wrote for each example, as it wrote it                                                             |
 | `answers.unread`           | The number of answers that could not be read                                                                      |
 | `answers.too_long`         | The number of examples whose prompt the model cannot read whole, with its answer: they have no answer             |
-| `predictions`              | The references and the predictions as a person reads them: letters, or the name of a class. `null` for an answer that was not read |
+| `predictions`              | The references and the predictions: letters, the name of a class, a score, the labels of the words of a sentence, and 0 or 1 for each class of an example that has several, as the run of an encoder writes them. `null` for an answer that was not read |
 
 `collect-and-average-scores` averages the runs of a model on a task when they have the same prompt, and says which runs differ otherwise. `show-prediction-errors` shows an answer that was not read as `(no answer)`. Where the runs are listed with the models that they kept, a run that trains nothing is `not trained (zero_shot)` and a run that trains a decoder `not kept (a decoder)`: the command that predicts takes the model of a run that fine-tuned an encoder.
 
 ## A task for decoders
 
-A task names what a decoder does for it, `decoder`, as it names what an encoder does, `encoder`: a module of [drbenchmark/model/decoders/](../drbenchmark/model/decoders/), which reads an answer (`read`). The tasks of a kind have it from their class. A task that names none has nothing for a decoder, and one that names no `encoder` nothing for an encoder: a task may be one of decoders only.
+A task names what a decoder does for it, `decoder`, as it names what an encoder does, `encoder`: a module of [drbenchmark/model/decoders/](../drbenchmark/model/decoders/), which reads an answer (`read`) and says how the answer of an example is written (`REFERENCE`). The tasks of a kind have it from their class. A task that names none has nothing for a decoder, and one that names no `encoder` nothing for an encoder: a task may be one of decoders only. Its script then stops the run of a model of the other architecture, with one sentence. The command that trains leaves the tasks that have no prompt out of the runs of a decoder; it does not yet leave a task of decoders only out of the runs of the encoders, which stop in this way.

@@ -1,0 +1,11 @@
+# The prompts of the task for a decoder, each under its name: `--prompt <name>` chooses one, and the first one is the
+# prompt of a run that names none. `user` is what the model is asked for an example: a template, which is given the
+# columns that the task gives to read, and the names of the classes, `labels`. See docs/decoders.md.
+default:
+  system: |-
+    Tu es un assistant spécialisé dans l'indexation d'articles scientifiques biomédicaux.
+  user: |-
+    Résumé : {{ abstract }}
+
+    À quelles spécialités médicales ce résumé d'article appartient-il ? Il peut appartenir à une ou à plusieurs de ces spécialités : {{ labels | join(', ') }}.
+    Réponds uniquement par les noms des spécialités, séparés par des virgules, sans explication.
