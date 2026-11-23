@@ -2,6 +2,10 @@
 
 from sklearn.metrics import accuracy_score, classification_report, precision_recall_fscore_support
 
+# The number of the class of an example that has no prediction: it is none of the classes. The example is wrong for its
+# class, and is the prediction of no class.
+NO_CLASS = -1
+
 
 def validation(labels, predictions):
     """The scores that a training computes on the validation set: the accuracy, and the weighted precision, recall and F1."""
@@ -16,8 +20,20 @@ def validation(labels, predictions):
 
 
 def scores(references, predictions):
-    """The scores of a run: the precision, the recall and the F1 of each class, and their averages."""
-    return classification_report(references, predictions, zero_division=.0, output_dict=True)
+    """The scores of a run: the precision, the recall and the F1 of each class, and their averages.
+
+    The classes are the ones of the references and of the predictions. A prediction that is
+    `NO_CLASS` is not one: the averages are the ones of the classes.
+    """
+    if not any(prediction == NO_CLASS for prediction in predictions):
+        return classification_report(references, predictions, zero_division=.0, output_dict=True)
+    classes = sorted({*references, *predictions} - {NO_CLASS})
+    report = classification_report(references, predictions, labels=classes, zero_division=.0, output_dict=True)
+    # When some predictions are of no class, the library gives other scores of all the classes together where it gives the accuracy
+    return {
+        ("accuracy" if name == "micro avg" else name): (float(accuracy_score(references, predictions)) if name == "micro avg" else value)
+        for name, value in report.items()
+    }
 
 
 def report(references, predictions, labels):

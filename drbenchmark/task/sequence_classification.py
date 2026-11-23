@@ -45,7 +45,9 @@ class Task(base.Task):
         return base.name_of(example[self.label_column], base.class_names(features, self.label_column) or labels)
 
     def metrics(self, references, predictions, labels, identifiers=None):
-        return classification.scores([labels.index(reference) for reference in references], [labels.index(prediction) for prediction in predictions])
+        # An example that has no prediction has no class: see `classification.NO_CLASS`
+        predicted = [classification.NO_CLASS if prediction is None else labels.index(prediction) for prediction in predictions]
+        return classification.scores([labels.index(reference) for reference in references], predicted)
 
     def validation(self, labels):
         """The function that a training calls at each epoch, with what the model gives for the validation set: its scores, {name: score}."""

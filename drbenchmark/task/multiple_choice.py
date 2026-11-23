@@ -97,7 +97,8 @@ class Task(sequence_classification.Task):
         return labels.index(self.reference(example, labels, features))
 
     def metrics(self, references, predictions, labels, identifiers=None):
-        return multiple_choice.scores(references, predictions)
+        # A question that has no prediction is one whose every answer is taken for wrong
+        return multiple_choice.scores(references, [prediction or "" for prediction in predictions])
 
     def validation(self, labels):
         return validation_of_questions(self, labels)

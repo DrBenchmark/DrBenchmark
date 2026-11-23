@@ -77,7 +77,10 @@ class Task:
         raise NotImplementedError
 
     def metrics(self, references, predictions, labels, identifiers=None):
-        """The scores of predictions against references: the ones that a run computes on the test set."""
+        """The scores of predictions against references: the ones that a run computes on the test set.
+
+        A prediction is None for an example that has none: it is a wrong prediction.
+        """
         raise NotImplementedError
 
 

@@ -12,7 +12,9 @@ import pytest
 
 from helpers import ALL_TASKS, REPO, close, named, python_m
 
-from drbenchmark.metrics import as_text, registry
+from drbenchmark.metrics import as_text, classification, registry
+from drbenchmark.task import multiple_choice as questions
+from drbenchmark.task import sequence_classification as classes
 from drbenchmark.tools.scores import build_excel_table_of_scores
 
 GOLD = [["B-DISO", "I-DISO", "O"], ["O", "B-LIVB"]]
@@ -117,6 +119,49 @@ def test_scores_are_printed_for_the_whole_then_for_each_class():
         "accuracy: 0.7500", "overall_f1: 0.2500",
         "  negation: precision 1.0000, support 2", "  macro avg: f1-score 0.5000", "  DISO: f1 0.5000, number 3",
     ]
+
+
+# ---------------------------------------------------------------------------------------------
+# The scores of an example that has no prediction
+# ---------------------------------------------------------------------------------------------
+
+QUESTION = questions.Task(dataset="Some/Dataset", build_text=None, inputs={"question": "text"}, labels=questions.LETTERS)
+SENTENCE = classes.Task(dataset="Some/Dataset", build_text=None, inputs={"text": "text"})
+CLASSES = ["negation_speculation", "negation", "neutral", "speculation"]
+
+
+def test_question_without_a_prediction_has_no_right_answer():
+    scores = QUESTION.metrics(["ab", "c", "de"], ["ab", None, "d"], questions.LETTERS)
+    assert scores == {"hamming_score": pytest.approx((1 + 0 + 0.5) / 3), "exact_match": pytest.approx(1 / 3)}
+    assert QUESTION.metrics(["ab"], [None], questions.LETTERS) == {"hamming_score": 0.0, "exact_match": 0.0}
+
+
+def test_example_without_a_prediction_is_wrong_for_its_class_and_is_no_class():
+    """The scores of the classes are the ones of the classes: an example without a prediction is missed by its class, and no class is given it."""
+    references, predictions = ["negation", "negation", "neutral", "neutral", "speculation"], ["negation", None, "neutral", "negation", None]
+    scores = SENTENCE.metrics(references, predictions, CLASSES)
+    assert list(scores) == ["1", "2", "3", "accuracy", "macro avg", "weighted avg"]
+    assert scores["1"] == {"precision": 0.5, "recall": 0.5, "f1-score": 0.5, "support": 2}
+    assert scores["2"] == {"precision": 1.0, "recall": 0.5, "f1-score": pytest.approx(2 / 3), "support": 2}
+    assert scores["3"] == {"precision": 0.0, "recall": 0.0, "f1-score": 0.0, "support": 1}
+    assert scores["accuracy"] == pytest.approx(2 / 5)
+    assert scores["macro avg"]["f1-score"] == pytest.approx((0.5 + 2 / 3 + 0) / 3) and scores["macro avg"]["support"] == 5
+    assert scores["weighted avg"]["f1-score"] == pytest.approx((2 * 0.5 + 2 * 2 / 3 + 0) / 5)
+    # Every example without a prediction: no class is right
+    nothing = SENTENCE.metrics(references, [None] * 5, CLASSES)
+    assert nothing["accuracy"] == 0.0 and nothing["macro avg"]["f1-score"] == 0.0 and nothing["weighted avg"]["f1-score"] == 0.0
+
+
+def test_scores_of_predictions_that_all_have_a_class_do_not_change():
+    """What a classification computed before an example could have no prediction: the report of the library, as it is."""
+    from sklearn.metrics import classification_report
+
+    references, predictions = [0, 1, 2, 2, 1], [0, 2, 2, 1, 1]
+    assert classification.scores(references, predictions) == classification_report(references, predictions, zero_division=.0, output_dict=True)
+    assert classification.NO_CLASS == -1
+    with pytest.raises(ValueError):
+        # A class that is not one of the task is not an example without a prediction
+        SENTENCE.metrics(["negation"], ["affirmation"], CLASSES)
 
 
 # ---------------------------------------------------------------------------------------------
