@@ -406,15 +406,25 @@ def read_arguments(argv=None):
     args['model_name'] = model.location
     args['hub_model_name'] = model.hub_name
 
+    def typed(name):
+        """Whether the command line of the run gives a value.
+
+        What a YAML file gives to every run is for the runs that use it: an architecture, for the models that
+        `models.yaml` does not have; a method, for the models of its architecture; a number of examples, a prompt
+        and the values of small matrices, for the runs whose method uses them. The other runs leave it. On its
+        own command line, a run is refused what it cannot use.
+        """
+        return args_cli.get(name) is not None
+
     # What the run does with its model: a method of its architecture, the first one when none is named
     try:
-        args['architecture'] = methods.architecture_for(model.name, args['architecture'])
+        args['architecture'] = methods.architecture_for(model.name, args['architecture'], typed('architecture'))
         method = args['method']
         if method is None and args['shots'] is not None and args['architecture'] == DECODER:
             # The number of examples that a decoder is shown names its method
             method = methods.of_shots(args['shots'])
-        args['method'] = methods.method_of(model.name, method, args['architecture'])
-        args['shots'] = methods.shots_of(args['method'], args['shots'])
+        args['method'] = methods.method_of(model.name, method, args['architecture'], typed('method'))
+        args['shots'] = methods.shots_of(args['method'], args['shots'], typed('shots'))
     except methods.NoMethod as error:
         raise Refused(str(error))
     if args['method'] in methods.WITHOUT_TRAINING:
@@ -438,7 +448,7 @@ def read_arguments(argv=None):
     # The small matrices of LoRA: the ones of the methods that train some
     for name in methods.ADAPTERS:
         if args['method'] not in methods.WITH_ADAPTERS:
-            if args.get(name) is not None:
+            if typed(name):
                 raise Refused(f"`--{name} {args[name]}`: `{name}` is a value of the small matrices that `lora` and `qlora` train, and `{args['method']}` trains none.")
             args[name] = None
     if args['method'] in methods.WITH_ADAPTERS:
@@ -456,10 +466,10 @@ def read_arguments(argv=None):
         except prompts.PromptError as error:
             raise Refused(str(error))
         args['prompt'], args['prompt_file'], args['prompt_digest'] = prompt.name, prompt.file, prompt.digest
-    elif args['prompt'] is not None:
+    elif typed('prompt'):
         raise Refused(f"`--prompt {args['prompt']}`: a prompt is what a decoder is asked, and {model.name} is an encoder.")
     else:
-        args['prompt_file'], args['prompt_digest'] = None, None
+        args['prompt'], args['prompt_file'], args['prompt_digest'] = None, None, None
 
     # What the run is computed on: one GPU, unless it is said otherwise
     try:

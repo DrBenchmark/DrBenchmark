@@ -57,6 +57,26 @@ def test_method_of_a_run_is_one_of_the_architecture_of_its_model(models):
         assert str(error.value) == f"`{method}` is not a method of first/model, which is an encoder: the methods of an encoder are full_finetuning."
 
 
+def test_what_a_file_gives_to_every_run_is_for_the_runs_that_use_it(models):
+    """An architecture, a method or a number of examples that is not typed for a run: the run that cannot use it leaves it, and what is none is still refused."""
+    # The architecture of a file is the one of the models that `models.yaml` does not have
+    assert methods.architecture_for("first/model", "decoder", typed=False) == "encoder" and methods.architecture_for("Writer", "encoder", typed=False) == "decoder"
+    assert methods.architecture_for("another/model", "decoder", typed=False) == "decoder"
+    with pytest.raises(methods.NoMethod):
+        methods.architecture_for("first/model", "seq2seq", typed=False)
+    # The method of a file is the one of the models of its architecture
+    assert methods.method_of("first/model", "lora", typed=False) == "full_finetuning" and methods.method_of("writer/model", "lora", typed=False) == "lora"
+    assert methods.method_of("first/model", "zero_shot", typed=False) == "full_finetuning" and methods.method_of("first/model", "full_finetuning", typed=False) == "full_finetuning"
+    with pytest.raises(methods.NoMethod) as error:
+        methods.method_of("first/model", "loar", typed=False)
+    assert str(error.value) == "`loar` is not a method of first/model, which is an encoder: the methods of an encoder are full_finetuning."
+    # The number of examples of a file is the one of the runs that show several
+    assert [methods.shots_of(method, 3, typed=False) for method in ("full_finetuning", "zero_shot", "one_shot", "few_shot", "lora", "qlora")] == [None, None, 1, 3, None, None]
+    assert methods.shots_of("few_shot", None, typed=False) == 5
+    with pytest.raises(methods.NoMethod):
+        methods.shots_of("few_shot", 1, typed=False)
+
+
 def test_training_of_a_decoder_has_the_values_of_its_method():
     """A few epochs on batches of 16 examples: all the weights are trained with a small learning rate, and the small matrices of LoRA with a larger one."""
     assert methods.training_of_a_decoder("full_finetuning") == {"epochs": 3, "batch_size": 4, "gradient_accumulation_steps": 4, "learning_rate": 2e-5, "weight_decay": 0.0}

@@ -57,33 +57,45 @@ def a(architecture):
     return f"{'an' if architecture[0] in 'aeiou' else 'a'} {architecture}"
 
 
-def architecture_for(model, asked=None):
+def architecture_for(model, asked=None, typed=True):
     """The architecture of the model of a run: the one of its part of `models.yaml`, or the one that the run gives for a model that the file does not have.
 
     `model` is the name of the model, as `models.yaml` has it. A model that the file does not have
     is an encoder when the run does not say what it is. `NoMethod` for an architecture that is not
     one, and for the one that the file does not give to the model.
+
+    `typed` is whether the run itself asks for this architecture, on its command line. What a YAML
+    file gives to every run is for the runs that use it: an architecture, for the models that
+    `models.yaml` does not have.
     """
     if asked is not None and asked not in METHODS:
         raise NoMethod(f"`{asked}` is not an architecture: a model is {' or '.join(a(architecture) for architecture in METHODS)}.")
     written = architecture_in_the_file(model)
     if asked is not None and written is not None and asked != written:
+        if not typed:
+            return written
         part = next(part for part, architecture in PARTS.items() if architecture == written)
         raise NoMethod(f"{model} is {a(written)}: it is in the part `{part}:` of models.yaml, and cannot be {a(asked)}.")
     return asked or written or ENCODER
 
 
-def method_of(model, method=None, architecture=None):
+def method_of(model, method=None, architecture=None, typed=True):
     """The method of a run for a model: the one that is asked for, or the first one of the architecture of the model.
 
     `model` is the name of the model, as `models.yaml` has it, and `architecture` its architecture
     when the run gives it. `NoMethod` when the method is not one of its architecture.
+
+    `typed` is whether the run itself asks for this method, on its command line. The method that a
+    YAML file gives to every run is for the models of its architecture: a model of the other one has
+    the first method of its own. A method that is none is refused, wherever it is written.
     """
     architecture = architecture_for(model, architecture)
     methods = METHODS[architecture]
     if method is None:
         return methods[0]
     if method not in methods:
+        if not typed and any(method in of_another for of_another in METHODS.values()):
+            return methods[0]
         raise NoMethod(f"`{method}` is not a method of {model}, which is {a(architecture)}: the methods of {a(architecture)} are {', '.join(methods)}.")
     return method
 
@@ -100,13 +112,18 @@ def of_shots(shots):
     return ZERO_SHOT if shots == 0 else ONE_SHOT if shots == 1 else FEW_SHOT
 
 
-def shots_of(method, shots=None):
+def shots_of(method, shots=None, typed=True):
     """The number of examples of the training set that a run shows to its model: None for a run that shows none.
 
     `shots` is the number that the run gives, `--shots`. `zero_shot` shows none, `one_shot` one, and
     `few_shot` the number that is given, at least 2: `FEW_SHOTS` when none is. `NoMethod` for a number
     that is not the one of the method, and for a method that shows no example.
+
+    `typed` is whether the run itself gives this number, on its command line. The number that a YAML
+    file gives to every run is the one of the runs whose method shows several examples.
     """
+    if method != FEW_SHOT and not typed:
+        shots = None
     if method == FEW_SHOT:
         if shots is None:
             return FEW_SHOTS

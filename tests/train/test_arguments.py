@@ -1012,6 +1012,70 @@ def test_small_matrices_are_the_ones_of_the_methods_that_train_some(parse, model
     assert str(error.value) == f"`lora` is not a method of {MODEL}, which is an encoder: the methods of an encoder are full_finetuning."
 
 
+def test_values_of_a_file_are_for_the_runs_that_use_them(parse, models_file, tmp_path, monkeypatch):
+    """`config.yaml` gives values to every run: a method, a number of examples, a prompt or the values of small matrices are left by the runs that do not use them.
+
+    With an encoder and a decoder among the models of a command, the file says what the decoders do, and the encoders are fine-tuned as they are.
+    """
+    config = tmp_path / "config.yaml"
+    config.write_text("offline: True\nmax_position_embeddings: 512\n")
+    monkeypatch.setattr(paths, "CONFIG_FILE", str(config))
+    reference = parse("cas-cls", "--seed", "1")
+
+    def given(written, *options, model=MODEL):
+        config.write_text("offline: True\nmax_position_embeddings: 512\n" + written)
+        return parse("cas-cls", "--seed", "1", *options, model=model)
+
+    file = "architecture: decoder\nmethod: lora\nshots: 3\nprompt: default\nlora_r: 2\nlora_alpha: 4\nlora_dropout: 0.0\n"
+    # An encoder of the file of the models is what it was: its run has the same name
+    encoder = given(file, model="Reader")
+    assert vars(encoder) == vars(reference) and run_module.create_run_name(encoder) == run_module.create_run_name(reference)
+    assert (encoder.architecture, encoder.method, encoder.shots, encoder.prompt, encoder.prompt_file, encoder.lora_r) == ("encoder", "full_finetuning", None, None, None, None)
+    # A decoder has the method of the file, with its matrices: this method shows no example
+    decoder = given(file, model="Writer")
+    assert (decoder.architecture, decoder.method, decoder.shots, decoder.prompt) == ("decoder", "lora", None, "default")
+    assert (decoder.lora_r, decoder.lora_alpha, decoder.lora_dropout) == (2, 4, 0.0)
+    # A model that the file of the models does not have is what `config.yaml` says
+    assert (given(file, model="another/model").architecture, given(file, model="another/model").method) == ("decoder", "lora")
+    # The method that the command line gives takes the place of the one of the file, and has what it uses of it
+    few = given(file, "--method", "few_shot", model="Writer")
+    assert (few.method, few.shots, few.lora_r, few.lora_alpha, few.lora_dropout) == ("few_shot", 3, None, None, None)
+    assert [given(file, "--method", method, model="Writer").shots for method in ("zero_shot", "one_shot", "full_finetuning", "qlora")] == [None, 1, None, None]
+
+    # Without a method, the number of examples of the file names the one of a decoder, and an encoder leaves it
+    assert (given("shots: 3\n", model="Writer").method, given("shots: 3\n", model="Writer").shots) == ("few_shot", 3)
+    assert (given("shots: 1\n", model="Writer").method, given("shots: 0\n", model="Writer").method) == ("one_shot", "zero_shot")
+    assert vars(given("shots: 3\nmethod: zero_shot\n", model="Reader")) == vars(reference)
+    # A method of the encoders is left by a decoder, which has the first one of its own
+    assert given("method: zero_shot\n", model="Reader").method == "full_finetuning"
+
+    # What is wrong is refused, wherever it is written: a method or an architecture that is none, a number that the method of the run cannot show
+    for written, options, said in (
+        ("method: loar\n", (), "`loar` is not a method of writer/model, which is a decoder: the methods of a decoder are zero_shot, one_shot, few_shot, full_finetuning, lora, qlora."),
+        ("architecture: seq2seq\n", (), "`seq2seq` is not an architecture: a model is an encoder or a decoder."),
+        ("shots: 1\n", ("--method", "few_shot"), "`--shots 1`: a `few_shot` run shows at least 2 examples. `one_shot` shows one, and `zero_shot` none."),
+        ("prompt: another\n", (), f"`another` is neither a prompt of {RECIPES / 'cas' / 'prompts' / 'cls.yaml'}, which has `default`, nor a file of prompts."),
+        ("method: lora\nlora_r: 0\n", (), "`lora_r` must be a whole number, at least 1, got 0: it is the rank of the small matrices that the run trains."),
+    ):
+        with pytest.raises(script_arguments.Refused) as error:
+            given(written, *options, model="Writer")
+        assert str(error.value) == said
+    with pytest.raises(script_arguments.Refused) as error:
+        given("method: loar\n", model="Reader")
+    assert str(error.value) == f"`loar` is not a method of {MODEL}, which is an encoder: the methods of an encoder are full_finetuning."
+    # And a run is still refused what its own command line asks for and it cannot use
+    for options, said in (
+        (("--shots", "3"), "`--shots 3`: a `full_finetuning` run shows no example of the training set to its model: a decoder is shown some by `one_shot` and `few_shot`."),
+        (("--prompt", "default"), f"`--prompt default`: a prompt is what a decoder is asked, and {MODEL} is an encoder."),
+        (("--lora_r", "8"), "`--lora_r 8`: `lora_r` is a value of the small matrices that `lora` and `qlora` train, and `full_finetuning` trains none."),
+        (("--method", "lora"), f"`lora` is not a method of {MODEL}, which is an encoder: the methods of an encoder are full_finetuning."),
+        (("--architecture", "decoder"), f"{MODEL} is an encoder: it is in the part `encoders:` of models.yaml, and cannot be a decoder."),
+    ):
+        with pytest.raises(script_arguments.Refused) as error:
+            given(file, *options, model="Reader")
+        assert str(error.value) == said
+
+
 def test_architecture_of_a_model_that_the_file_does_not_have_is_given(parse, models_file):
     """A model that the file of the models does not have is an encoder, unless the run says that it is a decoder."""
     assert parse("cas-cls", "--seed", "1", model="another/model").architecture == "encoder"
