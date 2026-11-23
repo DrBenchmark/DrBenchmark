@@ -2,8 +2,8 @@
 
 from sklearn.metrics import accuracy_score, classification_report, precision_recall_fscore_support
 
-# The number of the class of an example that has no prediction: it is none of the classes. The example is wrong for its
-# class, and is the prediction of no class.
+# The number of the class of an example that has no prediction, as the answer of a decoder that could not be read: it is none
+# of the classes. The example is wrong for its class, and is the prediction of no class.
 NO_CLASS = -1
 
 

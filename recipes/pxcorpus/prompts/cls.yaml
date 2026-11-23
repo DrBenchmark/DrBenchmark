@@ -1,0 +1,15 @@
+# The prompts of the task for a decoder, each under its name: `--prompt <name>` chooses one, and the first one is the
+# prompt of a run that names none. `user` is what the model is asked for an example: a template, which is given the
+# columns that the task gives to read, and the names of the classes, `labels`. See docs/decoders.md.
+default:
+  system: |-
+    Tu es un assistant de prescription médicale, à qui des médecins dictent leurs prescriptions.
+  user: |-
+    Phrase dictée : {{ tokens | join(' ') }}
+
+    Quelle est l'intention de cette phrase ?
+    - medical_prescription : elle prescrit un médicament ;
+    - negate : elle annule ce qui vient d'être dit ;
+    - replace : elle remplace ce qui vient d'être dit ;
+    - none : aucune de ces intentions.
+    Réponds uniquement par l'une de ces classes, sans explication : {{ labels | join(', ') }}.

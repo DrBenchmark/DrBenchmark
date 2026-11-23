@@ -8,6 +8,7 @@ The [main README](../README.md) presents the benchmark and how to run it. These 
 | [adding_a_task.md](./adding_a_task.md)  | A guide to add a task, from a template recipe                                                           |
 | [corpus.md](./corpus.md)                | The corpora: the format they are saved in, the command that manages them, a corpus of your own          |
 | [model.md](./model.md)                  | The models: `models.yaml` and its short names, the copies, the models that the runs kept                |
+| [decoders.md](./decoders.md)            | The models that generate a text: their methods, the prompts of a task, how an answer is read            |
 | [task.md](./task.md)                    | What a task is: its script, its YAML file and its kind                                                  |
 | [train.md](./train.md)                  | The command that trains: the runs, their names and their results, the GPUs, SLURM                       |
 | [predict.md](./predict.md)              | Predicting with a model that a run kept                                                                 |
@@ -32,7 +33,7 @@ The commands are run from the root of the repository, or from any directory once
 | Directory of the repository     | What it has                                                                      |
 |:--------------------------------|:---------------------------------------------------------------------------------|
 | `drbenchmark/`                  | The package                                                                      |
-| `recipes/<recipe>/`             | The script and the YAML file of each task of a corpus, and its description       |
+| `recipes/<recipe>/`             | The script, the YAML file and the prompts of each task of a corpus, and its description |
 | `corpora/<corpus>/<subset>/`    | The corpora that are saved, in one format, with their manifests                  |
 | `models/pretrained/`            | The copies of the models that are fine-tuned, under their names                  |
 | `models/fine_tuned/<task>/`     | The models that the runs kept                                                    |

@@ -19,7 +19,7 @@ The functions do what the commands do, with the same files: a run that `train` c
 Trains a model on a task and evaluates it, as the command does for one run, and returns the run, read from its results.
 
 - `task` is a name of task of the benchmark, and `model` a short name of `models.yaml`, a name of the HuggingFace Hub or the path of a directory.
-- `options` are the options of a run: `epochs=2`, `offline=False`, `devices="cpu"`, `keep_model=False`... They are the ones of `python -m drbenchmark.train.cli --help`, and the directories `run_dir`, `output_dir` and `data_dir`.
+- `options` are the options of a run: `epochs=2`, `offline=False`, `devices="cpu"`, `keep_model=False`... They are the ones of `python -m drbenchmark.train.cli --help`, and the directories `run_dir`, `output_dir` and `data_dir`. A decoder is evaluated in the same way, `train("cas-cls", "mistralai/Mistral-7B-Instruct-v0.3", architecture="decoder", prompt="default")`: see [decoders.md](./decoders.md).
 - A run whose results exist is not computed again: it is returned as it was computed.
 - A run that fails raises `drbenchmark.api.TrainError`. With `quiet=True`, what the run prints is kept, and is in the message of the error.
 

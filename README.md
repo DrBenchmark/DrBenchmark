@@ -84,7 +84,7 @@ python -m drbenchmark.train.cli --tasks all --nb-run 4 --slurm default --submit
 
 ### Documentation
 
-[docs/](./docs/README.md) has a page for each part of the toolkit: the [corpora](./docs/corpus.md), the [models](./docs/model.md), the [tasks](./docs/task.md), the [training](./docs/train.md), the [predictions](./docs/predict.md), the [metrics](./docs/metrics.md) and the [tools](./docs/tools.md). [docs/migration.md](./docs/migration.md) is for a repository that was used before the package `drbenchmark`: it says where everything went, and how to keep the runs that were computed.
+[docs/](./docs/README.md) has a page for each part of the toolkit: the [corpora](./docs/corpus.md), the [models](./docs/model.md), the [tasks](./docs/task.md), the [training](./docs/train.md), the [predictions](./docs/predict.md), the [metrics](./docs/metrics.md) and the [tools](./docs/tools.md). [docs/decoders.md](./docs/decoders.md) is for the models that generate a text, as the large language models: a run asks one the prompt of its task for each example, without training it. [docs/migration.md](./docs/migration.md) is for a repository that was used before the package `drbenchmark`: it says where everything went, and how to keep the runs that were computed.
 
 The benchmark is also used from Python ([docs/api.md](./docs/api.md)):
 
@@ -99,7 +99,7 @@ corpus = load_corpus("CAS", "pos")
 ## Evaluate other models
 
 1. Open the `./models.yaml` file.
-2. Add a line for each model you wish to evaluate, in the part of its architecture: a short name, then the name of its repository on the HuggingFace Hub, or the path of its directory (_prefer absolute file path_). The file has a part for the encoders, `encoders:`, which are BERT and the models that were built after it, and a part for the decoders, `decoders:`. The lines that start with `#` are ignored.
+2. Add a line for each model you wish to evaluate, in the part of its architecture: a short name, then the name of its repository on the HuggingFace Hub, or the path of its directory (_prefer absolute file path_). The file has a part for the encoders, `encoders:`, which are BERT and the models that were built after it, and a part for the decoders, `decoders:`, which are the models that generate a text: a run fine-tunes an encoder, and asks a decoder the prompt of its task ([docs/decoders.md](./docs/decoders.md)). The lines that start with `#` are ignored.
 
 For example, we chose the following models for the DrBenchmark paper:
 

@@ -19,6 +19,7 @@ huggingface_hub>=0.21.4,<1
 scikit-learn>=1.4.2,<2  # 1.4 for root_mean_squared_error, 1.4.2 for NumPy 2, which pyarrow needs
 seqeval<2  # the scores of the tasks that label words
 accelerate>=0.26,<2  # why ?
+jinja2<4  # the prompts of the decoders, and the chat templates of their tokenizers
 tensorboardX<3
 sacremoses<1  # for flaubert
 sentencepiece<1  # for flaubert

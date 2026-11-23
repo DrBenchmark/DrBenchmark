@@ -1,0 +1,19 @@
+# The prompts of the task for a decoder, each under its name: `--prompt <name>` chooses one, and the first one is the
+# prompt of a run that names none. `user` is what the model is asked for an example: a template, which is given the
+# columns that the task gives to read. See docs/decoders.md.
+default:
+  system: |-
+    Tu es un assistant médical, qui répond à des questions à choix multiples d'examens de médecine.
+  user: |-
+    {% if clinical_case %}
+    {{ clinical_case }}
+
+    {% endif %}
+    {{ question }}
+    A. {{ answer_a }}
+    B. {{ answer_b }}
+    C. {{ answer_c }}
+    D. {{ answer_d }}
+    E. {{ answer_e }}
+
+    Une seule réponse est juste. Réponds uniquement par la lettre de la bonne réponse, sans explication.

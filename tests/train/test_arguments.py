@@ -414,7 +414,7 @@ def test_only_what_a_run_computes_is_in_its_name(parse):
         changed = dict(vars(args), **{argument: "something else"})
         assert (run_module.create_run_name(changed) == name) == (argument in run_module.NOT_IN_RUN_NAME), argument
     assert sorted(run_module.NOT_IN_RUN_NAME) == [
-        "config", "data_dir", "devices", "hub_model_name", "keep_model", "model_name", "offline", "output_dir", "run_dir", "strategy"]
+        "config", "data_dir", "devices", "hub_model_name", "keep_model", "model_name", "offline", "output_dir", "prompt", "prompt_file", "run_dir", "strategy"]
 
 
 @pytest.mark.parametrize("task", ALL_TASKS, ids=task_ids)
@@ -843,28 +843,130 @@ def test_run_has_a_method_of_the_architecture_of_its_model(parse, tmp_path, monk
         parse("cas-pos", "--seed", "1", "--method", "zero_shot")
     assert str(error.value) == f"`zero_shot` is not a method of {MODEL}, which is an encoder: the methods of an encoder are full_finetuning."
     assert isinstance(error.value, script_arguments.Refused)
-    # The architecture of a model is the one of its part of the file of the models: nothing runs a decoder
+    # An encoder is asked nothing: it has no prompt
+    assert (args.architecture, args.prompt, args.prompt_file, args.prompt_digest) == ("encoder", None, None, None)
+    with pytest.raises(script_arguments.Refused) as error:
+        parse("cas-cls", "--seed", "1", "--prompt", "default")
+    assert str(error.value) == f"`--prompt default`: a prompt is what a decoder is asked, and {MODEL} is an encoder."
+
+
+@pytest.fixture
+def models_file(tmp_path, monkeypatch):
+    """A file of the models that has an encoder and a decoder."""
     models = tmp_path / "models.yaml"
     models.write_text(f"encoders:\n  Reader: {MODEL}\ndecoders:\n  Writer: writer/model\n")
     monkeypatch.setattr(paths, "MODELS_FILE", str(models))
-    assert parse("cas-pos", "--seed", "1", model="reader").method == "full_finetuning"
-    for options in ((), ("--method", "full_finetuning")):
-        with pytest.raises(ValueError) as error:
+    return models
+
+
+def test_run_of_a_decoder_answers_without_training(parse, models_file):
+    """The architecture of a model is the one of its part of the file of the models: a decoder is not trained, unless another method is named."""
+    assert parse("cas-cls", "--seed", "1", model="reader").method == "full_finetuning"
+    args = parse("cas-cls", "--seed", "1", model="Writer")
+    assert (args.model, args.architecture, args.method) == ("writer/model", "decoder", "zero_shot")
+    named = parse("cas-cls", "--seed", "1", "--method", "zero_shot", "--architecture", "decoder", "--prompt", "default", model="writer")
+    assert vars(named) == vars(args) and run_module.create_run_name(named) == run_module.create_run_name(args)
+    # It has the prompt of its task, the first one of its file, which is named with what it has
+    assert (args.prompt, args.prompt_file, len(args.prompt_digest)) == ("default", str(RECIPES / "cas" / "prompts" / "cls.yaml"), 16)
+    # Nothing of a training: neither its hyper-parameters, nor the examples that it reads
+    for name in script_arguments.NOT_USED_WITHOUT_TRAINING:
+        assert getattr(args, name) is None, name
+    assert script_arguments.NOT_USED_WITHOUT_TRAINING == (
+        "epochs", "batch_size", "learning_rate", "weight_decay", "gradient_accumulation_steps", "max_position_embeddings", "train_ratio",
+        "max_train_samples", "max_val_samples")
+    given = parse("cas-cls", "--seed", "1", "--epochs", "3", "--batch_size", "2", "--learning_rate", "0.1", "--max_train_samples", "4", model="Writer")
+    assert vars(given) == vars(args)
+    # The examples of the test set are the ones that it answers
+    assert parse("cas-cls", "--seed", "1", "--max_test_samples", "4", model="Writer").max_test_samples == 4
+
+    with pytest.raises(script_arguments.Refused) as error:
+        parse("cas-cls", "--seed", "1", "--method", "full_finetuning", model="Writer")
+    assert str(error.value) == "`full_finetuning` is not a method of writer/model, which is a decoder: the methods of a decoder are zero_shot."
+    with pytest.raises(script_arguments.Refused) as error:
+        parse("cas-cls", "--seed", "1", "--devices", "2", "--strategy", "ddp", model="Writer")
+    assert str(error.value) == "`--strategy ddp` shares a training between several GPUs: a `zero_shot` run trains nothing."
+    with pytest.raises(script_arguments.Refused, match="^`--devices 2`: a run uses several GPUs with `--strategy ddp`."):
+        parse("cas-cls", "--seed", "1", "--devices", "2", model="Writer")
+
+
+def test_architecture_of_a_model_that_the_file_does_not_have_is_given(parse, models_file):
+    """A model that the file of the models does not have is an encoder, unless the run says that it is a decoder."""
+    assert parse("cas-cls", "--seed", "1", model="another/model").architecture == "encoder"
+    assert parse("cas-cls", "--seed", "1", "--architecture", "encoder", model="another/model").method == "full_finetuning"
+    args = parse("cas-cls", "--seed", "1", "--architecture", "decoder", model="another/model")
+    assert (args.model, args.architecture, args.method, args.prompt) == ("another/model", "decoder", "zero_shot", "default")
+    # The two runs of the model are two runs
+    assert run_module.create_run_name(args) != run_module.create_run_name(parse("cas-cls", "--seed", "1", model="another/model"))
+    with pytest.raises(script_arguments.Refused) as error:
+        parse("cas-cls", "--seed", "1", "--architecture", "decoder", model="Reader")
+    assert str(error.value) == f"{MODEL} is an encoder: it is in the part `encoders:` of models.yaml, and cannot be a decoder."
+    with pytest.raises(script_arguments.Refused) as error:
+        parse("cas-cls", "--seed", "1", "--architecture", "encoder", model="writer/model")
+    assert str(error.value) == "writer/model is a decoder: it is in the part `decoders:` of models.yaml, and cannot be an encoder."
+    with pytest.raises(SystemExit):
+        parse("cas-cls", "--seed", "1", "--architecture", "seq2seq", model="another/model")
+
+
+def test_decoder_is_refused_a_task_that_has_no_prompt(parse, models_file):
+    """A decoder is asked something for each example: a task without prompts is refused when the arguments are read, before anything is loaded."""
+    for options in ((), ("--prompt", "default"), ("--method", "zero_shot")):
+        with pytest.raises(script_arguments.Refused) as error:
             parse("cas-pos", "--seed", "1", *options, model="Writer")
-        assert str(error.value) == "writer/model is a decoder: a run has no method for a decoder."
+        assert str(error.value) == (
+            f"A decoder has no prompt for this task: {RECIPES / 'cas' / 'prompts' / 'pos.yaml'} is not there. The prompts of a task are written in this "
+            "file, which gives each of them a name, then its texts, `user` and `system`.")
+    with pytest.raises(script_arguments.Refused) as error:
+        parse("cas-cls", "--seed", "1", "--prompt", "another", model="Writer")
+    assert str(error.value) == f"`another` is neither a prompt of {RECIPES / 'cas' / 'prompts' / 'cls.yaml'}, which has `default`, nor a file of prompts."
+
+
+def test_run_of_a_decoder_is_named_with_what_its_prompt_has(parse, models_file, tmp_path):
+    """Another prompt is another run, under any name: a prompt that is given under another name, or from another file, is the same run."""
+    args = parse("cas-cls", "--seed", "1", model="Writer")
+    name = run_module.create_run_name(args)
+    written = (RECIPES / "cas" / "prompts" / "cls.yaml").read_text(encoding="utf-8")
+    same, other = tmp_path / "same.yaml", tmp_path / "other.yaml"
+    same.write_text(written.replace("default:", "mine:"), encoding="utf-8")
+    other.write_text(written.replace("Phrase :", "Texte :"), encoding="utf-8")
+    renamed = parse("cas-cls", "--seed", "1", "--prompt", str(same), model="Writer")
+    assert (renamed.prompt, renamed.prompt_file, renamed.prompt_digest) == ("mine", str(same), args.prompt_digest) and run_module.create_run_name(renamed) == name
+    changed = parse("cas-cls", "--seed", "1", "--prompt", str(other), model="Writer")
+    assert changed.prompt == "default" and changed.prompt_digest != args.prompt_digest and run_module.create_run_name(changed) != name
+    # The same prompt for the same sentences of another corpus
+    assert parse("essai-cls", "--seed", "1", model="Writer").prompt_digest == args.prompt_digest
+    # Neither the hyper-parameters of a training nor the seed of another run name it
+    assert run_module.create_run_name(parse("cas-cls", "--seed", "1", "--epochs", "7", "--learning_rate", "0.5", model="Writer")) == name
+    assert run_module.create_run_name(parse("cas-cls", "--seed", "2", model="Writer")) != name
+
+
+def test_decoder_needs_no_value_of_a_training(models_file, stores, tmp_path):
+    """The YAML file of a task that only decoders answer has no hyper-parameter of a training: an encoder asks for them."""
+    (tmp_path / "yaml").mkdir()
+    (tmp_path / "prompts").mkdir()
+    config = tmp_path / "yaml" / "cls.yaml"
+    config.write_text("task: mine-cls\ndataset: Some/Dataset\nmodel_name: writer/model\n")
+    (tmp_path / "prompts" / "cls.yaml").write_text("only:\n  user: '{{ text }}'\n")
+    args = script_arguments.read_arguments([f"--config={config}", "--seed", "1"])
+    assert (args["method"], args["prompt"], args["epochs"], args["batch_size"]) == ("zero_shot", "only", None, None)
+    with pytest.raises(script_arguments.Refused) as error:
+        script_arguments.read_arguments([f"--config={config}", "--seed", "1", "--model_name", MODEL])
+    assert str(error.value) == f"`epochs` is not given, and a run needs it: the YAML file of the task, {config}, gives it, or the command line with `--epochs`."
 
 
 def test_name_of_a_run_does_not_have_the_method_of_the_earlier_runs():
     """The runs that were computed before a run had a method fine-tuned all the weights of an encoder: they keep their names.
 
-    The first name is the one that the code gave before the option existed.
+    The first name is the one that the code gave before the options existed.
     """
     arguments = {"task": "cas-pos", "seed": 0, "epochs": 3, "train_ratio": 1.0}
-    assert run_module.create_run_name({**arguments, "method": "full_finetuning"}) == run_module.create_run_name(arguments) == "DrBenchmark-cas-pos-261a37e7dc0e846f"
-    # Another method is another run
+    earlier = "DrBenchmark-cas-pos-261a37e7dc0e846f"
+    assert run_module.create_run_name({**arguments, "method": "full_finetuning"}) == run_module.create_run_name(arguments) == earlier
+    assert run_module.create_run_name({**arguments, "method": "full_finetuning", "architecture": "encoder", "prompt": None, "prompt_digest": None}) == earlier
+    # Another method is another run, and so are another architecture and another prompt
     others = {run_module.create_run_name({**arguments, "method": method}) for method in ("lora", "zero_shot", None)}
-    assert len(others) == 3 and "DrBenchmark-cas-pos-261a37e7dc0e846f" not in others
-    assert run_module.UNNAMED_VALUES == {"method": "full_finetuning"}
+    others |= {run_module.create_run_name({**arguments, "architecture": "decoder"}), run_module.create_run_name({**arguments, "prompt_digest": "0123456789abcdef"})}
+    assert len(others) == 5 and earlier not in others
+    assert run_module.UNNAMED_VALUES == {"method": "full_finetuning", "architecture": "encoder", "prompt_digest": None}
 
 
 def test_options_of_a_command_line_are_shown_as_they_are_typed(said, monkeypatch):

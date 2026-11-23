@@ -89,9 +89,12 @@ def test_yaml_file(task):
 
 
 def test_recipes_only_have_their_scripts_and_their_yaml_files():
-    """Neither data, nor results, nor models: they are in the directories of the repository."""
+    """Neither data, nor results, nor models: they are in the directories of the repository. A recipe may have the prompts of its tasks."""
     for recipe in RECIPE_NAMES + ["template"]:
-        assert sorted(path.name for path in (RECIPES / recipe).iterdir() if not path.name.startswith(".")) == ["README.md", "scripts", "yaml"], recipe
+        assert sorted(path.name for path in (RECIPES / recipe).iterdir() if not path.name.startswith(".") and path.name != "prompts") == ["README.md", "scripts", "yaml"], recipe
+        # A file of prompts has the name of the YAML file of its task
+        if (RECIPES / recipe / "prompts").exists():
+            assert {path.name for path in (RECIPES / recipe / "prompts").iterdir()} <= {path.name for path in (RECIPES / recipe / "yaml").iterdir()}, recipe
         assert not [path for path in (RECIPES / recipe / "scripts").iterdir() if path.is_dir() and path.name != "__pycache__"], recipe
 
 

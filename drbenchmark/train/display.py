@@ -108,11 +108,14 @@ def scores_under(heading, scores, write=write):
         write(line)
 
 
-def test_scores(scores, examples, path=None, write=write):
+def test_scores(scores, examples, path=None, write=write, unread=None):
     """Write the scores that a run computed on the test set, and where its results are.
 
-    `scores` has each score by its name: {name: score}.
+    `scores` has each score by its name: {name: score}. `unread` is the number of answers of a
+    decoder that could not be read as predictions, which are wrong ones: None for a run that has no answer.
     """
     scores_under(f"Test set: {examples} examples", scores, write)
+    if unread is not None:
+        write(f"Answers that could not be read: {unread} of {examples}")
     if path is not None:
         write(f"Results: {path}")

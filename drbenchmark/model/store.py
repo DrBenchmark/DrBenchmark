@@ -148,20 +148,25 @@ def models_file():
     return {short: model for models in models_by_architecture().values() for short, model in models.items()}
 
 
-def architecture_of(model):
-    """The architecture of a model: the one of its part of `models.yaml`, and an encoder for a model that the file does not have.
+def architecture_in_the_file(model):
+    """The architecture that `models.yaml` gives to a model, the one of its part: None for a model that the file does not have.
 
-    The model is given by its name or by its short name, whatever their case. Without the file, every model is an encoder.
+    The model is given by its name or by its short name, whatever their case. Without the file, no model has one.
     """
     try:
         models = models_by_architecture()
     except FileNotFoundError:
-        return ENCODER
+        return None
     name = str(model).lower()
     for architecture, of_the_part in models.items():
         if any(name in (short.lower(), written.lower()) for short, written in of_the_part.items()):
             return architecture
-    return ENCODER
+    return None
+
+
+def architecture_of(model):
+    """The architecture of a model: the one of its part of `models.yaml`, and an encoder for a model that the file does not have."""
+    return architecture_in_the_file(model) or ENCODER
 
 
 def models_to_evaluate():

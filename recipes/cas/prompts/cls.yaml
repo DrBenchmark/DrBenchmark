@@ -1,0 +1,11 @@
+# The prompts of the task for a decoder, each under its name: `--prompt <name>` chooses one, and the first one is the
+# prompt of a run that names none. `user` is what the model is asked for an example: a template, which is given the
+# columns that the task gives to read, and the names of the classes, `labels`. See docs/decoders.md.
+default:
+  system: |-
+    Tu es un assistant spécialisé dans l'analyse de textes médicaux en français.
+  user: |-
+    Phrase : {{ tokens | join(' ') }}
+
+    Cette phrase contient-elle une négation (negation), une spéculation, c'est-à-dire une hypothèse ou une incertitude (speculation), les deux (negation_speculation), ou ni l'une ni l'autre (neutral) ?
+    Réponds uniquement par l'une de ces classes, sans explication : {{ labels | join(', ') }}.

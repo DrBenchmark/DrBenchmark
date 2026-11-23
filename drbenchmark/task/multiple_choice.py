@@ -73,6 +73,7 @@ class Task(sequence_classification.Task):
     """
 
     kind = "multiple-choice question answering"
+    decoder = "multiple_choice"
 
     def __init__(self, dataset, build_text, inputs, labels, label_column="correct_answers", letters=LETTERS, id_column="id"):
         super().__init__(dataset, build_text, inputs, label_column, id_column)

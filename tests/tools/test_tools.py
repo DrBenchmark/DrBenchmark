@@ -624,10 +624,16 @@ def test_runs_that_were_computed_before_a_run_had_a_method_are_averaged_with_the
     assert {metric: sorted(values) for metric, values in runs.results()["some/model"]["morfitt|cls|1.0"].items()} == {
         "macro_f1": [0.5, 1.0], "weighted_f1": [0.25, 0.75]}
 
+    # What a run of today says of its model, which was true of every earlier run: an encoder, which is asked nothing
+    runs.write_run("with_its_architecture", scores=(1.0, 0.75), method="full_finetuning", architecture="encoder", prompt=None, prompt_file=None, prompt_digest=None)
+    completed = runs.collect_and_average_scores()
+    assert completed.returncode == 0, completed.stderr[-3000:]
+    assert sorted(runs.results()["some/model"]["morfitt|cls|1.0"]["macro_f1"]) == [0.5, 1.0, 1.0]
+
     runs.write_run("another_method", scores=(1.0, 1.0), method="lora")
     completed = runs.collect_and_average_scores()
     assert completed.returncode == 1
-    assert "some/model | morfitt-cls | 1.0 of the training set\n    method\n        full_finetuning: 2 run(s)\n" in completed.stderr
+    assert "some/model | morfitt-cls | 1.0 of the training set\n    method\n        full_finetuning: 3 run(s)\n" in completed.stderr
     assert "        lora: 1 run(s)\n" in completed.stderr
 
 

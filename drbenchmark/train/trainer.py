@@ -387,7 +387,7 @@ def as_written(args):
     The results of a run do not depend on where the repository is.
     """
     written = dict(vars(args))
-    for name in ("config", "output_dir", "run_dir", "data_dir", "model_name"):
+    for name in ("config", "output_dir", "run_dir", "data_dir", "model_name", "prompt_file"):
         if isinstance(written.get(name), str) and (os.path.exists(written[name]) or os.path.isabs(written[name])):
             written[name] = model_store.in_repository(written[name])
     return written
@@ -415,7 +415,8 @@ def write_results(run, metrics, identifiers, real_labels, system_predictions, ke
 
     `kept` is the directory of the model that the run keeps, `validation` the score that chose it,
     and `loaded` the model as the run loaded it. `more` is what a run has of its own, by its name:
-    the state of its training, for a run that trained its model.
+    the state of its training, or its prompt and the answers of its model, `answers`, with the
+    number of the ones that could not be read.
     """
     directory = os.path.dirname(os.path.abspath(run.path))
     os.makedirs(directory, exist_ok=True)
@@ -435,5 +436,5 @@ def write_results(run, metrics, identifiers, real_labels, system_predictions, ke
             },
             **more,
         }, f, ensure_ascii=False, indent=4, default=np_encoder)
-    display.test_scores(shown_scores(run.args.task, metrics), len(real_labels), display.shown_path(run.path))
+    display.test_scores(shown_scores(run.args.task, metrics), len(real_labels), display.shown_path(run.path), unread=(more.get("answers") or {}).get("unread"))
     report_status(COMPUTED, run.path)

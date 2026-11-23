@@ -219,6 +219,64 @@ def byte_level_tokenizer(add_prefix_space=False, after_a_split=False):
     )
 
 
+# The chat template of the small decoder: each message after its role, then the role of what the model writes
+CHAT_TEMPLATE = (
+    "{{ bos_token }}{% for message in messages %}<|{{ message['role'] }}|>\n{{ message['content'] }}\n{% endfor %}"
+    "{% if add_generation_prompt %}<|assistant|>\n{% endif %}"
+)
+# The one of a model that is told nothing before what it is asked: its template stops on a first message of this kind
+CHAT_TEMPLATE_WITHOUT_SYSTEM = "{% if messages[0]['role'] == 'system' %}{{ raise_exception('System role not supported') }}{% endif %}" + CHAT_TEMPLATE
+
+
+def build_tiny_decoder(path, answer="A", chat_template=CHAT_TEMPLATE):
+    """A GPT-2 with 2 small layers, which always generates `answer`, and a byte-level tokenizer.
+
+    The weights of the model are set so that the token `answer` has the highest score after any text:
+    what a run reads in the answers of its model is known. The model writes it as many times as it
+    may generate a token: an answer that ends with a space is then written as words. The tokenizer begins a text with `<s>`, as
+    the ones of the decoders do, and has a chat template, unless `chat_template` is None: the model
+    then continues a text.
+    """
+    import torch
+    from tokenizers import Tokenizer, decoders, models, pre_tokenizers, processors
+    from transformers import GPT2Config, GPT2LMHeadModel, PreTrainedTokenizerFast
+
+    tokens = ["<pad>", "<unk>", "<s>", "</s>"] + sorted(pre_tokenizers.ByteLevel.alphabet())
+    # The answer as the byte level writes it: a space is a character of its own
+    [(answer, _)] = pre_tokenizers.ByteLevel(add_prefix_space=False, use_regex=False).pre_tokenize_str(answer)
+    if answer not in tokens:
+        # A token that no text is split into: the model only writes it
+        tokens.append(answer)
+    vocab = {token: index for index, token in enumerate(tokens)}
+
+    tokenizer = Tokenizer(models.BPE(vocab=vocab, merges=[], unk_token="<unk>"))
+    tokenizer.pre_tokenizer = pre_tokenizers.ByteLevel(add_prefix_space=False)
+    tokenizer.decoder = decoders.ByteLevel()
+    tokenizer.post_processor = processors.TemplateProcessing(single="<s> $A", pair="<s> $A $B", special_tokens=[("<s>", vocab["<s>"])])
+    fast = PreTrainedTokenizerFast(
+        tokenizer_object=tokenizer,
+        unk_token="<unk>",
+        pad_token="<pad>",
+        bos_token="<s>",
+        eos_token="</s>",
+        model_max_length=4096,
+        model_input_names=["input_ids", "attention_mask"],
+    )
+    fast.chat_template = chat_template
+    fast.save_pretrained(path)
+
+    config = GPT2Config(vocab_size=len(vocab), n_positions=4096, n_embd=32, n_layer=2, n_head=2, bos_token_id=vocab["<s>"], eos_token_id=vocab["</s>"])
+    model = GPT2LMHeadModel(config)
+    with torch.no_grad():
+        # The last layer gives the same vector whatever the model read, and the score of a token is the first number of its embedding
+        model.transformer.ln_f.weight.zero_()
+        model.transformer.ln_f.bias.zero_()
+        model.transformer.ln_f.bias[0] = 1.0
+        model.transformer.wte.weight[:, 0] = 0.0
+        model.transformer.wte.weight[vocab[answer], 0] = 10.0
+    model.save_pretrained(path)
+
+
 def knows_modernbert():
     """Whether the version of transformers that is installed knows ModernBERT: the first one is 4.48."""
     import transformers
@@ -358,6 +416,14 @@ def tiny_flaubert(tmp_path_factory):
 def tiny_drbert(tmp_path_factory):
     path = tmp_path_factory.mktemp("models") / "tiny-drbert"
     build_tiny_drbert(path)
+    return path
+
+
+@pytest.fixture(scope="session")
+def tiny_decoder(tmp_path_factory):
+    """A small decoder with a chat template, which answers `A` to everything."""
+    path = tmp_path_factory.mktemp("tiny_decoder")
+    build_tiny_decoder(path)
     return path
 
 

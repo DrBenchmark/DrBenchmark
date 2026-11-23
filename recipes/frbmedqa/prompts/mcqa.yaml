@@ -1,0 +1,18 @@
+# The prompts of the task for a decoder, each under its name: `--prompt <name>` chooses one, and the first one is the
+# prompt of a run that names none. `user` is what the model is asked for an example: a template, which is given the
+# columns that the task gives to read, and the names of the classes, `labels`. See docs/decoders.md.
+default:
+  system: |-
+    Tu es un assistant spécialisé en biomédecine, qui répond à des questions sur des textes scientifiques.
+  user: |-
+    {{ passage }}
+
+    Dans la phrase suivante, @placeholder remplace une entité du texte :
+    {{ question }}
+
+    Les entités candidates, chacune après son numéro :
+    {% for candidate in candidates.split('|') %}
+    {{ loop.index0 }} : {{ candidate | trim }}
+    {% endfor %}
+
+    Quelle entité @placeholder remplace-t-il ? Réponds uniquement par son numéro, sans explication.

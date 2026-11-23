@@ -1,0 +1,14 @@
+# The prompts of the task for a decoder, each under its name: `--prompt <name>` chooses one, and the first one is the
+# prompt of a run that names none. `user` is what the model is asked for an example: a template, which is given the
+# columns that the task gives to read, and the names of the classes, `labels`. See docs/decoders.md.
+default:
+  system: |-
+    Tu es un assistant spécialisé dans l'analyse de textes médicaux en français.
+  user: |-
+    Phrase source : {{ source }}
+
+    Phrase 1 : {{ cible_1 }}
+    Phrase 2 : {{ cible_2 }}
+    Phrase 3 : {{ cible_3 }}
+
+    Laquelle de ces trois phrases est la plus proche de la phrase source par son sens ? Réponds uniquement par son numéro, 1, 2 ou 3, sans explication.

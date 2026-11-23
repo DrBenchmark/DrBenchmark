@@ -3,8 +3,9 @@
 A task says what does not depend on the model: its dataset, what an example gives to read, what
 should be predicted for it, and the scores of predictions. What an encoder does for a task of its
 kind is in `drbenchmark.model.encoders`, which the task names: `encode` and `decode` are the
-functions of the module of its kind, unless the task has its own. `train` does the run of a script,
-whatever its model and its method: `drbenchmark.model.methods` is the one entry of the runs.
+functions of the module of its kind, unless the task has its own. What a decoder does for it is in
+`drbenchmark.model.decoders`, which the task names too. `train` does the run of a script, whatever
+its model and its method: `drbenchmark.model.methods` is the one entry of the runs.
 
 This module does not load the libraries that train.
 """
@@ -27,8 +28,10 @@ class Task:
 
     #: Name of the kind of task
     kind = None
-    #: The module of `drbenchmark.model.encoders` that has what an encoder does for a task of this kind
+    #: The module of `drbenchmark.model.encoders` that has what an encoder does for a task of this kind: None when an encoder does nothing for it
     encoder = None
+    #: The module of `drbenchmark.model.decoders` that has what a decoder does for a task of this kind: None when a decoder does nothing for it
+    decoder = None
     #: The columns of an example that the model reads, in their order: {column: "text" or "words"}
     inputs = {}
     #: The column of an annotated example that has what the model should predict
@@ -79,7 +82,8 @@ class Task:
     def metrics(self, references, predictions, labels, identifiers=None):
         """The scores of predictions against references: the ones that a run computes on the test set.
 
-        A prediction is None for an example that has none: it is a wrong prediction.
+        A prediction is None for an example that has none: the answer of a decoder that could not
+        be read. It is a wrong prediction.
         """
         raise NotImplementedError
 

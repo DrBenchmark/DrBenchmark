@@ -17,7 +17,7 @@ What is to change in these files is marked `TODO`. A recipe has nothing else: th
 
 ## 1. Choose the kind of the task
 
-The code that trains and evaluates is in the package, with one module for each kind of task: [drbenchmark/task/](../drbenchmark/task/) has what a task is, and [drbenchmark/model/encoders/](../drbenchmark/model/encoders/) what fine-tunes an encoder for it. The script of a task creates the `Task` of its kind.
+The code that trains and evaluates is in the package, with one module for each kind of task: [drbenchmark/task/](../drbenchmark/task/) has what a task is, and [drbenchmark/model/encoders/](../drbenchmark/model/encoders/) what fine-tunes an encoder for it. The script of a task creates the `Task` of its kind. For a decoder to answer the task too, when its kind is one that a decoder answers, the recipe has a file of prompts, `prompts/<task>.yaml`: see [decoders.md](./decoders.md).
 
 | Kind of task                         | Module                         | What the script gives                                                   | Columns of the dataset                                                                                         | Its name has    |
 |:-------------------------------------|:-------------------------------|:------------------------------------------------------------------------|:---------------------------------------------------------------------------------------------------------------|:----------------|

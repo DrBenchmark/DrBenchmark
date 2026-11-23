@@ -15,7 +15,8 @@ import argparse
 from . import display
 from .. import dependencies, paths
 from ..model import methods
-from ..model.store import TRUSTED_CODE, ModelsFileError, resolve
+from ..model.decoders import prompts
+from ..model.store import DECODER, TRUSTED_CODE, ModelsFileError, resolve
 from .run import ALREADY_COMPUTED, EARLIER_NAMES, get_run_path, report_status
 from .runs import shown_scores
 
@@ -65,7 +66,11 @@ def devices(value):
 WHOLE_NUMBERS = ("seed", "batch_size", "gradient_accumulation_steps", "max_position_embeddings")
 NUMBERS = WHOLE_NUMBERS + ("epochs", "weight_decay", "learning_rate")
 # The arguments that a run cannot do without. The YAML file of its task gives them; the command line has no option for the first two
-REQUIRED = ("task", "dataset", "model_name", "epochs", "batch_size", "learning_rate", "weight_decay")
+REQUIRED = ("task", "dataset", "model_name")
+# The ones that a run which trains its model cannot do without
+REQUIRED_TO_TRAIN = ("epochs", "batch_size", "learning_rate", "weight_decay")
+# What a run that trains nothing does not use: it has no value for them, whatever the files and the command line give
+NOT_USED_WITHOUT_TRAINING = REQUIRED_TO_TRAIN + ("gradient_accumulation_steps", "max_position_embeddings", "train_ratio", "max_train_samples", "max_val_samples")
 
 
 def is_number(value, whole=False):
@@ -192,9 +197,15 @@ def add_arguments(parser, but=()):
     add("--train_ratio", type=float, required=False,
         help="Proportion of the training set that the run uses, above 0 and at most 1: 0.25 for a quarter of it. "
              "It was named --fewshot, which is still read.")
+    add("--architecture", type=str, required=False, choices=list(methods.METHODS),
+        help="What the model is, for a model that models.yaml does not have: an encoder, as BERT, or a decoder, which generates "
+             "a text (default: encoder). The models of models.yaml have the architecture of their part of the file.")
     add("--method", type=str, required=False,
         help="What the run does with its model, among the methods of its architecture: full_finetuning for an encoder, "
-             "which is the method of a run that names none.")
+             "zero_shot for a decoder. They are the methods of a run that names none.")
+    add("--prompt", type=str, required=False,
+        help="For a decoder, the prompt of the run: its name in the file of the prompts of the task, recipes/<recipe>/prompts/<task>.yaml "
+             "(default: the first prompt of this file), or the path of another file of prompts, whose first prompt is taken.")
     add("--offline", type=str2bool, required=False, metavar="{true,false}",
         help="Do not use the network: the corpus and the model have to be saved already")
     add("--max_train_samples", type=int, required=False,
@@ -306,10 +317,13 @@ def read_arguments(argv=None):
 
     # What a run cannot do without is asked for here: this function, then the libraries that train, would stop on a value
     # that is not there, each with an error of its own. The YAML file of a recipe of one's own may lack a line
-    for name in REQUIRED:
-        if args.get(name) is None:
-            option = "" if name in ("task", "dataset") else f", or the command line with `--{name}`"
-            raise Refused(f"`{name}` is not given, and a run needs it: the YAML file of the task, {args_cli['config']}, gives it{option}.")
+    def require(names):
+        for name in names:
+            if args.get(name) is None:
+                option = "" if name in ("task", "dataset") else f", or the command line with `--{name}`"
+                raise Refused(f"`{name}` is not given, and a run needs it: the YAML file of the task, {args_cli['config']}, gives it{option}.")
+
+    require(REQUIRED)
 
     # The best model of a run is kept unless it is said not to be
     if args['keep_model'] is None:
@@ -383,9 +397,28 @@ def read_arguments(argv=None):
 
     # What the run does with its model: a method of its architecture, the first one when none is named
     try:
-        args['method'] = methods.method_of(model.name, args['method'])
+        args['architecture'] = methods.architecture_for(model.name, args['architecture'])
+        args['method'] = methods.method_of(model.name, args['method'], args['architecture'])
     except methods.NoMethod as error:
         raise Refused(str(error))
+    if args['method'] in methods.WITHOUT_TRAINING:
+        if args['strategy'] is not None:
+            raise Refused(f"`--strategy {args['strategy']}` shares a training between several GPUs: a `{args['method']}` run trains nothing.")
+        args.update({name: None for name in NOT_USED_WITHOUT_TRAINING})
+    else:
+        require(REQUIRED_TO_TRAIN)
+
+    # What a decoder is asked for an example: the prompt of the run, its name and the file that has it. The run is named with what the prompt has
+    if args['architecture'] == DECODER:
+        try:
+            prompt = prompts.find(args_cli["config"], args['prompt'])
+        except prompts.PromptError as error:
+            raise Refused(str(error))
+        args['prompt'], args['prompt_file'], args['prompt_digest'] = prompt.name, prompt.file, prompt.digest
+    elif args['prompt'] is not None:
+        raise Refused(f"`--prompt {args['prompt']}`: a prompt is what a decoder is asked, and {model.name} is an encoder.")
+    else:
+        args['prompt_file'], args['prompt_digest'] = None, None
 
     # What the run is computed on: one GPU, unless it is said otherwise
     try:
@@ -417,10 +450,12 @@ def show_computed(args):
         with open(path, encoding="utf-8") as f:
             results = json.load(f)
         scores, examples = shown_scores(args["task"], results["metrics"]), len(results["predictions"]["real_labels"])
+        # The answers of a decoder that could not be read, which its results count
+        unread = (results.get("answers") or {}).get("unread")
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         display.write(f"Results: {display.shown_path(path)}")
         return
-    display.test_scores(scores, examples, display.shown_path(path))
+    display.test_scores(scores, examples, display.shown_path(path), unread=unread)
 
 
 def parse_args():

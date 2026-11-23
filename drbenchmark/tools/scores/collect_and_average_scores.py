@@ -27,6 +27,7 @@ from glob import glob
 from collections import Counter, defaultdict
 
 from ...model.methods import FULL_FINETUNING
+from ...model.store import ENCODER
 from ...model.store import earlier_copy_name, models_to_evaluate, name_in_results
 from ...train.runs import limits_of, train_ratio_of
 from ... import paths
@@ -119,6 +120,7 @@ def configuration(data):
     hyperparameters = dict(data["hyperparameters"])
     # What a run did with its model: the runs that were computed before a run had a method fine-tuned all the weights of an encoder
     hyperparameters.setdefault("method", FULL_FINETUNING)
+    hyperparameters.setdefault("architecture", ENCODER)
 
     # 12 examples per batch, or 12 accumulated batches of 1 example, update the weights with the
     # same examples. The runs older than the option did not accumulate.

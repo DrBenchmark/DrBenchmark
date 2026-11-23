@@ -20,8 +20,10 @@ from .. import paths
 # its task, its model, its seed and its hyper-parameters. Where its files are, whether the network is
 # used, what is kept of it and what it is computed on do not change what it computes: a run has the
 # same name wherever the repository is, with or without the network, on every machine. The model is
-# named by `model`: see `model.store.resolve`.
-NOT_IN_RUN_NAME = ("config", "model_name", "hub_model_name", "output_dir", "run_dir", "data_dir", "offline", "keep_model", "devices", "strategy")
+# named by `model`: see `model.store.resolve`. The prompt of a decoder is named by what it has, `prompt_digest`, and neither
+# by its name nor by its file: see `model.decoders.prompts`.
+NOT_IN_RUN_NAME = (
+    "config", "model_name", "hub_model_name", "output_dir", "run_dir", "data_dir", "offline", "keep_model", "devices", "strategy", "prompt", "prompt_file")
 
 # The arguments that had another name: {name: earlier name}. `train_ratio`, the proportion of the training set that a
 # run uses, was `fewshot`. A run is still named with the earlier name: the runs that were computed before the argument
@@ -29,8 +31,9 @@ NOT_IN_RUN_NAME = ("config", "model_name", "hub_model_name", "output_dir", "run_
 EARLIER_NAMES = {"train_ratio": "fewshot"}
 
 # The values that a run is not named with: the ones of every run that was computed before the argument existed, which
-# keep their names. `method`, what a run does with its model, was the fine-tuning of all the weights of an encoder
-UNNAMED_VALUES = {"method": "full_finetuning"}
+# keep their names. `method`, what a run does with its model, was the fine-tuning of all the weights of an encoder: the
+# model was an encoder, and had no prompt
+UNNAMED_VALUES = {"method": "full_finetuning", "architecture": "encoder", "prompt_digest": None}
 
 # What follows the name of a run in the name of the directory of its checkpoints, which is removed at its end
 CHECKPOINTS = ".checkpoints"

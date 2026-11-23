@@ -24,6 +24,7 @@ class Task(base.Task):
 
     kind = "classification"
     encoder = "sequence_classification"
+    decoder = "sequence_classification"
 
     def __init__(self, dataset, build_text, inputs, label_column="label", id_column="id"):
         self.dataset = dataset

@@ -5,6 +5,7 @@ Each sub-directory contains the recipe of one dataset of DrBenchmark:
 - `README.md`: description of the dataset and of its tasks
 - `scripts/`: fine-tuning and evaluation scripts, with one launcher (`run*.sh`) per task. A script only states what is specific to its task: the code shared by the recipes is in the package [drbenchmark](../drbenchmark/), which each script finds from its own location
 - `yaml/`: default hyper-parameters of each task
+- `prompts/`: for the tasks that a decoder answers, what the model is asked for an example, in a file that has the name of the YAML file of the task: see [docs/decoders.md](../docs/decoders.md)
 
 A recipe has nothing else. What the runs read and write is at the root of the repository, in the same directories for every task:
 
