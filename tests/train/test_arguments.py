@@ -828,6 +828,45 @@ def test_proportion_that_is_given_under_both_names_is_refused(parse, stores, tmp
     assert said() == []
 
 
+# ---------------------------------------------------------------------------------------------
+# The method of a run: what it does with its model
+# ---------------------------------------------------------------------------------------------
+
+def test_run_has_a_method_of_the_architecture_of_its_model(parse, tmp_path, monkeypatch):
+    """An encoder is fine-tuned with all its weights: it is the method of a run that names none, and the only one of an encoder."""
+    args = parse("cas-pos", "--seed", "1")
+    assert args.method == "full_finetuning"
+    named = parse("cas-pos", "--seed", "1", "--method", "full_finetuning")
+    assert vars(named) == vars(args) and run_module.create_run_name(named) == run_module.create_run_name(args)
+    # What is not a method of the architecture of the model is refused when the arguments are read, before anything is loaded
+    with pytest.raises(ValueError) as error:
+        parse("cas-pos", "--seed", "1", "--method", "zero_shot")
+    assert str(error.value) == f"`zero_shot` is not a method of {MODEL}, which is an encoder: the methods of an encoder are full_finetuning."
+    assert isinstance(error.value, script_arguments.Refused)
+    # The architecture of a model is the one of its part of the file of the models: nothing runs a decoder
+    models = tmp_path / "models.yaml"
+    models.write_text(f"encoders:\n  Reader: {MODEL}\ndecoders:\n  Writer: writer/model\n")
+    monkeypatch.setattr(paths, "MODELS_FILE", str(models))
+    assert parse("cas-pos", "--seed", "1", model="reader").method == "full_finetuning"
+    for options in ((), ("--method", "full_finetuning")):
+        with pytest.raises(ValueError) as error:
+            parse("cas-pos", "--seed", "1", *options, model="Writer")
+        assert str(error.value) == "writer/model is a decoder: a run has no method for a decoder."
+
+
+def test_name_of_a_run_does_not_have_the_method_of_the_earlier_runs():
+    """The runs that were computed before a run had a method fine-tuned all the weights of an encoder: they keep their names.
+
+    The first name is the one that the code gave before the option existed.
+    """
+    arguments = {"task": "cas-pos", "seed": 0, "epochs": 3, "train_ratio": 1.0}
+    assert run_module.create_run_name({**arguments, "method": "full_finetuning"}) == run_module.create_run_name(arguments) == "DrBenchmark-cas-pos-261a37e7dc0e846f"
+    # Another method is another run
+    others = {run_module.create_run_name({**arguments, "method": method}) for method in ("lora", "zero_shot", None)}
+    assert len(others) == 3 and "DrBenchmark-cas-pos-261a37e7dc0e846f" not in others
+    assert run_module.UNNAMED_VALUES == {"method": "full_finetuning"}
+
+
 def test_options_of_a_command_line_are_shown_as_they_are_typed(said, monkeypatch):
     """Under their names of today, without the YAML file of the task: what a run shows after the files that it reads."""
     typed = script_arguments.typed_options(["--config", "pos.yaml", "--subset", "pos", "--model_name", "some org/a model", "--seed", "3", "--learning_rate", "2e-5",

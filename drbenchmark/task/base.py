@@ -2,8 +2,9 @@
 
 A task says what does not depend on the model: its dataset, what an example gives to read, what
 should be predicted for it, and the scores of predictions. What an encoder does for a task of its
-kind is in `drbenchmark.model.encoders`, which the task names: `encode`, `decode` and `train` are
-the functions of the module of its kind, unless the task has its own.
+kind is in `drbenchmark.model.encoders`, which the task names: `encode` and `decode` are the
+functions of the module of its kind, unless the task has its own. `train` does the run of a script,
+whatever its model and its method: `drbenchmark.model.methods` is the one entry of the runs.
 
 This module does not load the libraries that train.
 """
@@ -46,15 +47,15 @@ class Task:
 
     def _encoder(self):
         """The module that has what an encoder does for the task: it loads the libraries that train."""
-        if self.encoder is None:
-            raise NotImplementedError(f"{type(self).__name__} does not name what an encoder does for it: `encoder`, a module of `drbenchmark.model.encoders`")
         from ..model import encoders
 
         return encoders.of(self)
 
     def train(self):
-        """Fine-tune a model, evaluate it on the test set and write the results of the run."""
-        self._encoder().fine_tune(self)
+        """Do the run that the script of the task is started for: what its method does with its model, see `drbenchmark.model.methods`."""
+        from ..model import methods
+
+        methods.run(self)
 
     def encode(self, example, tokenizer, max_length, model_name=None):
         """What is given to the model for an example: its arguments in `inputs`, and what `decode` needs.

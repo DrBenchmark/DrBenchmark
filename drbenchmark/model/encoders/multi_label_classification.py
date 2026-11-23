@@ -50,10 +50,13 @@ def decode(task, logits, encoded, labels):
     return [label for label, predicted in zip(labels, toLogits(logits[None], THRESHOLD_VALUE)[0]) if predicted]
 
 
-def fine_tune(task):
-    """Fine-tune an encoder for the task, evaluate it on the test set and write the results of the run."""
+def fine_tune(task, args=None):
+    """Fine-tune an encoder for the task, evaluate it on the test set and write the results of the run.
+
+    `args` are the arguments of the run, when what starts it read them: the ones of the command line otherwise.
+    """
     text_column = task.text_column
-    run = training.start(task.dataset, task=task)
+    run = training.start(task.dataset, task=task, args=args)
     args, dataset = run.args, run.dataset
     model_name = base.model_of(args)
 

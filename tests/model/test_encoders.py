@@ -49,23 +49,20 @@ def test_task_names_what_an_encoder_does_for_it(task):
 
 
 def test_task_does_what_the_module_of_its_kind_does(monkeypatch):
-    """`encode`, `decode` and `train` are the functions of the module that the task names, which are given the task."""
+    """`encode` and `decode` are the functions of the module that the task names, which are given the task."""
     from drbenchmark.model.encoders import sequence_classification as module
 
     task = sequence_classification.Task(dataset="Some/Dataset", build_text=lambda example, tokenizer: example["text"], inputs={"text": "text"})
     called = []
     monkeypatch.setattr(module, "encode", lambda *arguments: called.append(("encode", arguments)) or "encoded")
     monkeypatch.setattr(module, "decode", lambda *arguments: called.append(("decode", arguments)) or "decoded")
-    monkeypatch.setattr(module, "fine_tune", lambda *arguments: called.append(("fine_tune", arguments)))
     assert task.encode({"text": "une toux"}, "tokenizer", 128, "some/model") == "encoded"
     assert task.encode({"text": "une toux"}, "tokenizer", 128) == "encoded"
     assert task.decode("logits", "encoded", ["a", "b"]) == "decoded"
-    assert task.train() is None
     assert called == [
         ("encode", (task, {"text": "une toux"}, "tokenizer", 128, "some/model")),
         ("encode", (task, {"text": "une toux"}, "tokenizer", 128, None)),
         ("decode", (task, "logits", "encoded", ["a", "b"])),
-        ("fine_tune", (task,)),
     ]
 
 
@@ -89,11 +86,11 @@ def test_task_keeps_what_it_has_of_its_own(monkeypatch):
 
 
 def test_task_of_no_kind_says_what_it_lacks():
-    """A task that names no module, as `Task` itself: what would load its model, or train it, says what to give."""
+    """A task that names no module, as `Task` itself: what would load its model, or give it an example, says what to give."""
     class Unnamed(base.Task):
         pass
 
-    for asked in (lambda task: task.model_class, lambda task: task.train(), lambda task: task.encode({}, None, 128), lambda task: task.decode(None, None, [])):
+    for asked in (lambda task: task.model_class, lambda task: task.encode({}, None, 128), lambda task: task.decode(None, None, [])):
         with pytest.raises(NotImplementedError) as error:
             asked(Unnamed())
         assert str(error.value) == "Unnamed does not name what an encoder does for it: `encoder`, a module of `drbenchmark.model.encoders`"

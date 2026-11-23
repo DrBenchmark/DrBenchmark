@@ -40,6 +40,8 @@ def test_recipe(task, run_recipe, tiny_bert, synthetic_data):
     assert run.run_files[0].name.startswith(f"DrBenchmark-{task.name}-")
     assert result["hyperparameters"]["task"] == task.name
     assert result["hyperparameters"]["subset"] == task.subset
+    # What the run did with its model, an encoder: all its weights were fine-tuned
+    assert result["hyperparameters"]["method"] == "full_finetuning"
     assert result["trainer_state"]["epoch"] == 1
 
     # The best model is kept under the name of the run: the results name it from their directory, which the run created

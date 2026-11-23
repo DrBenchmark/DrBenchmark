@@ -78,14 +78,16 @@ def code_options(args):
     return model_store.code_options(model_store.Model(args.model, args.model_name, args.hub_model_name))
 
 
-def start(dataset_name, task=None):
+def start(dataset_name, task=None, args=None):
     """Parse the command line, fix the seed and load the corpus, for the run of a `task`.
 
     The corpus is read where it is saved, `<data_dir>/<corpus>/<subset>/`: it is first downloaded
     there when it is not, unless the run is in offline mode. The script stops, and says which
-    command saves them, when the corpus or the model cannot be read.
+    command saves them, when the corpus or the model cannot be read. `args` are the arguments of the
+    run, when what starts it read them already.
     """
-    args = arguments.arguments_of_the_run()
+    if args is None:
+        args = arguments.arguments_of_the_run()
     # The names are computed now: they depend on the arguments, which a script may change later
     name = create_run_name(args)
     path = get_run_path(args)

@@ -14,6 +14,7 @@ import argparse
 
 from . import display
 from .. import dependencies, paths
+from ..model import methods
 from ..model.store import TRUSTED_CODE, ModelsFileError, resolve
 from .run import ALREADY_COMPUTED, EARLIER_NAMES, get_run_path, report_status
 from .runs import shown_scores
@@ -191,6 +192,9 @@ def add_arguments(parser, but=()):
     add("--train_ratio", type=float, required=False,
         help="Proportion of the training set that the run uses, above 0 and at most 1: 0.25 for a quarter of it. "
              "It was named --fewshot, which is still read.")
+    add("--method", type=str, required=False,
+        help="What the run does with its model, among the methods of its architecture: full_finetuning for an encoder, "
+             "which is the method of a run that names none.")
     add("--offline", type=str2bool, required=False, metavar="{true,false}",
         help="Do not use the network: the corpus and the model have to be saved already")
     add("--max_train_samples", type=int, required=False,
@@ -376,6 +380,12 @@ def read_arguments(argv=None):
     args['model'] = model.name
     args['model_name'] = model.location
     args['hub_model_name'] = model.hub_name
+
+    # What the run does with its model: a method of its architecture, the first one when none is named
+    try:
+        args['method'] = methods.method_of(model.name, args['method'])
+    except methods.NoMethod as error:
+        raise Refused(str(error))
 
     # What the run is computed on: one GPU, unless it is said otherwise
     try:

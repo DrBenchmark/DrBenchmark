@@ -615,6 +615,22 @@ def test_runs_are_averaged_whatever_the_name_of_the_proportion_of_the_training_s
     assert read_json(runs.reports / "overall_averaged_metrics.json") == {"some/model": {"morfitt|cls|1.0": {"macro_f1": 0.75, "weighted_f1": 0.5}}}
 
 
+def test_runs_that_were_computed_before_a_run_had_a_method_are_averaged_with_the_ones_of_today(runs):
+    """They fine-tuned all the weights of an encoder, as a run of today that says so: another method is another way to train."""
+    runs.write_run("earlier", scores=(0.5, 0.25))
+    runs.write_run("of_today", scores=(1.0, 0.75), method="full_finetuning")
+    completed = runs.collect_and_average_scores()
+    assert completed.returncode == 0, completed.stderr[-3000:]
+    assert {metric: sorted(values) for metric, values in runs.results()["some/model"]["morfitt|cls|1.0"].items()} == {
+        "macro_f1": [0.5, 1.0], "weighted_f1": [0.25, 0.75]}
+
+    runs.write_run("another_method", scores=(1.0, 1.0), method="lora")
+    completed = runs.collect_and_average_scores()
+    assert completed.returncode == 1
+    assert "some/model | morfitt-cls | 1.0 of the training set\n    method\n        full_finetuning: 2 run(s)\n" in completed.stderr
+    assert "        lora: 1 run(s)\n" in completed.stderr
+
+
 def test_tries_are_left_out_of_the_scores(runs):
     """A run that was given a number of examples: its scores are the ones of a few examples, not the ones of its task."""
     runs.write_run("whole", scores=(0.5, 0.5))

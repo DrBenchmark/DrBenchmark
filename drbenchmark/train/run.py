@@ -28,6 +28,10 @@ NOT_IN_RUN_NAME = ("config", "model_name", "hub_model_name", "output_dir", "run_
 # was renamed keep their names, and are not computed again. Their results have the earlier name too: see `written`.
 EARLIER_NAMES = {"train_ratio": "fewshot"}
 
+# The values that a run is not named with: the ones of every run that was computed before the argument existed, which
+# keep their names. `method`, what a run does with its model, was the fine-tuning of all the weights of an encoder
+UNNAMED_VALUES = {"method": "full_finetuning"}
+
 # What follows the name of a run in the name of the directory of its checkpoints, which is removed at its end
 CHECKPOINTS = ".checkpoints"
 
@@ -61,7 +65,10 @@ def create_run_name(args):
         args = args.__dict__
     # Creating the hash using the parameters (including the seed, dataset, model, ...). An argument that was renamed
     # is hashed under its earlier name: the name of a run does not change with the name of an argument
-    hashed = {EARLIER_NAMES.get(name, name): value for name, value in args.items() if name not in NOT_IN_RUN_NAME}
+    hashed = {
+        EARLIER_NAMES.get(name, name): value for name, value in args.items()
+        if name not in NOT_IN_RUN_NAME and not (name in UNNAMED_VALUES and UNNAMED_VALUES[name] == value)
+    }
     hash_ = hashlib.shake_128(
         json.dumps(hashed, sort_keys=True, ensure_ascii=True).encode()
     ).hexdigest(8)

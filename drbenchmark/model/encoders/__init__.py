@@ -19,4 +19,6 @@ import importlib
 
 def of(task):
     """The module that has what an encoder does for a task: the one that its kind names, `Task.encoder`."""
+    if task.encoder is None:
+        raise NotImplementedError(f"{type(task).__name__} does not name what an encoder does for it: `encoder`, a module of `drbenchmark.model.encoders`")
     return importlib.import_module(f"{__name__}.{task.encoder}")
