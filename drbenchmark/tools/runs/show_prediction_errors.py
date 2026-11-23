@@ -19,6 +19,7 @@ import argparse
 from collections import Counter
 
 from ...corpus.store import class_names as label_names, load_for_tool
+from ...metrics import similarity
 from ...model.store import name_in_results
 from ...train.runs import is_model, on_the_whole_corpus, read_runs
 from ... import paths
@@ -171,7 +172,17 @@ def errors_of(kind, references, predictions, names):
 
     described = []
     for reference, prediction in zip(references, predictions):
-        if kind == TOKENS:
+        if prediction is None and kind in (TOKENS, LABEL_SETS, SCORES):
+            # A decoder whose answer could not be read predicted nothing: each word of a sentence, each class of an example, or its score, is missed
+            if kind == TOKENS:
+                described.append((None, None, [(expected, NO_ANSWER) for expected in reference]))
+            elif kind == LABEL_SETS:
+                expected = labels_of(reference, names)
+                described.append((", ".join(expected) or "(none)", NO_ANSWER, [(label, NO_ANSWER) for label in expected] or [("(none)", NO_ANSWER)]))
+            else:
+                # As far from the expected score as a score can be: what the scores of the run count
+                described.append((f"{reference:.2f}", NO_ANSWER, abs(reference - similarity.farthest(reference))))
+        elif kind == TOKENS:
             confusions = [(expected, predicted) for expected, predicted in zip(reference, prediction) if expected != predicted]
             described.append((None, None, confusions))
         elif kind == CLASSES:
@@ -191,7 +202,8 @@ def errors_of(kind, references, predictions, names):
 
 
 def words_with_errors(words, reference, prediction):
-    """The words of a sentence, each wrong one followed by [expected -> predicted]."""
+    """The words of a sentence, each wrong one followed by [expected -> predicted]. A sentence that has no prediction has none for each of its words."""
+    prediction = [NO_ANSWER] * len(reference) if prediction is None else prediction
     shown = []
     for index, (expected, predicted) in enumerate(zip(reference, prediction)):
         word = words[index] if index < len(words) else "?"

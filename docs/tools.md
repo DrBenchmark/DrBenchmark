@@ -31,7 +31,7 @@ python -m drbenchmark.tools.cli collect-and-average-scores --help
 
 ## From the runs to the tables
 
-Each run of a task writes its results in `runs/<task>/DrBenchmark-<task>-<hash>.json`. The tools below turn these files into the scores of the benchmark. `collect-and-average-scores` has to be run first for the tools that read the scores it collects: `check-number-of-runs`, the two tables and the figure. The other ones read the runs themselves.
+Each run of a task writes its results in `runs/<task>/DrBenchmark-<task>-<hash>.json`. The tools below turn these files into the scores of the benchmark. `collect-and-average-scores` has to be run first for the tools that read the scores it collects: `check-number-of-runs`, the two tables and the figure. The other ones read the runs themselves. The runs of an encoder are gathered under the name of their model, and the ones of a decoder under its name and what they did with it, `model [zero_shot]`, `model [few_shot 5]`, `model [lora]`: each of them is a column of the tables, see [decoders.md](./decoders.md).
 
 ```bash
 python -m drbenchmark.tools.cli collect-and-average-scores    # reports/results.json

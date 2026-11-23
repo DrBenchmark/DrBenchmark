@@ -38,6 +38,12 @@ def score(data, deviations, model, task, metric, scale=1):
     return text
 
 
+def column_of(name):
+    """The title of the column of the scores that are gathered under a name: the short name of the model, then what the runs of a decoder did with it."""
+    model, bracket, what = name.partition(" [")
+    return short_name(model) + (bracket + what).replace("_", "\\_")
+
+
 def main():
     args = arguments()
 
@@ -49,6 +55,8 @@ def main():
             deviations = json.load(f)
 
     models = args.models if args.models is not None else models_to_evaluate()
+    # The runs of a decoder are gathered by what they did with it, `model [zero_shot]`: one column for each of them, in the order of the scores
+    models = [name for model in models for name in ([name for name in data if name == model or name.startswith(f"{model} [")] or [model])]
 
     print(models)
 
@@ -66,8 +74,8 @@ def main():
 \\hline
 """)
 
-    # A model without a name for the table keeps its own
-    output.append("\\textbf{Dataset} & \\textbf{Task} & " + " & ".join(["\\textbf{" + short_name(m) + "}" for m in models]) + " \\\\ ")
+    # A model without a name for the table keeps its own, and a decoder has what its runs did after its name
+    output.append("\\textbf{Dataset} & \\textbf{Task} & " + " & ".join(["\\textbf{" + column_of(m) + "}" for m in models]) + " \\\\ ")
 
     latest_corpus = None
     # latest_corpus = tasks[0].split("|")[0]

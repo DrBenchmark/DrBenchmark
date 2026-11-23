@@ -59,6 +59,8 @@ DESCRIPTIONS = {
     MODEL_REVISION: "the commit, on the HuggingFace Hub, of the model that the run fine-tuned",
     "prompt_digest": "what the prompt of a decoder has: its texts, and the number of tokens that the model may generate",
 }
+# The name of the first prompt of a task, in the recipes of the benchmark: the runs that were asked it are not named with it
+FIRST_PROMPT = "default"
 # What a run was computed on, among its hyper-parameters. The first scripts did not write it: they gave a run every GPU of the machine
 DEVICES = "devices"
 # What only the recent runs say: a run that does not say it is not known to differ from the other ones
@@ -98,6 +100,24 @@ def name_of_model(hyperparameters, hub_names):
     """
     name = name_in_results(hyperparameters)
     return hub_names.get(earlier_copy_name(name), name)
+
+
+def name_of_the_runs(hyperparameters, model):
+    """The name under which runs are gathered, in the scores and in the tables: their model, and for a decoder what they did with it.
+
+    An encoder is fine-tuned in one way: its runs have its name. A decoder is asked as it is, after
+    examples, or once it is trained: `model [zero_shot]`, `model [few_shot 5]`, `model [lora]`. Its
+    prompt is named when it is not the first one of the tasks: `model [zero_shot, prompt short]`.
+    Each of them is a column of the tables.
+    """
+    if hyperparameters.get("architecture", ENCODER) == ENCODER:
+        return model
+    what = str(hyperparameters.get("method"))
+    if hyperparameters.get("shots") not in (None, 1):
+        what += f" {hyperparameters['shots']}"
+    if hyperparameters.get("prompt") not in (None, FIRST_PROMPT):
+        what += f", prompt {hyperparameters['prompt']}"
+    return f"{model} [{what}]"
 
 
 def normalise(value):
@@ -305,7 +325,7 @@ def main():
     hub_names = names_on_the_hub(hyperparameters for _, hyperparameters, _, _ in read)
     for file_path, hyperparameters, scores, config in read:
         corpus, task = hyperparameters['task'].split('-')
-        model_name = name_of_model(hyperparameters, hub_names)
+        model_name = name_of_the_runs(hyperparameters, name_of_model(hyperparameters, hub_names))
         train_ratio = train_ratio_of(hyperparameters)
         key = f"{corpus}|{task}|{train_ratio}"
         runs[model_name, corpus, task, train_ratio].append((file_path, config))

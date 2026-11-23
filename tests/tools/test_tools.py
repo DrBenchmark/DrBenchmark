@@ -642,19 +642,48 @@ def test_runs_of_a_decoder_are_averaged_when_they_have_the_same_prompt(runs):
     decoder = {"model": "some/writer", "architecture": "decoder", "method": "zero_shot", "epochs": None, "batch_size": None, "learning_rate": None,
                "weight_decay": None, "max_position_embeddings": None, "train_ratio": None}
     runs.write_run("first", scores=(0.5, 0.25), seed=0, prompt="default", prompt_file="recipes/morfitt/prompts/cls.yaml", prompt_digest="0123456789abcdef", **decoder)
-    runs.write_run("second", scores=(1.0, 0.75), seed=1, prompt="mine", prompt_file="/somewhere/else.yaml", prompt_digest="0123456789abcdef", **decoder)
+    runs.write_run("second", scores=(1.0, 0.75), seed=1, prompt="default", prompt_file="/somewhere/else.yaml", prompt_digest="0123456789abcdef", **decoder)
     completed = runs.collect_and_average_scores()
     assert completed.returncode == 0, completed.stderr[-3000:]
-    assert {metric: sorted(values) for metric, values in runs.results()["some/writer"]["morfitt|cls|1.0"].items()} == {
+    # The runs of a decoder are gathered under its name and what they did with it
+    assert {metric: sorted(values) for metric, values in runs.results()["some/writer [zero_shot]"]["morfitt|cls|1.0"].items()} == {
         "macro_f1": [0.5, 1.0], "weighted_f1": [0.25, 0.75]}
-    assert read_json(runs.reports / "overall_averaged_metrics.json") == {"some/writer": {"morfitt|cls|1.0": {"macro_f1": 0.75, "weighted_f1": 0.5}}}
+    assert read_json(runs.reports / "overall_averaged_metrics.json") == {"some/writer [zero_shot]": {"morfitt|cls|1.0": {"macro_f1": 0.75, "weighted_f1": 0.5}}}
 
     runs.write_run("another_prompt", scores=(1.0, 1.0), seed=0, prompt="default", prompt_file="recipes/morfitt/prompts/cls.yaml", prompt_digest="fedcba9876543210", **decoder)
     completed = runs.collect_and_average_scores()
     assert completed.returncode == 1
-    assert ("some/writer | morfitt-cls | 1.0 of the training set\n    prompt_digest (what the prompt of a decoder has: its texts, and the number of tokens that the model "
+    assert ("some/writer [zero_shot] | morfitt-cls | 1.0 of the training set\n    prompt_digest (what the prompt of a decoder has: its texts, and the number of tokens that the model "
             "may generate)\n        0123456789abcdef: 2 run(s)\n") in completed.stderr
     assert "        fedcba9876543210: 1 run(s)\n" in completed.stderr and "--ignore prompt_digest" in completed.stderr
+
+
+def test_runs_of_a_decoder_are_gathered_by_what_they_did_with_it(runs):
+    """A method, a number of examples and a prompt: each way to ask a decoder has its scores, and its column in the tables. An encoder has its name."""
+    def decoder(method, **more):
+        return {"model": "some/writer", "architecture": "decoder", "method": method, "prompt": "default", "prompt_file": "recipes/morfitt/prompts/cls.yaml",
+                "prompt_digest": "0123456789abcdef", "epochs": None, "batch_size": None, "learning_rate": None, "weight_decay": None, "max_position_embeddings": None,
+                "train_ratio": None, **more}
+
+    runs.write_run("zero", scores=(0.1, 0.1), **decoder("zero_shot", shots=None))
+    runs.write_run("zero_again", scores=(0.3, 0.3), seed=1, **decoder("zero_shot", shots=None))
+    runs.write_run("one", scores=(0.2, 0.2), **decoder("one_shot", shots=1))
+    runs.write_run("five", scores=(0.5, 0.5), **decoder("few_shot", shots=5))
+    runs.write_run("three", scores=(0.4, 0.4), **decoder("few_shot", shots=3))
+    runs.write_run("short", scores=(0.6, 0.6), **decoder("zero_shot", shots=None, prompt="short", prompt_digest="fedcba9876543210"))
+    lora = {"epochs": 3, "batch_size": 4, "learning_rate": 2e-4, "weight_decay": 0.0, "train_ratio": 1.0, "lora_r": 16, "lora_alpha": 32, "lora_dropout": 0.05}
+    runs.write_run("lora", scores=(0.7, 0.7), **decoder("lora", shots=None, **lora))
+    runs.write_run("encoder", scores=(0.8, 0.8), method="full_finetuning", architecture="encoder")
+    runs.write_run("earlier_encoder", scores=(0.9, 0.9), seed=1)
+    completed = runs.collect_and_average_scores()
+    assert completed.returncode == 0, completed.stderr[-3000:]
+    gathered = {name: sorted(scores["morfitt|cls|1.0"]["macro_f1"]) for name, scores in runs.results().items()}
+    assert gathered == {
+        "some/model": [0.8, 0.9],
+        "some/writer [zero_shot]": [0.1, 0.3], "some/writer [one_shot]": [0.2], "some/writer [few_shot 5]": [0.5], "some/writer [few_shot 3]": [0.4],
+        "some/writer [zero_shot, prompt short]": [0.6], "some/writer [lora]": [0.7],
+    }
+    assert read_json(runs.reports / "overall_averaged_metrics.json")["some/writer [zero_shot]"]["morfitt|cls|1.0"]["macro_f1"] == pytest.approx(0.2)
 
 
 def test_tries_are_left_out_of_the_scores(runs):

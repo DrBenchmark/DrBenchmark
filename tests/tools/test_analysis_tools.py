@@ -294,6 +294,21 @@ def test_build_latex_table_of_the_models_file(repository, elsewhere):
     assert "\\begin{tabular}{|l|l|c|c|}\n" in completed.stdout
 
 
+def test_latex_table_has_a_column_for_each_way_a_decoder_was_asked(repository, elsewhere):
+    """The runs of a decoder are gathered by what they did with it: each of them is a column, after the short name of the model."""
+    (repository / "models.yaml").write_text("encoders:\n  DrBERT-FS: Dr-BERT/DrBERT-7GB\ndecoders:\n  Writer: some/writer\n  Other: other/writer\n")
+    scores = {"cas|cls|1.0": {"macro_f1": 0.5, "weighted_f1": 0.5}}
+    (elsewhere / "averages.json").write_text(json.dumps({
+        "some/writer [zero_shot]": scores, "Dr-BERT/DrBERT-7GB": scores, "some/writer [few_shot 5]": scores,
+        "some/writer [lora, prompt short]": scores, "some/writers [zero_shot]": scores}))
+    completed = run_tool("build-latex-table-of-scores", repository, "--results", "averages.json", cwd=elsewhere)
+    assert completed.returncode == 0, completed.stderr[-3000:]
+    # In the order of the models of the file, then in the one of the scores: a model that has no score keeps its column
+    assert ("\\textbf{Dataset} & \\textbf{Task} & \\textbf{DrBERT-FS} & \\textbf{Writer [zero\\_shot]} & \\textbf{Writer [few\\_shot 5]} & "
+            "\\textbf{Writer [lora, prompt short]} & \\textbf{Other} \\\\ ") in completed.stdout
+    assert "\\begin{tabular}{|l|l|c|c|c|c|c|}\n" in completed.stdout and " & CLS & 50.0 & 50.0 & 50.0 & 50.0 & - \\\\ " in completed.stdout
+
+
 def test_plot_train_ratio_scores(repository, elsewhere):
     def scores(base):
         """Scores of two runs of two tasks, for each proportion of the training set."""
@@ -444,8 +459,50 @@ def test_answer_of_a_decoder_that_could_not_be_read_is_shown_as_no_answer():
         ("negation", "negation", []), ("neutral", "(no answer)", [("neutral", "(no answer)")]), ("ab", "(no answer)", [("ab", "(no answer)")]), ("c", "c", [])]
 
 
+def test_example_without_a_prediction_is_an_error_of_every_kind_of_task():
+    """The labels of words, the classes of an example and a score: an example whose answer was not read misses each of them."""
+    from drbenchmark.tools.runs import show_prediction_errors as tool
+
+    assert tool.errors_of(tool.TOKENS, [["O", "B-DISO"], ["O"]], [["O", "O"], None], None) == [
+        (None, None, [("B-DISO", "O")]), (None, None, [("O", "(no answer)")])]
+    assert tool.words_with_errors(["Pas", "de", "fièvre"], ["O", "O", "B-DISO"], None) == "Pas [O -> (no answer)] de [O -> (no answer)] fièvre [B-DISO -> (no answer)]"
+    assert tool.words_with_errors(["Pas", "de", "fièvre"], ["O", "O", "B-DISO"], ["O", "O", "O"]) == "Pas de fièvre [B-DISO -> O]"
+    names = ["microbiology", "etiology", "virology"]
+    assert tool.errors_of(tool.LABEL_SETS, [[1.0, 0.0, 1.0], [0.0, 1.0, 0.0], [0.0, 0.0, 0.0]], [[1.0, 0.0, 0.0], None, None], names) == [
+        ("microbiology, virology", "microbiology", [("virology", "(missing)")]),
+        ("etiology", "(no answer)", [("etiology", "(no answer)")]),
+        ("(none)", "(no answer)", [("(none)", "(no answer)")]),
+    ]
+    # A score that is not there is as far from the expected one as a score can be
+    assert tool.errors_of(tool.SCORES, [4.0, 1.0, 2.5], [3.5, None, None], None) == [("4.00", "3.50", 0.5), ("1.00", "(no answer)", 4.0), ("2.50", "(no answer)", 2.5)]
+
+
 def show_prediction_errors(repository, elsewhere, *arguments):
     return run_tool("show-prediction-errors", repository, *arguments, "--offline", cwd=elsewhere)
+
+
+@pytest.mark.e2e
+@pytest.mark.parametrize("task_name", ["cas-pos", "morfitt-cls", "clister-regr"])
+def test_show_prediction_errors_of_a_decoder_that_answers_nothing(task_name, repository, elsewhere, offline_datasets, synthetic_data, run_recipe, tiny_decoder):
+    """A run of a decoder whose answers could not be read: the tool shows each example with what was expected, and no prediction."""
+    task = Task(task_name)
+    run = run_recipe(task_name, tiny_decoder, "--architecture", "decoder")
+    predictions = run.result["predictions"]
+    assert predictions["system_predictions"] == [None] * len(predictions["identifiers"])
+    completed = show_prediction_errors(repository, elsewhere, "--run", str(run.run_files[0]), "--max-examples", "0", "--max-confusions", "0")
+    assert completed.returncode == 0, completed.stderr[-3000:]
+    lines = completed.stdout.splitlines()
+    assert lines[:2] == [f"Run: {run.run_files[0]}", f"Task {task_name}, model {tiny_decoder}, seed 0"]
+    shown = [line for line in lines if line.startswith("[")]
+    assert len(shown) == len(predictions["identifiers"]) and "(no answer)" in completed.stdout and "None" not in completed.stdout
+    if task.kind == "regr":
+        distances = [max(reference, 5 - reference) for reference in predictions["real_labels"]]
+        assert lines[2] == (f"{len(shown)} examples of the test set: the predicted score is at {sum(distances) / len(distances):.2f} "
+                            f"of the expected one on average, and at {max(distances):.2f} at most")
+        assert all(line.endswith(f"| predicted: (no answer) (distance: {max(reference, 5 - reference):.2f})") for line, reference in
+                   zip(sorted(shown), [reference for _, reference in sorted(zip(predictions["identifiers"], predictions["real_labels"]), key=lambda pair: f"[{pair[0]}]")]))
+    else:
+        assert lines[2] == f"{len(shown)} examples of the test set, {len(shown)} with an error"
 
 
 @pytest.mark.e2e
