@@ -351,6 +351,76 @@ def test_weights_of_four_bits_are_not_shared_between_gpus(run_recipe, tiny_decod
             "`lora` trains the same matrices on several GPUs.") in run.log
 
 
+@pytest.fixture(scope="session")
+def drawn_llama(tmp_path_factory):
+    """A small Llama whose weights are the ones that the library draws: its layers are linear ones, as the ones of most decoders, and every version of peft adds the matrices of `dora` to them."""
+    path = tmp_path_factory.mktemp("drawn_llama")
+    conftest.build_tiny_decoder(path, answer=None, linear=True)
+    return path
+
+
+def losses_of(run):
+    """The loss of the validation set after each epoch of a run."""
+    return [entry["eval_loss"] for entry in run.result["trainer_state"]["log_history"] if "eval_loss" in entry][:run.result["hyperparameters"]["epochs"]]
+
+
+def test_dora_trains_magnitudes_with_the_small_matrices_of_lora(run_recipe, drawn_llama):
+    """`dora` is the training of `lora`, with a magnitude for each output of a layer: the values of `lora`, another run, and other weights at the end of each epoch."""
+    options = (*DECODER, "--epochs", "4", "--learning_rate", "0.02", "--gradient_accumulation_steps", "1", "--devices", "cpu")
+    dora, lora = (run_recipe("frenchmedmcqa-mcqa", drawn_llama, *options, "--method", method) for method in ("dora", "lora"))
+    result, hyperparameters = dora.result, dora.result["hyperparameters"]
+    assert (hyperparameters["architecture"], hyperparameters["method"], hyperparameters["shots"]) == ("decoder", "dora", None)
+    for name in ("epochs", "batch_size", "gradient_accumulation_steps", "learning_rate", "weight_decay", "lora_r", "lora_alpha", "lora_dropout", "prompt_digest", "seed"):
+        assert hyperparameters[name] == lora.result["hyperparameters"][name], name
+    assert [hyperparameters[name] for name in ("lora_r", "lora_alpha", "lora_dropout")] == [16, 32, 0.05]
+    assert dora.run_files[0].name != lora.run_files[0].name
+
+    # Epoch after epoch, the model learns to write the answers, and the best epoch is the one of the run
+    losses = losses_of(dora)
+    assert len(losses) == 4 and losses[0] > losses[1] > losses[-1] and result["validation"] == {"metric": "loss", "score": min(losses)}
+    assert result["trainer_state"]["global_step"] == 12 and "Training: 12 examples, 4 epochs, 12 steps" in dora.log
+    # It is not the training of `lora`: the magnitudes are trained too, and the model of each epoch is another one
+    assert all(of_dora != of_lora for of_dora, of_lora in zip(losses, losses_of(lora)))
+
+    # As any run of a decoder, it answers the test set once it is trained, and keeps no model
+    prompt = prompts.find(Task("frenchmedmcqa-mcqa").config_path)
+    printed = dora.log.splitlines()
+    assert f"Fine-tuning (dora): the model learns to write the answers of the training set after the prompt `default` of {prompt.file}" in printed
+    assert f"Fine-tuned: {N_TEST} examples of the test set, prompt `default` of {prompt.file}" in printed and "Traceback" not in dora.log
+    assert len(result["answers"]["texts"]) == N_TEST and result["model_name"] is None and list((dora.directory / "models").iterdir()) == []
+    assert result["hardware"] == {"device": "cpu", "gpus": [], "processes": 1, "strategy": None, "dtype": "float32"}
+
+
+def test_training_of_dora_is_shared_between_processes(run_recipe, drawn_llama, monkeypatch):
+    """The magnitudes of `dora` are weights that the processes of a shared training leave to the run, with its small matrices: the run answers with them."""
+    monkeypatch.setenv("DRBENCHMARK_DISTRIBUTED_ON_CPU", "1")
+    options = (*DECODER, "--method", "dora", "--epochs", "2", "--learning_rate", "0.02", "--gradient_accumulation_steps", "1")
+    shared = run_recipe("frenchmedmcqa-mcqa", drawn_llama, *options, "--devices", "2", "--strategy", "ddp")
+    result, state = shared.result, shared.result["trainer_state"]
+    assert result["hardware"] == {"device": "cpu", "gpus": [], "processes": 2, "strategy": "ddp", "dtype": "float32"}
+    assert (result["hyperparameters"]["method"], state["train_batch_size"], state["global_step"]) == ("dora", 2, 6)
+    assert result["validation"] == {"metric": "loss", "score": state["best_metric"]} and state["best_metric"] == min(losses_of(shared))
+    assert result["model_name"] is None and list((shared.directory / "models").iterdir()) == [] and "Traceback" not in shared.log
+    # The model that answered is the one that the processes trained: the one that a run which trains nothing asks writes other answers
+    untrained = run_recipe("frenchmedmcqa-mcqa", drawn_llama, *DECODER)
+    assert len(result["answers"]["texts"]) == N_TEST and result["answers"]["texts"] != untrained.result["answers"]["texts"]
+
+
+def test_dora_on_the_layers_of_a_gpt2(run_recipe, tiny_decoder):
+    """A recent peft adds the matrices of `dora` to the layers of a GPT-2. Its first versions that have DoRA fail on them: the run says so in one sentence, and writes nothing."""
+    import peft
+
+    run = run_recipe("cas-cls", tiny_decoder, *DECODER, "--method", "dora")
+    if conftest.dora_of_gpt2():
+        assert run.returncode == 0 and (run.result["hyperparameters"]["method"], run.result["trainer_state"]["epoch"]) == ("dora", 1)
+        assert len(run.result["answers"]["texts"]) == N_TEST
+    else:
+        assert run.returncode == 1 and run.run_files == [] and "Traceback" not in run.log
+        said = run.log.strip().splitlines()[-1]
+        assert said.startswith(f"`dora`: peft {peft.__version__} cannot add its matrices to the layers of {tiny_decoder}, which are the ones of GPT-2 (")
+        assert said.endswith("A later version of peft can: `pip install -U \"peft<1\"`. `lora` trains small matrices on these layers.")
+
+
 def test_qlora_stops_on_a_machine_that_cannot_load_four_bits(run_recipe, tiny_decoder):
     """The weights of 4 bits need a library and a GPU of NVIDIA: without them the run says so in one sentence, and writes nothing."""
     run = run_recipe("cas-cls", tiny_decoder, *DECODER, "--method", "qlora")

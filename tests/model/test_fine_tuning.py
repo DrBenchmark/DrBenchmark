@@ -206,20 +206,67 @@ def test_every_weight_is_trained_in_single_precision(fine_tuning, generation, lo
         ]
 
 
-def test_small_matrices_are_added_to_every_linear_layer(fine_tuning, generation, loads):
-    """`lora` keeps the weights as they are saved on a GPU of NVIDIA, in single precision elsewhere, and adds the matrices of the run to the model."""
+@pytest.mark.parametrize("method", ["lora", "dora"])
+def test_small_matrices_are_added_to_every_linear_layer(method, fine_tuning, generation, loads):
+    """`lora` and `dora` keep the weights as they are saved on a GPU of NVIDIA, in single precision elsewhere, and add the matrices of the run to the model: with their magnitudes, for `dora`."""
     import torch
 
     asked, device = loads
     for name, precision in (("cpu", torch.float32), ("mps", torch.float32), ("cuda", "auto")):
         asked.clear()
         device["name"] = name
-        assert fine_tuning.load(arguments("lora")) == ("tokenizer", "model with matrices")
+        assert fine_tuning.load(arguments(method)) == ("tokenizer", "model with matrices")
         assert asked[1:] == [
             ("model", "some/writer", {generation.PRECISION: precision, "low_cpu_mem_usage": True, "trust_remote_code": False}),
-            ("matrices", {"task_type": "CAUSAL_LM", "r": 8, "lora_alpha": 16, "lora_dropout": 0.1, "target_modules": "all-linear"}),
+            ("matrices", {"task_type": "CAUSAL_LM", "r": 8, "lora_alpha": 16, "lora_dropout": 0.1, "target_modules": "all-linear", "use_dora": method == "dora"}),
             ("with matrices", "model", "matrices"),
         ]
+    assert fine_tuning.ON_WEIGHTS_AS_SAVED == ("lora", "dora")
+
+
+@pytest.mark.parametrize("method, trained", [("lora", {"lora_A", "lora_B"}), ("dora", {"lora_A", "lora_B", "lora_magnitude_vector"})])
+def test_weights_that_a_method_trains_are_its_matrices_and_the_magnitudes_of_dora(method, trained, fine_tuning, generation, monkeypatch, tmp_path):
+    """The model of a run, as the library builds it: `lora` trains two small matrices for each linear layer, and `dora` a magnitude with them. They are what the processes of a shared training leave to the run."""
+    import conftest
+
+    from drbenchmark.train import distributed
+
+    conftest.build_tiny_decoder(tmp_path, answer=None, linear=True)
+    monkeypatch.setattr(generation, "device_of", lambda args: "cpu")
+    tokenizer, model = fine_tuning.load(SimpleNamespace(
+        devices="cpu", model=str(tmp_path), model_name=str(tmp_path), hub_model_name=None, method=method, lora_r=4, lora_alpha=8, lora_dropout=0.0))
+    names = distributed.trained(model)
+    assert {part for name in names for part in name.split(".") if part.startswith("lora_")} == trained
+    # Every weight that is trained is one of them, and the ones of the model itself stay what they are
+    assert all(any(part in trained for part in name.split(".")) for name in names)
+    layers = len([name for name, module in model.named_modules() if name.endswith("lora_A")])
+    assert layers > 0 and len(names) == len(trained) * layers
+
+
+def test_dora_says_when_the_library_cannot_add_it_to_the_layers_of_gpt2(fine_tuning, monkeypatch):
+    """The first versions of peft that have DoRA fail on the layers of GPT-2: the run says which library it is, what it answered, and what to do."""
+    import peft
+    import torch
+    from transformers.pytorch_utils import Conv1D
+
+    def fails(model, matrices):
+        raise RuntimeError("The size of tensor a (96) must match the size of tensor b (32) at non-singleton dimension 1")
+
+    monkeypatch.setattr(peft, "get_peft_model", fails)
+    of_gpt2, of_llama = torch.nn.Sequential(Conv1D(4, 4)), torch.nn.Sequential(torch.nn.Linear(4, 4))
+    with pytest.raises(SystemExit) as error:
+        fine_tuning.with_adapters(arguments("dora"), of_gpt2, "matrices")
+    assert str(error.value) == (
+        f"`dora`: peft {peft.__version__} cannot add its matrices to the layers of some/writer, which are the ones of GPT-2 "
+        "(The size of tensor a (96) must match the size of tensor b (32) at non-singleton dimension 1). "
+        "A later version of peft can: `pip install -U \"peft<1\"`. `lora` trains small matrices on these layers.")
+    # Another failure is the one of the library: on the linear layers of most decoders, or with another method
+    for method, model in (("dora", of_llama), ("lora", of_gpt2), ("qlora", of_gpt2)):
+        with pytest.raises(RuntimeError, match="The size of tensor a"):
+            fine_tuning.with_adapters(arguments(method), model, "matrices")
+    # A model that gets its matrices is the one that the library gives
+    monkeypatch.setattr(peft, "get_peft_model", lambda model, matrices: (model, matrices))
+    assert fine_tuning.with_adapters(arguments("dora"), of_gpt2, "matrices") == (of_gpt2, "matrices")
 
 
 def test_weights_of_four_bits_are_loaded_on_the_gpu(fine_tuning, generation, loads, monkeypatch):
@@ -231,7 +278,7 @@ def test_weights_of_four_bits_are_loaded_on_the_gpu(fine_tuning, generation, loa
     assert asked[1:] == [
         ("model", "some/writer", {"quantization_config": "4 bits", "device_map": {"": 0}, "trust_remote_code": False}),
         ("for 4 bits", "model"),
-        ("matrices", {"task_type": "CAUSAL_LM", "r": 8, "lora_alpha": 16, "lora_dropout": 0.1, "target_modules": "all-linear"}),
+        ("matrices", {"task_type": "CAUSAL_LM", "r": 8, "lora_alpha": 16, "lora_dropout": 0.1, "target_modules": "all-linear", "use_dora": False}),
         ("with matrices", "model of 4 bits", "matrices"),
     ]
 
@@ -294,6 +341,10 @@ def test_computations_are_in_half_precision_on_a_gpu_of_nvidia(fine_tuning, gene
     assert fine_tuning.half_precision(arguments("lora"), Loaded(torch.float16)) == {"fp16": True}
     # Weights that are saved in single precision stay in it under their small matrices
     assert fine_tuning.half_precision(arguments("lora"), Loaded(torch.float32)) == {}
+    # The ones of `dora` are the ones of `lora`: as they are saved
+    assert fine_tuning.half_precision(arguments("dora"), Loaded(torch.bfloat16)) == {"bf16": True}
+    assert fine_tuning.half_precision(arguments("dora"), Loaded(torch.float16)) == {"fp16": True}
+    assert fine_tuning.half_precision(arguments("dora"), Loaded(torch.float32)) == {}
     assert fine_tuning.half_precision(arguments("full_finetuning"), Loaded(torch.float32)) == {"bf16": True}
     assert fine_tuning.half_precision(arguments("qlora"), Loaded(torch.float32)) == {"bf16": True}
     # A GPU that does not have this half precision has the other one

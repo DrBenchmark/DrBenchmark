@@ -10,9 +10,10 @@ of the model, an encoder or a decoder, and the method of the run say what is don
 - `one_shot` and `few_shot`, for a decoder: the same, after examples of the training set with their
   answers, which the model is shown before each example of the test set. One example, or the number
   that the run gives (`--shots`).
-- `full_finetuning`, `lora` and `qlora`, for a decoder: the model first learns to write the answer of
-  each example of the training set after its prompt. All its weights are trained, or small matrices
-  that are added to its layers (LoRA), on the weights as they are or loaded in 4 bits (QLoRA).
+- `full_finetuning`, `lora`, `qlora` and `dora`, for a decoder: the model first learns to write the
+  answer of each example of the training set after its prompt. All its weights are trained, or small
+  matrices that are added to its layers (LoRA), on the weights as they are or loaded in 4 bits
+  (QLoRA), or with a magnitude for each output of a layer, which is trained with them (DoRA).
   `drbenchmark.model.decoders.fine_tuning` does it.
 
 A run that names no method has the first one of its architecture. The architecture of a model is the
@@ -28,16 +29,16 @@ from .store import DECODER, ENCODER, PARTS, architecture_in_the_file
 
 FULL_FINETUNING = "full_finetuning"
 ZERO_SHOT, ONE_SHOT, FEW_SHOT = "zero_shot", "one_shot", "few_shot"
-LORA, QLORA = "lora", "qlora"
+LORA, QLORA, DORA = "lora", "qlora", "dora"
 # The methods of each architecture: the first one is the one of a run that names none
-METHODS = {ENCODER: (FULL_FINETUNING,), DECODER: (ZERO_SHOT, ONE_SHOT, FEW_SHOT, FULL_FINETUNING, LORA, QLORA)}
+METHODS = {ENCODER: (FULL_FINETUNING,), DECODER: (ZERO_SHOT, ONE_SHOT, FEW_SHOT, FULL_FINETUNING, LORA, QLORA, DORA)}
 # The methods that train nothing: a run of one of them has neither the hyper-parameters of a training nor a model to keep
 WITHOUT_TRAINING = (ZERO_SHOT, ONE_SHOT, FEW_SHOT)
 # The examples of the training set that a `few_shot` run shows to its model, when it does not say how many
 FEW_SHOTS = 5
 # The methods that train small matrices which are added to the layers of a model, and what says how: their rank, what
 # they are multiplied by (`lora_alpha / lora_r`), and the proportion of their inputs that a training drops
-WITH_ADAPTERS = (LORA, QLORA)
+WITH_ADAPTERS = (LORA, QLORA, DORA)
 ADAPTERS = {"lora_r": 16, "lora_alpha": 32, "lora_dropout": 0.05}
 # The hyper-parameters of the training of a decoder, when neither `config.yaml` nor the command line gives them: the ones
 # of the YAML file of a task are the ones of the fine-tuning of an encoder. A few epochs, on batches of 4 x 4 examples; all

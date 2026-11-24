@@ -25,10 +25,10 @@ def models(tmp_path, monkeypatch):
 def test_methods_are_the_ones_of_an_architecture():
     """An encoder is fine-tuned with all its weights, and a decoder answers without being trained: the first method of an architecture is the one of a run that names none."""
     assert (methods.FULL_FINETUNING, methods.ZERO_SHOT, methods.ONE_SHOT, methods.FEW_SHOT) == ("full_finetuning", "zero_shot", "one_shot", "few_shot")
-    assert (methods.LORA, methods.QLORA) == ("lora", "qlora")
-    assert methods.METHODS == {"encoder": ("full_finetuning",), "decoder": ("zero_shot", "one_shot", "few_shot", "full_finetuning", "lora", "qlora")}
+    assert (methods.LORA, methods.QLORA, methods.DORA) == ("lora", "qlora", "dora")
+    assert methods.METHODS == {"encoder": ("full_finetuning",), "decoder": ("zero_shot", "one_shot", "few_shot", "full_finetuning", "lora", "qlora", "dora")}
     assert methods.WITHOUT_TRAINING == ("zero_shot", "one_shot", "few_shot") and methods.FEW_SHOTS == 5
-    assert methods.WITH_ADAPTERS == ("lora", "qlora") and methods.ADAPTERS == {"lora_r": 16, "lora_alpha": 32, "lora_dropout": 0.05}
+    assert methods.WITH_ADAPTERS == ("lora", "qlora", "dora") and methods.ADAPTERS == {"lora_r": 16, "lora_alpha": 32, "lora_dropout": 0.05}
     assert (methods.a("encoder"), methods.a("decoder")) == ("an encoder", "a decoder")
     # What a task names for the models of each architecture
     assert methods.OF_THE_TASK == {"encoder": "encoder", "decoder": "decoder"} and all(hasattr(base.Task, name) for name in methods.OF_THE_TASK.values())
@@ -47,11 +47,11 @@ def test_method_of_a_run_is_one_of_the_architecture_of_its_model(models):
     with pytest.raises(methods.NoMethod) as error:
         methods.method_of("writer/model", "distillation")
     assert str(error.value) == (
-        "`distillation` is not a method of writer/model, which is a decoder: the methods of a decoder are zero_shot, one_shot, few_shot, full_finetuning, lora, qlora.")
+        "`distillation` is not a method of writer/model, which is a decoder: the methods of a decoder are zero_shot, one_shot, few_shot, full_finetuning, lora, qlora, dora.")
     # A decoder is shown examples, or trained: with all its weights as an encoder, or with small matrices
-    for method in ("one_shot", "few_shot", "full_finetuning", "lora", "qlora"):
+    for method in ("one_shot", "few_shot", "full_finetuning", "lora", "qlora", "dora"):
         assert methods.method_of("writer/model", method) == method
-    for method in ("lora", "qlora"):
+    for method in ("lora", "qlora", "dora"):
         with pytest.raises(methods.NoMethod) as error:
             methods.method_of("first/model", method)
         assert str(error.value) == f"`{method}` is not a method of first/model, which is an encoder: the methods of an encoder are full_finetuning."
@@ -71,7 +71,7 @@ def test_what_a_file_gives_to_every_run_is_for_the_runs_that_use_it(models):
         methods.method_of("first/model", "loar", typed=False)
     assert str(error.value) == "`loar` is not a method of first/model, which is an encoder: the methods of an encoder are full_finetuning."
     # The number of examples of a file is the one of the runs that show several
-    assert [methods.shots_of(method, 3, typed=False) for method in ("full_finetuning", "zero_shot", "one_shot", "few_shot", "lora", "qlora")] == [None, None, 1, 3, None, None]
+    assert [methods.shots_of(method, 3, typed=False) for method in ("full_finetuning", "zero_shot", "one_shot", "few_shot", "lora", "qlora", "dora")] == [None, None, 1, 3, None, None, None]
     assert methods.shots_of("few_shot", None, typed=False) == 5
     with pytest.raises(methods.NoMethod):
         methods.shots_of("few_shot", 1, typed=False)
@@ -80,7 +80,7 @@ def test_what_a_file_gives_to_every_run_is_for_the_runs_that_use_it(models):
 def test_training_of_a_decoder_has_the_values_of_its_method():
     """A few epochs on batches of 16 examples: all the weights are trained with a small learning rate, and the small matrices of LoRA with a larger one."""
     assert methods.training_of_a_decoder("full_finetuning") == {"epochs": 3, "batch_size": 4, "gradient_accumulation_steps": 4, "learning_rate": 2e-5, "weight_decay": 0.0}
-    for method in ("lora", "qlora"):
+    for method in ("lora", "qlora", "dora"):
         assert methods.training_of_a_decoder(method) == {
             "epochs": 3, "batch_size": 4, "gradient_accumulation_steps": 4, "learning_rate": 2e-4, "weight_decay": 0.0, "lora_r": 16, "lora_alpha": 32, "lora_dropout": 0.05}
     # What is given is a copy: a run changes its own values
@@ -90,7 +90,7 @@ def test_training_of_a_decoder_has_the_values_of_its_method():
 
 def test_number_of_examples_that_a_run_shows_is_the_one_of_its_method():
     """`zero_shot` shows no example of the training set, `one_shot` one, and `few_shot` the number that the run gives: 5 when it gives none."""
-    assert [methods.shots_of(method) for method in ("full_finetuning", "zero_shot", "one_shot", "few_shot", "lora", "qlora")] == [None, None, 1, 5, None, None]
+    assert [methods.shots_of(method) for method in ("full_finetuning", "zero_shot", "one_shot", "few_shot", "lora", "qlora", "dora")] == [None, None, 1, 5, None, None, None]
     assert (methods.shots_of("zero_shot", 0), methods.shots_of("one_shot", 1), methods.shots_of("few_shot", 2), methods.shots_of("few_shot", 12)) == (None, 1, 2, 12)
     # A number names the method of a run that names none
     assert [methods.of_shots(shots) for shots in (0, 1, 2, 5)] == ["zero_shot", "one_shot", "few_shot", "few_shot"]
@@ -192,10 +192,10 @@ def test_run_of_a_decoder_that_is_trained_is_its_fine_tuning(models, monkeypatch
     monkeypatch.setattr(script_arguments, "arguments_of_the_run", lambda: args)
     monkeypatch.setattr(fine_tuning, "fine_tune", lambda *arguments: called.append(arguments))
     monkeypatch.setattr(of_an_encoder, "fine_tune", lambda *arguments: pytest.fail("the fine-tuning of an encoder was asked"))
-    for method in ("full_finetuning", "lora", "qlora"):
+    for method in ("full_finetuning", "lora", "qlora", "dora"):
         args.method = method
         asked.train()
-    assert called == [(asked, args)] * 3
+    assert called == [(asked, args)] * 4
 
 
 def test_task_that_has_nothing_for_an_architecture_stops_its_script(models, monkeypatch):

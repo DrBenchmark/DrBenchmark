@@ -23,7 +23,7 @@ What the kinds share is in four modules:
 - `prompts`: the prompts of a task, which are written in a file of its recipe
 - `generation`: the model as it is loaded, the text that it is given for a prompt, and what it generates
 - `in_context`: the run of a method that trains nothing: `zero_shot`, `one_shot` and `few_shot`
-- `fine_tuning`: the run of a method that trains the model first: `full_finetuning`, `lora` and `qlora`
+- `fine_tuning`: the run of a method that trains the model first: `full_finetuning`, `lora`, `qlora` and `dora`
 """
 
 import importlib

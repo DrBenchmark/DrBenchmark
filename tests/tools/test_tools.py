@@ -673,6 +673,8 @@ def test_runs_of_a_decoder_are_gathered_by_what_they_did_with_it(runs):
     runs.write_run("short", scores=(0.6, 0.6), **decoder("zero_shot", shots=None, prompt="short", prompt_digest="fedcba9876543210"))
     lora = {"epochs": 3, "batch_size": 4, "learning_rate": 2e-4, "weight_decay": 0.0, "train_ratio": 1.0, "lora_r": 16, "lora_alpha": 32, "lora_dropout": 0.05}
     runs.write_run("lora", scores=(0.7, 0.7), **decoder("lora", shots=None, **lora))
+    # The same matrices, trained with magnitudes: another way to train the model, with the same values
+    runs.write_run("dora", scores=(0.75, 0.75), **decoder("dora", shots=None, **lora))
     runs.write_run("encoder", scores=(0.8, 0.8), method="full_finetuning", architecture="encoder")
     runs.write_run("earlier_encoder", scores=(0.9, 0.9), seed=1)
     completed = runs.collect_and_average_scores()
@@ -681,7 +683,7 @@ def test_runs_of_a_decoder_are_gathered_by_what_they_did_with_it(runs):
     assert gathered == {
         "some/model": [0.8, 0.9],
         "some/writer [zero_shot]": [0.1, 0.3], "some/writer [one_shot]": [0.2], "some/writer [few_shot 5]": [0.5], "some/writer [few_shot 3]": [0.4],
-        "some/writer [zero_shot, prompt short]": [0.6], "some/writer [lora]": [0.7],
+        "some/writer [zero_shot, prompt short]": [0.6], "some/writer [lora]": [0.7], "some/writer [dora]": [0.75],
     }
     assert read_json(runs.reports / "overall_averaged_metrics.json")["some/writer [zero_shot]"]["morfitt|cls|1.0"]["macro_f1"] == pytest.approx(0.2)
 

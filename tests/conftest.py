@@ -228,7 +228,7 @@ CHAT_TEMPLATE = (
 CHAT_TEMPLATE_WITHOUT_SYSTEM = "{% if messages[0]['role'] == 'system' %}{{ raise_exception('System role not supported') }}{% endif %}" + CHAT_TEMPLATE
 
 
-def build_tiny_decoder(path, answer="A", chat_template=CHAT_TEMPLATE):
+def build_tiny_decoder(path, answer="A", chat_template=CHAT_TEMPLATE, linear=False):
     """A GPT-2 with 2 small layers, which always generates `answer`, and a byte-level tokenizer.
 
     The weights of the model are set so that the token `answer` has the highest score after any text:
@@ -238,6 +238,9 @@ def build_tiny_decoder(path, answer="A", chat_template=CHAT_TEMPLATE):
     changes, layer by layer. The tokenizer begins a text with `<s>`, as
     the ones of the decoders do, and has a chat template, unless `chat_template` is None: the model
     then continues a text.
+
+    The layers of a GPT-2 are of a kind of its own (`Conv1D`). `linear=True` builds a Llama instead,
+    with the weights that the library draws: its layers are linear ones, as the ones of most decoders.
     """
     import torch
     from tokenizers import Tokenizer, decoders, models, pre_tokenizers, processors
@@ -268,6 +271,17 @@ def build_tiny_decoder(path, answer="A", chat_template=CHAT_TEMPLATE):
     fast.chat_template = chat_template
     fast.save_pretrained(path)
 
+    if linear:
+        from transformers import LlamaConfig, LlamaForCausalLM
+
+        assert answer is None, "a Llama has the weights that the library draws"
+        config = LlamaConfig(
+            vocab_size=len(vocab), hidden_size=32, intermediate_size=64, num_hidden_layers=2, num_attention_heads=2, num_key_value_heads=2,
+            max_position_embeddings=4096, bos_token_id=vocab["<s>"], eos_token_id=vocab["</s>"], pad_token_id=vocab["<pad>"])
+        torch.manual_seed(0)
+        LlamaForCausalLM(config).save_pretrained(path)
+        return
+
     config = GPT2Config(vocab_size=len(vocab), n_positions=4096, n_embd=32, n_layer=2, n_head=2, bos_token_id=vocab["<s>"], eos_token_id=vocab["</s>"])
     torch.manual_seed(0)
     model = GPT2LMHeadModel(config)
@@ -280,6 +294,25 @@ def build_tiny_decoder(path, answer="A", chat_template=CHAT_TEMPLATE):
             model.transformer.wte.weight[:, 0] = 0.0
             model.transformer.wte.weight[vocab[answer], 0] = 10.0
     model.save_pretrained(path)
+
+
+def dora_of_gpt2():
+    """Whether the version of peft that is installed adds the matrices of DoRA to the layers of a GPT-2: its first versions that have DoRA do not."""
+    import warnings
+
+    import peft
+    import torch
+    from transformers.pytorch_utils import Conv1D
+
+    try:
+        with warnings.catch_warnings():
+            # The library says how it reads the weights of such a layer
+            warnings.simplefilter("ignore")
+            # A layer that has more outputs than inputs, as the ones of a GPT-2: a square one does not tell the versions apart
+            peft.get_peft_model(torch.nn.Sequential(Conv1D(6, 4)), peft.LoraConfig(r=2, target_modules=["0"], use_dora=True))
+    except RuntimeError:
+        return False
+    return True
 
 
 def knows_modernbert():

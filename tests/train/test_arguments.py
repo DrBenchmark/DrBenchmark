@@ -883,7 +883,7 @@ def test_run_of_a_decoder_answers_without_training(parse, models_file):
     with pytest.raises(script_arguments.Refused) as error:
         parse("cas-cls", "--seed", "1", "--method", "distillation", model="Writer")
     assert str(error.value) == (
-        "`distillation` is not a method of writer/model, which is a decoder: the methods of a decoder are zero_shot, one_shot, few_shot, full_finetuning, lora, qlora.")
+        "`distillation` is not a method of writer/model, which is a decoder: the methods of a decoder are zero_shot, one_shot, few_shot, full_finetuning, lora, qlora, dora.")
     with pytest.raises(script_arguments.Refused) as error:
         parse("cas-cls", "--seed", "1", "--devices", "2", "--strategy", "ddp", model="Writer")
     assert str(error.value) == "`--strategy ddp` shares a training between several GPUs: a `zero_shot` run trains nothing."
@@ -964,6 +964,10 @@ def test_decoder_that_is_trained_has_the_values_of_its_method(parse, models_file
     assert (full.lora_r, full.lora_alpha, full.lora_dropout) == (None, None, None)
     qlora = parse("cas-cls", "--seed", "1", "--method", "qlora", model="Writer")
     assert but(qlora, "method") == but(lora, "method")
+    # The matrices of `dora` are the ones of `lora`, with the magnitudes that are trained with them: the same values, and another run
+    dora = parse("cas-cls", "--seed", "1", "--method", "dora", model="Writer")
+    assert dora.method == "dora" and but(dora, "method") == but(lora, "method")
+    assert parse("cas-cls", "--seed", "1", "--method", "dora", "--lora_r", "4", "--lora_alpha", "8", "--lora_dropout", "0", model="Writer").lora_r == 4
 
     # The command line gives other values, to the training and to the small matrices
     given = parse("cas-cls", "--seed", "1", "--method", "lora", "--epochs", "1", "--learning_rate", "0.001", "--batch_size", "2", "--gradient_accumulation_steps", "1",
@@ -971,8 +975,8 @@ def test_decoder_that_is_trained_has_the_values_of_its_method(parse, models_file
     assert (given.epochs, given.batch_size, given.gradient_accumulation_steps, given.learning_rate, given.weight_decay) == (1, 2, 1, 0.001, 0.1)
     assert (given.lora_r, given.lora_alpha, given.lora_dropout) == (4, 8.0, 0.0)
     # Each of these runs is another run, and none is the run that trains nothing
-    names = {run_module.create_run_name(args) for args in (lora, full, qlora, given, parse("cas-cls", "--seed", "1", model="Writer"))}
-    assert len(names) == 5 and run_module.create_run_name(parse("cas-cls", "--seed", "1", "--method", "lora", "--lora_r", "8", model="Writer")) not in names
+    names = {run_module.create_run_name(args) for args in (lora, full, qlora, dora, given, parse("cas-cls", "--seed", "1", model="Writer"))}
+    assert len(names) == 6 and run_module.create_run_name(parse("cas-cls", "--seed", "1", "--method", "lora", "--lora_r", "8", model="Writer")) not in names
 
     # `config.yaml` gives values to every run: the ones of a decoder too
     config = tmp_path / "config.yaml"
@@ -993,7 +997,7 @@ def test_decoder_that_is_trained_has_the_values_of_its_method(parse, models_file
 def test_training_of_a_decoder_is_shared_between_gpus(parse, models_file):
     """`--devices N --strategy ddp` shares the training of all the weights of a decoder, or of its small matrices, as the one of an encoder: each GPU reads its part of a batch."""
     alone = parse("cas-cls", "--seed", "1", "--method", "lora", model="Writer")
-    for method in ("lora", "full_finetuning"):
+    for method in ("lora", "full_finetuning", "dora"):
         shared = parse("cas-cls", "--seed", "1", "--method", method, "--devices", "2", "--strategy", "ddp", model="Writer")
         assert (shared.method, shared.devices, shared.strategy, shared.batch_size, shared.gradient_accumulation_steps) == (method, 2, "ddp", 4, 4)
     # It is the same run as on one GPU: what a run is computed on is not part of its name
@@ -1021,22 +1025,24 @@ def test_training_of_a_decoder_is_shared_between_gpus(parse, models_file):
 
 
 def test_small_matrices_are_the_ones_of_the_methods_that_train_some(parse, models_file):
-    """`--lora_r`, `--lora_alpha` and `--lora_dropout` are values of `lora` and `qlora`: another method refuses them, and they refuse what is not a rank or a proportion."""
+    """`--lora_r`, `--lora_alpha` and `--lora_dropout` are values of `lora`, `qlora` and `dora`: another method refuses them, and they refuse what is not a rank or a proportion."""
     for options, said in (
-        (("--lora_r", "8"), "`--lora_r 8`: `lora_r` is a value of the small matrices that `lora` and `qlora` train, and `zero_shot` trains none."),
-        (("--method", "full_finetuning", "--lora_alpha", "8"), "`--lora_alpha 8.0`: `lora_alpha` is a value of the small matrices that `lora` and `qlora` train, and `full_finetuning` trains none."),
-        (("--method", "few_shot", "--lora_dropout", "0.1"), "`--lora_dropout 0.1`: `lora_dropout` is a value of the small matrices that `lora` and `qlora` train, and `few_shot` trains none."),
+        (("--lora_r", "8"), "`--lora_r 8`: `lora_r` is a value of the small matrices that `lora`, `qlora` and `dora` train, and `zero_shot` trains none."),
+        (("--method", "full_finetuning", "--lora_alpha", "8"), "`--lora_alpha 8.0`: `lora_alpha` is a value of the small matrices that `lora`, `qlora` and `dora` train, and `full_finetuning` trains none."),
+        (("--method", "few_shot", "--lora_dropout", "0.1"), "`--lora_dropout 0.1`: `lora_dropout` is a value of the small matrices that `lora`, `qlora` and `dora` train, and `few_shot` trains none."),
         (("--method", "lora", "--lora_r", "0"), "`lora_r` must be a whole number, at least 1, got 0: it is the rank of the small matrices that the run trains."),
         (("--method", "qlora", "--lora_alpha", "0"), "`lora_alpha` must be above 0, got 0.0: the small matrices are multiplied by it, divided by their rank."),
         (("--method", "lora", "--lora_dropout", "1"), "`lora_dropout` must be at least 0 and below 1, got 1.0: it is the proportion of the inputs that the training drops."),
         (("--method", "lora", "--shots", "2"), "`--shots 2`: a `lora` run shows no example of the training set to its model: a decoder is shown some by `one_shot` and `few_shot`."),
+        (("--method", "dora", "--shots", "2"), "`--shots 2`: a `dora` run shows no example of the training set to its model: a decoder is shown some by `one_shot` and `few_shot`."),
+        (("--method", "dora", "--lora_r", "0"), "`lora_r` must be a whole number, at least 1, got 0: it is the rank of the small matrices that the run trains."),
     ):
         with pytest.raises(script_arguments.Refused) as error:
             parse("cas-cls", "--seed", "1", *options, model="Writer")
         assert str(error.value) == said
     with pytest.raises(script_arguments.Refused) as error:
         parse("cas-cls", "--seed", "1", "--lora_r", "8")
-    assert str(error.value) == "`--lora_r 8`: `lora_r` is a value of the small matrices that `lora` and `qlora` train, and `full_finetuning` trains none."
+    assert str(error.value) == "`--lora_r 8`: `lora_r` is a value of the small matrices that `lora`, `qlora` and `dora` train, and `full_finetuning` trains none."
     with pytest.raises(script_arguments.Refused) as error:
         parse("cas-cls", "--seed", "1", "--method", "lora")
     assert str(error.value) == f"`lora` is not a method of {MODEL}, which is an encoder: the methods of an encoder are full_finetuning."
@@ -1081,7 +1087,7 @@ def test_values_of_a_file_are_for_the_runs_that_use_them(parse, models_file, tmp
 
     # What is wrong is refused, wherever it is written: a method or an architecture that is none, a number that the method of the run cannot show
     for written, options, said in (
-        ("method: loar\n", (), "`loar` is not a method of writer/model, which is a decoder: the methods of a decoder are zero_shot, one_shot, few_shot, full_finetuning, lora, qlora."),
+        ("method: loar\n", (), "`loar` is not a method of writer/model, which is a decoder: the methods of a decoder are zero_shot, one_shot, few_shot, full_finetuning, lora, qlora, dora."),
         ("architecture: seq2seq\n", (), "`seq2seq` is not an architecture: a model is an encoder or a decoder."),
         ("shots: 1\n", ("--method", "few_shot"), "`--shots 1`: a `few_shot` run shows at least 2 examples. `one_shot` shows one, and `zero_shot` none."),
         ("prompt: another\n", (), f"`another` is neither a prompt of {RECIPES / 'cas' / 'prompts' / 'cls.yaml'}, which has `default`, nor a file of prompts."),
@@ -1097,7 +1103,7 @@ def test_values_of_a_file_are_for_the_runs_that_use_them(parse, models_file, tmp
     for options, said in (
         (("--shots", "3"), "`--shots 3`: a `full_finetuning` run shows no example of the training set to its model: a decoder is shown some by `one_shot` and `few_shot`."),
         (("--prompt", "default"), f"`--prompt default`: a prompt is what a decoder is asked, and {MODEL} is an encoder."),
-        (("--lora_r", "8"), "`--lora_r 8`: `lora_r` is a value of the small matrices that `lora` and `qlora` train, and `full_finetuning` trains none."),
+        (("--lora_r", "8"), "`--lora_r 8`: `lora_r` is a value of the small matrices that `lora`, `qlora` and `dora` train, and `full_finetuning` trains none."),
         (("--method", "lora"), f"`lora` is not a method of {MODEL}, which is an encoder: the methods of an encoder are full_finetuning."),
         (("--architecture", "decoder"), f"{MODEL} is an encoder: it is in the part `encoders:` of models.yaml, and cannot be a decoder."),
     ):

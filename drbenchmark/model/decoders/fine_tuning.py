@@ -5,6 +5,8 @@
   layers are trained (LoRA, with the library `peft`).
 - `qlora`: the same, on weights that are loaded in 4 bits (QLoRA, with the library `bitsandbytes`,
   on a GPU of NVIDIA).
+- `dora`: the small matrices of `lora`, and a magnitude for each output of a layer, which is trained
+  with them: the matrices then only change the direction of the weights of the layer (DoRA).
 
 What the model reads for an example is what a run that trains nothing gives it, the prompt of the
 run, and what it learns to write is the answer of the example, as a `few_shot` run shows one. The
@@ -12,7 +14,7 @@ loss is the one of the tokens of the answer: the model does not learn to write t
 of the run is the one of the epoch whose loss on the validation set is the lowest. It then answers
 the test set as a model that is not trained does: its answers are read and scored in the same way.
 
-`--devices N --strategy ddp` shares the training of `full_finetuning` and of `lora` between N GPUs:
+`--devices N --strategy ddp` shares the training of `full_finetuning`, `lora` and `dora` between N GPUs:
 N processes train together, each on its part of a batch, and leave the weights that they trained to
 the run, which answers the test set alone, on one GPU (`drbenchmark.train.distributed`). `qlora` is
 trained on one GPU.
@@ -38,6 +40,8 @@ NOT_COUNTED = -100
 OF_THE_MODEL = ("input_ids", "attention_mask", "labels")
 # The score of the validation set that chooses the epoch whose model is the one of the run: the lowest loss
 CHECKPOINT = "loss"
+# The methods whose small matrices are added to weights that stay as they are saved: on a GPU of NVIDIA, in half precision for most decoders
+ON_WEIGHTS_AS_SAVED = (methods.LORA, methods.DORA)
 
 
 def four_bits():
@@ -71,15 +75,37 @@ def load(args):
 
         model = peft.prepare_model_for_kbit_training(model)
     else:
-        precision = "auto" if device == "cuda" and args.method == methods.LORA else torch.float32
+        precision = "auto" if device == "cuda" and args.method in ON_WEIGHTS_AS_SAVED else torch.float32
         model = generation.MODEL_CLASS.from_pretrained(args.model_name, **{generation.PRECISION: precision}, low_cpu_mem_usage=True, **options)
     if args.method in methods.WITH_ADAPTERS:
         import peft
 
-        # Small matrices on every linear layer of the model, but the one that gives the scores of the tokens
-        adapters = peft.LoraConfig(task_type="CAUSAL_LM", r=args.lora_r, lora_alpha=args.lora_alpha, lora_dropout=args.lora_dropout, target_modules="all-linear")
-        model = peft.get_peft_model(model, adapters)
+        # Small matrices on every linear layer of the model, but the one that gives the scores of the tokens. With the
+        # magnitudes of DoRA, which are trained with them, the matrices only change the direction of the weights of a layer
+        adapters = peft.LoraConfig(
+            task_type="CAUSAL_LM", r=args.lora_r, lora_alpha=args.lora_alpha, lora_dropout=args.lora_dropout, target_modules="all-linear",
+            use_dora=args.method == methods.DORA)
+        model = with_adapters(args, model, adapters)
     return tokenizer, model
+
+
+def with_adapters(args, model, adapters):
+    """A model with the small matrices of the method of a run: the run stops, and says why, where the library cannot add the ones of `dora`.
+
+    The first versions of peft that have DoRA add it to the linear layers of most decoders, and not
+    to the ones of GPT-2 (`Conv1D`), where they fail on the sizes of two tensors.
+    """
+    import peft
+    from transformers.pytorch_utils import Conv1D
+
+    try:
+        return peft.get_peft_model(model, adapters)
+    except RuntimeError as error:
+        if args.method == methods.DORA and any(isinstance(module, Conv1D) for module in model.modules()):
+            sys.exit(
+                f"`dora`: peft {peft.__version__} cannot add its matrices to the layers of {args.model}, which are the ones of GPT-2 ({error}). "
+                "A later version of peft can: `pip install -U \"peft<1\"`. `lora` trains small matrices on these layers.")
+        raise
 
 
 def half_precision(args, model):
@@ -88,7 +114,7 @@ def half_precision(args, model):
         return {}
     if model.dtype == torch.float16:
         return {"fp16": True}
-    if model.dtype == torch.bfloat16 or args.method != methods.LORA:
+    if model.dtype == torch.bfloat16 or args.method not in ON_WEIGHTS_AS_SAVED:
         return {"bf16": True} if torch.cuda.is_bf16_supported() else {"fp16": True}
     return {}
 

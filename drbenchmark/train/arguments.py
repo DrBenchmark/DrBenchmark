@@ -202,18 +202,18 @@ def add_arguments(parser, but=()):
              "a text (default: encoder). The models of models.yaml have the architecture of their part of the file.")
     add("--method", type=str, required=False,
         help="What the run does with its model, among the methods of its architecture: full_finetuning for an encoder; "
-             "zero_shot, one_shot or few_shot for a decoder that is not trained, and full_finetuning, lora or qlora for one that is. "
+             "zero_shot, one_shot or few_shot for a decoder that is not trained, and full_finetuning, lora, qlora or dora for one that is. "
              "full_finetuning and zero_shot are the methods of a run that names none.")
     add("--shots", type=int, required=False,
         help="For a decoder that is not trained, the number of examples of the training set that the model is shown, with their answers, "
              "before each example of the test set: 0 is zero_shot, 1 one_shot, and 2 or more few_shot (5 with --method few_shot alone). "
              "The examples are drawn with the seed of the run.")
     add("--lora_r", type=int, required=False,
-        help="With --method lora or qlora, the rank of the small matrices that are trained: at least 1 (default: 16).")
+        help="With --method lora, qlora or dora, the rank of the small matrices that are trained: at least 1 (default: 16).")
     add("--lora_alpha", type=float, required=False,
-        help="With --method lora or qlora, what the small matrices are multiplied by, divided by their rank (default: 32).")
+        help="With --method lora, qlora or dora, what the small matrices are multiplied by, divided by their rank (default: 32).")
     add("--lora_dropout", type=float, required=False,
-        help="With --method lora or qlora, the proportion of the inputs of the small matrices that the training drops, from 0 to below 1 (default: 0.05).")
+        help="With --method lora, qlora or dora, the proportion of the inputs of the small matrices that the training drops, from 0 to below 1 (default: 0.05).")
     add("--prompt", type=str, required=False,
         help="For a decoder, the prompt of the run: its name in the file of the prompts of the task, recipes/<recipe>/prompts/<task>.yaml "
              "(default: the first prompt of this file), or the path of another file of prompts, whose first prompt is taken.")
@@ -448,10 +448,11 @@ def read_arguments(argv=None):
         require(REQUIRED_TO_TRAIN)
 
     # The small matrices of LoRA: the ones of the methods that train some
+    trained_by = ", ".join(f"`{method}`" for method in methods.WITH_ADAPTERS[:-1]) + f" and `{methods.WITH_ADAPTERS[-1]}`"
     for name in methods.ADAPTERS:
         if args['method'] not in methods.WITH_ADAPTERS:
             if typed(name):
-                raise Refused(f"`--{name} {args[name]}`: `{name}` is a value of the small matrices that `lora` and `qlora` train, and `{args['method']}` trains none.")
+                raise Refused(f"`--{name} {args[name]}`: `{name}` is a value of the small matrices that {trained_by} train, and `{args['method']}` trains none.")
             args[name] = None
     if args['method'] in methods.WITH_ADAPTERS:
         if not (is_number(args['lora_r'], whole=True) and args['lora_r'] >= 1):
