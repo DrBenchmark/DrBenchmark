@@ -18,7 +18,11 @@ datasets>=2.21,<6  # >2.21 for HF_HUB_OFFLINE
 huggingface_hub>=0.21.4,<1
 scikit-learn>=1.4.2,<2  # 1.4 for root_mean_squared_error, 1.4.2 for NumPy 2, which pyarrow needs
 seqeval<2  # the scores of the tasks that label words
-accelerate>=0.26,<2  # why ?
+# The package never imports accelerate: the Trainer of transformers runs its training through it (`Accelerator`),
+# and does not start without it. The loading of a decoder (`low_cpu_mem_usage`, `device_map`) and peft need it too.
+# 0.26 is the lowest version that the Trainer of transformers 4.57 takes, and the results of a run have the version
+# that it was trained with
+accelerate>=0.26,<2
 jinja2<4  # the prompts of the decoders, and the chat templates of their tokenizers
 peft>=0.10,<1  # the fine-tuning of a decoder by small matrices that are added to its layers (LoRA). peft 1 needs transformers 5: its bound goes with the one of transformers
 tensorboardX<3
