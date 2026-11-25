@@ -94,7 +94,19 @@ Builds the table of the benchmark: one column per model and one row per score of
 
 ### build-latex-table-of-scores
 
-Prints the LaTeX table of the averaged scores (`reports/overall_averaged_metrics.json`, or `--results`): one row per task of the first model, one column per model of `models.yaml`, or of `--models`, in that order. With `--std`, each score is followed by the standard deviation of its runs (`85.12 ± 0.34`), read in `reports/overall_std_metrics.json` or in the file given after `--std`.
+Prints the LaTeX table of the averaged scores, which `collect-and-average-scores` writes for the runs on the whole training set (`reports/overall_averaged_metrics.json`, or `--results`). The table is all that is printed: what the tool says about it is written on the standard error.
+
+```bash
+python -m drbenchmark.tools.cli build-latex-table-of-scores --models DrBERT-FS CamemBERT --std > table.tex
+```
+
+- **One column per model that has scores.** The models of `--models`, in that order: short names of `models.yaml` or names of the models, whatever their case. Without it, the models of `models.yaml`: the ones that have no score have no column, and are named on the standard error. The runs of a decoder are gathered by what they did with it, and each of these has its column, `Writer [zero_shot]`: `--models "Writer [zero_shot]"` gives this one alone. A model of `--models` that has no score stops the tool, which lists the ones that have some.
+- **One row per task that one of these models has a score for**, with a dash for a model that has none. The tasks of a dataset follow each other, after its name, in the order of the table of the benchmark ([build-excel-table-of-scores](#build-excel-table-of-scores)) and under its names: `NER Neg`, `Multi-Label CLS`, `STS`. The tasks that this table does not have, as DEFT-2019, come after them.
+- **The scores of a row** are the ones of the table of the benchmark for its kind of task: the F1 of the tasks that label words, the weighted F1 of the classifications and `Hamming score / exact match ratio` for the questions, out of 100, and `EDRM / Spearman correlation` for the similarities, between 0 and 1 as in the paper. They have two decimals, and the caption of the table says what they are.
+- **The best score of a row is in bold and the second one is underlined**, when several models have a score. The scores are compared as they are written: the models that have the same one are marked in the same way. With one model nothing is marked, and the caption does not announce it.
+- **`--std`** writes the standard deviation of the runs after each score (`85.12 ± 0.34`), read in `reports/overall_std_metrics.json` or in the file given after `--std`. A task that has one run has none.
+
+The names of the models, of the datasets and of the tasks are written for what they are: an underscore, an ampersand or a percent sign is not read as a command of LaTeX. The table needs the package `multirow` (`\usepackage{multirow}`).
 
 ### plot-train-ratio-scores
 

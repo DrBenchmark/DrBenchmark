@@ -1,22 +1,72 @@
 """Print the LaTeX table of the scores of the models on every task.
 
 The scores are the averages over the runs, read in `reports/overall_averaged_metrics.json`,
-which `collect_and_average_scores.py` writes. The tasks of the table are the ones of the first model.
+which `collect-and-average-scores` writes: the ones of the runs on the whole training set.
+
+- One column per model that has scores: the models of `--models`, or else the ones of
+  `models.yaml`, in their order. The runs of a decoder are gathered by what they did with it:
+  one column for each, `model [zero_shot]`.
+- One row per task that has a score for one of these models. The tasks of a dataset follow each
+  other, in the order of the table of the benchmark (`build-excel-table-of-scores`), then the
+  tasks that this table does not have.
+- The scores of a row are the ones that the table of the benchmark shows for its kind of task
+  (`drbenchmark.metrics.registry`), out of 100 with two decimals. The two scores of a similarity
+  stay between 0 and 1, as in the paper.
+- In a row, the best score is in bold and the second one is underlined, when several models
+  have a score: they are compared as they are written.
+
 With `--std`, each score is followed by the standard deviation of the runs.
+
+The table is all that is printed: what is said about it is written on the standard error. It
+needs the package `multirow`.
 """
 
 import os
+import sys
 import json
 import argparse
+import itertools
 
-from ...model.store import models_to_evaluate, short_name
+from ...metrics import registry
+from ...model.store import ModelsFileError, model_of_short_name, models_to_evaluate, short_name
+from ...task.registry import TASKS
 from ... import paths
+from .build_excel_table_of_scores import dataset2pretty, order, task2pretty
+
+
+# The characters that LaTeX reads as commands, and what writes them in a text
+SPECIAL = {
+    "\\": "\\textbackslash{}", "&": "\\&", "%": "\\%", "$": "\\$", "#": "\\#", "_": "\\_", "{": "\\{", "}": "\\}",
+    "~": "\\textasciitilde{}", "^": "\\textasciicircum{}",
+}
+
+# What a model has in the row of a task that it has no score for
+MISSING = "-"
+
+# The scores that are written as they are, between 0 and 1: the other ones are out of 100
+BETWEEN_0_AND_1 = registry.SIMILARITY.table
+
+# The table of the benchmark names `mcls` the classification of a dataset whose examples have several labels
+SEVERAL_LABELS = "mcls"
+
+# The scores of each kind of task, as the caption names them
+IN_THE_CAPTION = (
+    (registry.TOKEN_CLASSIFICATION, "F1 for POS and NER"),
+    (registry.CLASSIFICATION, "weighted F1 for CLS"),
+    (registry.MULTIPLE_CHOICE, "Hamming score / exact match ratio for MCQA"),
+    (registry.SIMILARITY, "EDRM / Spearman correlation for STS, between 0 and 1"),
+)
+
+
+class TableError(Exception):
+    """The table cannot be built: the message says why."""
 
 
 def arguments():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--models", type=str, nargs='+', required=False, default=None,
-                        help="Models of the table, in the order of its columns (default: the models of models.yaml).")
+                        help="Models of the table, in the order of its columns: short names of models.yaml or names of the HuggingFace Hub, "
+                             "and \"model [method]\" for one of the columns of a decoder (default: the models of models.yaml that have scores).")
     parser.add_argument("--results", type=str, required=False, default=os.path.join(paths.REPORTS_DIR, "overall_averaged_metrics.json"),
                         help="Path to the averaged scores (default: reports/overall_averaged_metrics.json).")
     parser.add_argument("--std", type=str, nargs='?', required=False, default=None, metavar="PATH",
@@ -26,107 +76,226 @@ def arguments():
     return parser.parse_args()
 
 
-def score(data, deviations, model, task, metric, scale=1):
-    """A score of the table, followed by its standard deviation when the deviations are given.
+def escaped(text):
+    """A text as LaTeX writes it: the characters that it reads as commands are written for what they are."""
+    return "".join(SPECIAL.get(character, character) for character in text)
 
-    There is no standard deviation for a task that has one run.
+
+def shown(path):
+    """A path as a message writes it: from the root of the repository for one of its files, as `reports/overall_averaged_metrics.json`."""
+    path = os.path.abspath(path)
+    return os.path.relpath(path, paths.REPO_DIR) if path.startswith(paths.REPO_DIR + os.sep) else path
+
+
+def read(path):
+    """The scores of a file that `collect-and-average-scores` writes: {name of the model: {task: {score: value}}}."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except FileNotFoundError:
+        raise TableError(f"{shown(path)} is not there: `python -m drbenchmark.tools.cli collect-and-average-scores` writes it from the results of the runs.")
+
+
+def model_of(name):
+    """The model of a name of the scores: the runs of a decoder are gathered under `model [what they did with it]`."""
+    return name.partition(" [")[0]
+
+
+def columns_of(data, asked):
+    """The names of the scores that are the columns of the table, for the models that are asked for, and the ones of these models that have no score.
+
+    A model is given by its short name of `models.yaml` or by its own name, whatever its case. The
+    name of a decoder gives one column for each thing that its runs did with it, in the order of
+    the scores, and `model [zero_shot]` gives this one.
     """
-    text = f"{round(data[model][task][metric] * scale, 2)}"
-    deviation = (deviations or {}).get(model, {}).get(task, {}).get(metric)
-    if deviation is not None:
-        text += " {\\scriptsize $\\pm$ " + f"{round(deviation * scale, 2)}" + "}"
-    return text
+    names, without = [], []
+    for given in asked:
+        model, bracket, what = given.partition(" [")
+        model = model_of_short_name(model.strip())
+        found = [name for name in data if model_of(name).lower() == model.lower() and (not bracket or name.partition(" [")[2] == what)]
+        if not found:
+            without.append(given)
+        names += [name for name in found if name not in names]
+    return names, without
 
 
-def column_of(name):
-    """The title of the column of the scores that are gathered under a name: the short name of the model, then what the runs of a decoder did with it."""
+def having(data):
+    """The names that have scores, as a message lists them."""
+    return ", ".join(f'"{name}"' if " [" in name else name for name in data) or "none"
+
+
+def chosen_columns(data, asked, results):
+    """The columns of the table: the models that are asked for, which all have scores, or else the models of `models.yaml` that have some."""
+    if asked is not None:
+        names, without = columns_of(data, asked)
+        if without:
+            raise TableError(f"No score for {', '.join(without)} in {shown(results)}. The models that have scores: {having(data)}.")
+        return names
+    try:
+        models = models_to_evaluate()
+    except FileNotFoundError:
+        # Without the file of the models, the ones of the scores
+        return list(data)
+    names, without = columns_of(data, models)
+    if not names:
+        raise TableError(f"No model of models.yaml has a score in {shown(results)}: `--models` gives the models of the table. "
+                         f"The models that have scores: {having(data)}.")
+    if without:
+        print(f"Not in the table, without a score in {shown(results)}: {', '.join(short_name(model) for model in without)}.", file=sys.stderr)
+    return names
+
+
+def ordered(tasks):
+    """Tasks, each a dataset and what is done with it, in the order of the rows of the table.
+
+    The datasets are in the order of the table of the benchmark, then the other ones of the
+    benchmark in the order of its tasks, then the ones that it does not have. The tasks of a
+    dataset follow each other, in the same order.
+    """
+    known = list(dict.fromkeys((dataset, "cls" if task == SEVERAL_LABELS else task) for dataset, task, _ in order))
+    known += [task for task in (tuple(name.split("-", 1)) for name in TASKS) if task not in known]
+    datasets = list(dict.fromkeys(dataset for dataset, _ in known))
+
+    def place(task):
+        return (datasets.index(task[0]) if task[0] in datasets else len(datasets), task[0], known.index(task) if task in known else len(known), task[1])
+    return sorted(tasks, key=place)
+
+
+def rows_of(data, columns):
+    """The rows of the table: {(dataset, task): key of its scores}, for the tasks that one of the columns has a score for.
+
+    A key is `dataset|task|proportion of the training set`: the averaged scores are the ones of
+    the runs on the whole training set, and every key has `1.0` for it.
+    """
+    rows = {}
+    for name in columns:
+        for key in data[name]:
+            dataset, task, _ = key.split("|")
+            rows[dataset, task] = key
+    return {task: rows[task] for task in ordered(rows)}
+
+
+def label_of_dataset(dataset):
+    return escaped(dataset2pretty.get(dataset, dataset.replace("_", "-").upper()))
+
+
+def label_of_task(dataset, task):
+    """The name of a task in the table: the one of the table of the benchmark, or else its own in capital letters."""
+    several_labels = task == "cls" and (dataset, SEVERAL_LABELS) in [(row[0], row[1]) for row in order]
+    return escaped(task2pretty.get(SEVERAL_LABELS if several_labels else task, task.upper()))
+
+
+def title_of(name):
+    """The title of a column: the short name of the model, then what the runs of a decoder did with it."""
     model, bracket, what = name.partition(" [")
-    return short_name(model) + (bracket + what).replace("_", "\\_")
+    return escaped(short_name(model) + bracket + what)
+
+
+def scores_of_a_row(dataset, task, key, data, columns):
+    """The names of the scores that a row shows: the ones of the table of the benchmark for its kind of task, or else every score that its models have."""
+    kind = registry.kind_of(f"{dataset}-{task}")
+    if kind is not None:
+        return kind.table
+    return tuple(dict.fromkeys(score for name in columns for score in data[name].get(key, {})))
+
+
+def written(value, score):
+    """A score as the table writes it: out of 100, or between 0 and 1 for the ones of a similarity, with two decimals."""
+    return f"{value * (1 if score in BETWEEN_0_AND_1 else 100):.2f}"
+
+
+def marked(texts):
+    """The scores of the models for a row, as they are written, with the best one in bold and the second one underlined: {column: text}.
+
+    Nothing is marked for a score that one model alone has. The models that have the same
+    score, as it is written, are marked in the same way.
+    """
+    values = sorted({float(text) for text in texts.values()}, reverse=True)
+    if len(texts) < 2:
+        return dict(texts)
+    best, second = values[0], values[1] if len(values) > 1 else None
+    return {
+        column: "\\textbf{" + text + "}" if float(text) == best else "\\underline{" + text + "}" if float(text) == second else text
+        for column, text in texts.items()
+    }
+
+
+def cells_of(key, scores, data, deviations, columns):
+    """The cells of the models for a row: the scores of each of them, with a slash between two scores."""
+    parts = {column: [] for column in columns if key in data[column]}
+    for score in scores:
+        texts = marked({column: written(data[column][key][score], score) for column in parts if data[column][key].get(score) is not None})
+        for column in parts:
+            text = texts.get(column, MISSING)
+            deviation = (deviations or {}).get(column, {}).get(key, {}).get(score)
+            # There is no standard deviation for a task that has one run
+            if column in texts and deviation is not None:
+                text += " {\\scriptsize $\\pm$ " + written(deviation, score) + "}"
+            parts[column].append(text)
+    return [" / ".join(parts[column]) if column in parts else MISSING for column in columns]
+
+
+def caption_of(rows, columns, deviations):
+    """The caption of the table: what its scores are, and what is done to them."""
+    kinds = {registry.kind_of(f"{dataset}-{task}") for dataset, task in rows}
+    said = ["Performance of the baselines on the set of biomedical tasks in French."]
+    if len(columns) > 1:
+        said.append("Best model in bold and second is underlined.")
+    scores = [words for kind, words in IN_THE_CAPTION if kind in kinds]
+    if scores:
+        said.append(f"Scores, out of 100 unless said otherwise: {'; '.join(scores)}.")
+    if deviations is not None:
+        said.append("Each score is followed by the standard deviation of its runs.")
+    return " ".join(said)
+
+
+def table(data, deviations, columns, rows):
+    """The lines of the LaTeX table."""
+    lines = [
+        "% This table needs \\usepackage{multirow} in the preamble of its document.",
+        "\\begin{table*}[t!]",
+        "\\tiny",
+        "\\centering",
+        # Two columns for the dataset and the task, and one per model
+        "\\begin{tabular}{|l|l|" + "c|" * len(columns) + "}",
+        "\\hline",
+        "\\textbf{Dataset} & \\textbf{Task} & " + " & ".join("\\textbf{" + title_of(name) + "}" for name in columns) + " \\\\",
+    ]
+    # The rows are in their order, in which the tasks of a dataset follow each other: see `ordered`
+    for dataset, of_dataset in itertools.groupby(rows, key=lambda row: row[0]):
+        tasks = [task for _, task in of_dataset]
+        lines.append("\\hline")
+        for index, task in enumerate(tasks):
+            key = rows[dataset, task]
+            # The name of a dataset is written once, in front of all its tasks
+            first = "" if index else label_of_dataset(dataset) if len(tasks) == 1 else "\\multirow{" + str(len(tasks)) + "}{*}{" + label_of_dataset(dataset) + "}"
+            cells = cells_of(key, scores_of_a_row(dataset, task, key, data, columns), data, deviations, columns)
+            lines.append(f"{first} & {label_of_task(dataset, task)} & " + " & ".join(cells) + " \\\\")
+    return lines + [
+        "\\hline",
+        "\\end{tabular}",
+        "\\caption{" + caption_of(rows, columns, deviations) + "}",
+        "\\label{table:results}",
+        "\\end{table*}",
+    ]
+
+
+def lines_of(args):
+    """The lines of the table that the options ask for."""
+    data = read(args.results)
+    deviations = read(args.std) if args.std is not None else None
+    columns = chosen_columns(data, args.models, args.results)
+    return table(data, deviations, columns, rows_of(data, columns))
 
 
 def main():
     args = arguments()
-
-    with open(args.results) as f:
-        data = json.load(f)
-    deviations = None
-    if args.std is not None:
-        with open(args.std) as f:
-            deviations = json.load(f)
-
-    models = args.models if args.models is not None else models_to_evaluate()
-    # The runs of a decoder are gathered by what they did with it, `model [zero_shot]`: one column for each of them, in the order of the scores
-    models = [name for model in models for name in ([name for name in data if name == model or name.startswith(f"{model} [")] or [model])]
-
-    print(models)
-
-    print(data[models[0]])
-    tasks = list(data[models[0]].keys())
-
-    output = []
-
-    # Two columns for the dataset and the task, and one per model
-    output.append("""
-\\begin{table*}[t!]
-\\tiny
-\\centering
-\\begin{tabular}{|l|l|""" + "c|" * len(models) + """}
-\\hline
-""")
-
-    # A model without a name for the table keeps its own, and a decoder has what its runs did after its name
-    output.append("\\textbf{Dataset} & \\textbf{Task} & " + " & ".join(["\\textbf{" + column_of(m) + "}" for m in models]) + " \\\\ ")
-
-    latest_corpus = None
-    # latest_corpus = tasks[0].split("|")[0]
-
-    for t in tasks:
-
-        corpus, task, train_ratio = t.split("|")
-
-        runs_metrics = []
-
-        for m in models:
-            if m not in data or t not in data[m]:
-                metric = "-"
-            elif t.find("deft2020|regr") != -1 or t.find("clister|regr") != -1:
-                metric = score(data, deviations, m, t, 'edrm') + " / " + score(data, deviations, m, t, 'spearman_correlation_coef')
-
-            elif t.find("|mcqa") != -1:
-                # metric = float(f"{round(data[m][t]['hamming_score'], 2)}")
-                metric = score(data, deviations, m, t, 'hamming_score', 100) + " / " + score(data, deviations, m, t, 'exact_match', 100)
-
-            elif t.find("|ner") != -1 or t.find("|pos") != -1:
-                # metric = float(f"{round(data[m][t]['overall_f1'], 2)}")
-                metric = score(data, deviations, m, t, 'overall_f1', 100)
-
-            else:
-                metric = score(data, deviations, m, t, 'weighted_f1', 100)
-
-            runs_metrics.append(metric)
-
-        tt = corpus.replace('_', '-').upper()
-
-        breakline = ""
-
-        if latest_corpus != corpus or latest_corpus is None:
-            breakline = "\\hline \n\n \\multirow{2}{*}{" + f"{tt}" + "}"
-
-        # runs_metrics = ["\\textbf{" + f"{rm}" + "}" if rm == max(runs_metrics) else f"{rm}" for rm in runs_metrics]
-        line = f"{breakline} & {task.upper()} & " + " & ".join(runs_metrics) + " \\\\ "
-        output.append(line)
-
-        latest_corpus = corpus
-
-    output.append("""
-\\hline
-\\end{tabular}
-\\caption{Performance of the baselines on the set of biomedical tasks in French. Best model in bold and second is underlined.}
-\\label{table:results}
-\\end{table*}
-""")
-
-    print("\n".join(output))
+    try:
+        lines = lines_of(args)
+    except (TableError, ModelsFileError) as error:
+        # A file of the models that cannot be read says what is wrong with it, whether it gives the models of the table or their short names
+        sys.exit(str(error))
+    print("\n".join(lines))
 
 
 if __name__ == '__main__':

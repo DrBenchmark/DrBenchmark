@@ -17,7 +17,7 @@ import pytest
 from datasets import ClassLabel, Dataset, Features, Sequence, Value
 
 import synthetic
-from helpers import Task, copy_package, read_json, run_tool, use_repository
+from helpers import ALL_TASKS, Task, copy_package, read_json, run_tool, use_repository
 
 N_TEST = synthetic.SPLIT_SIZES["test"]
 # The datasets of the benchmark, and their tasks, but the ones of DEFT-2019
@@ -249,64 +249,294 @@ def test_tokenize_biomedical_terms(repository, elsewhere, tiny_bert, tiny_flaube
     assert all("-" in tokens or tokens == "\\checkmark" for _, *row in rows for tokens in row)
 
 
-def test_build_latex_table_of_scores(repository, elsewhere):
-    (repository / "reports" / "overall_averaged_metrics.json").write_text(json.dumps({
-        "Dr-BERT/DrBERT-7GB": {
-            "cas|pos|1.0": {"overall_f1": 0.9, "overall_accuracy": 0.95},
-            "cas|cls|1.0": {"macro_f1": 0.5, "weighted_f1": 0.625},
-            "clister|regr|1.0": {"edrm": 0.75, "spearman_correlation_coef": 0.8},
-            "frenchmedmcqa|mcqa|1.0": {"hamming_score": 0.3, "exact_match": 0.125},
-            "mediqal|mcqa_mcqm|1.0": {"hamming_score": 0.5, "exact_match": 0.25},
-        },
-        "another/model": {"cas|pos|1.0": {"overall_f1": 0.8, "overall_accuracy": 0.85}},
-    }))
-    # The short name of a model is the one of `models.yaml`, whatever the name that is given: here, the short name in lower case
-    (repository / "models.yaml").write_text("CamemBERT: almanach/camembert-base\nDrBERT-FS: Dr-BERT/DrBERT-7GB\n")
-    completed = run_tool(
-        "build-latex-table-of-scores", repository, "--models", "Dr-BERT/DrBERT-7GB", "another/model", cwd=elsewhere,
+MODELS_OF_THE_TABLE = "encoders:\n  First: first/model\n  Second: second/model\n  Third: third/model_3\ndecoders:\n  Writer: some/writer\n"
+BEGINNING_OF_THE_TABLE = ["% This table needs \\usepackage{multirow} in the preamble of its document.", "\\begin{table*}[t!]", "\\tiny", "\\centering"]
+CAPTION = "\\caption{Performance of the baselines on the set of biomedical tasks in French."
+MARKED = " Best model in bold and second is underlined."
+
+
+def tagging(f1, accuracy=0.5):
+    return {"overall_f1": f1, "overall_accuracy": accuracy}
+
+
+def classes(weighted, macro=0.5):
+    return {"macro_f1": macro, "weighted_f1": weighted}
+
+
+def question(hamming, exact):
+    return {"hamming_score": hamming, "exact_match": exact}
+
+
+def similarity(edrm, spearman):
+    return {"edrm": edrm, "spearman_correlation_coef": spearman}
+
+
+class LatexTable:
+    """The tool that prints the LaTeX table, on averaged scores that are written by hand in the reports of a repository."""
+
+    def __init__(self, repository, elsewhere, models=MODELS_OF_THE_TABLE):
+        self.repository, self.elsewhere, self.reports = repository, elsewhere, repository / "reports"
+        (repository / "models.yaml").write_text(models)
+
+    def write(self, averages, deviations=None):
+        (self.reports / "overall_averaged_metrics.json").write_text(json.dumps(averages))
+        if deviations is not None:
+            (self.reports / "overall_std_metrics.json").write_text(json.dumps(deviations))
+
+    def run(self, *arguments):
+        return run_tool("build-latex-table-of-scores", self.repository, *arguments, cwd=self.elsewhere)
+
+    def lines(self, *arguments):
+        """The lines of the table, which are all that the tool prints, and what it says on the standard error."""
+        completed = self.run(*arguments)
+        assert completed.returncode == 0, completed.stderr[-3000:]
+        lines = completed.stdout.splitlines()
+        assert lines[:4] == BEGINNING_OF_THE_TABLE and lines[-1] == "\\end{table*}" and lines[-2] == "\\label{table:results}" and lines[-4] == "\\end{tabular}"
+        return lines, completed.stderr
+
+    def rows(self, *arguments):
+        """The rows of the scores, without the lines between the datasets, and the caption."""
+        lines, _ = self.lines(*arguments)
+        return [line for line in lines[7:-5] if line != "\\hline"], lines[-3]
+
+    def refused(self, *arguments):
+        completed = self.run(*arguments)
+        assert completed.returncode == 1 and completed.stdout == "" and "Traceback" not in completed.stderr
+        return completed.stderr
+
+
+@pytest.fixture
+def latex(repository, elsewhere):
+    return LatexTable(repository, elsewhere)
+
+
+def test_latex_table_has_every_task_and_every_model_that_has_scores(latex):
+    """One column per model of `models.yaml` that has scores, and one row per task that one of them has a score for: the table is all that is printed."""
+    latex.write({
+        # In another order than the one of the table, and with the scores that the table does not show
+        "third/model_3": {"clister|regr|1.0": similarity(0.7092, 0.8251), "cas|ner_neg|1.0": tagging(0.75, 0.99), "frenchmedmcqa|mcqa|1.0": question(0.3, 0.1)},
+        "second/model": {"cas|ner_neg|1.0": tagging(0.5), "cas|pos|1.0": tagging(0.9)},
+        "some/writer [zero_shot]": {"frenchmedmcqa|mcqa|1.0": question(0.25, 0.125)},
+        # A model that `models.yaml` does not have
+        "other/model": {"essai|pos|1.0": tagging(0.8)},
+    })
+    lines, said = latex.lines()
+    assert lines == BEGINNING_OF_THE_TABLE + [
+        "\\begin{tabular}{|l|l|c|c|c|}",
+        "\\hline",
+        "\\textbf{Dataset} & \\textbf{Task} & \\textbf{Second} & \\textbf{Third} & \\textbf{Writer [zero\\_shot]} \\\\",
+        "\\hline",
+        "\\multirow{2}{*}{CAS} & POS & 90.00 & - & - \\\\",
+        " & NER Neg & \\underline{50.00} & \\textbf{75.00} & - \\\\",
+        "\\hline",
+        "FrenchMedMCQA & MCQA & - & \\textbf{30.00} / \\underline{10.00} & \\underline{25.00} / \\textbf{12.50} \\\\",
+        "\\hline",
+        "CLISTER & STS & - & 0.71 / 0.83 & - \\\\",
+        "\\hline",
+        "\\end{tabular}",
+        CAPTION + MARKED + " Scores, out of 100 unless said otherwise: F1 for POS and NER; Hamming score / exact match ratio for MCQA; "
+        "EDRM / Spearman correlation for STS, between 0 and 1.}",
+        "\\label{table:results}",
+        "\\end{table*}",
+    ]
+    # The first model of the file has no run: it has no column, and the tool says so where the table is not
+    assert said == "Not in the table, without a score in reports/overall_averaged_metrics.json: First.\n"
+
+    # Every model of the file has scores: nothing is said
+    latex.write({"first/model": {"cas|pos|1.0": tagging(0.5)}, "second/model": {"cas|pos|1.0": tagging(0.25)}, "third/model_3": {"cas|cls|1.0": classes(0.75)},
+                 "some/writer [lora]": {"cas|cls|1.0": classes(0.5)}})
+    lines, said = latex.lines()
+    assert said == "" and lines[6] == "\\textbf{Dataset} & \\textbf{Task} & \\textbf{First} & \\textbf{Second} & \\textbf{Third} & \\textbf{Writer [lora]} \\\\"
+    assert lines[8:10] == ["\\multirow{2}{*}{CAS} & POS & \\textbf{50.00} & \\underline{25.00} & - & - \\\\", " & CLS & - & - & \\textbf{75.00} & \\underline{50.00} \\\\"]
+
+
+def test_latex_table_has_the_rows_of_the_table_of_the_benchmark(latex):
+    """The tasks of a dataset follow each other, in the order of the table of the benchmark, and are named as in it: the other tasks come after them."""
+    from drbenchmark.metrics import registry
+
+    scores = {"pos": tagging(0.5), "ner": tagging(0.5), "cls": classes(0.5), "mcqa": question(0.5, 0.25), "regr": similarity(0.5, 0.25)}
+    of_every_task = {f"{task.recipe}|{task.name.split('-')[1]}|1.0": scores[task.kind] for task in reversed(ALL_TASKS)}
+    latex.write({"second/model": of_every_task})
+    rows, caption = latex.rows()
+    assert len(rows) == len(ALL_TASKS) == 34
+    labels = [tuple(cell.strip() for cell in row.split(" & ")[:2]) for row in rows]
+    assert labels[:15] == [
+        ("\\multirow{4}{*}{CAS}", "POS"), ("", "CLS"), ("", "NER Neg"), ("", "NER Spec"),
+        ("\\multirow{4}{*}{ESSAI}", "POS"), ("", "CLS"), ("", "NER Neg"), ("", "NER Spec"),
+        ("\\multirow{2}{*}{QUAERO}", "NER EMEA"), ("", "NER MEDLINE"), ("\\multirow{2}{*}{E3C}", "NER Clinical"), ("", "NER Temporal"),
+        ("MorFITT", "Multi-Label CLS"), ("\\multirow{2}{*}{FrenchMedMCQA}", "MCQA"), ("", "CLS"),
+    ]
+    assert ("\\multirow{3}{*}{MantraGSC}", "NER EMEA") in labels and ("\\multirow{2}{*}{DEFT-2021}", "Multi-Label CLS") in labels
+    assert ("\\multirow{2}{*}{MediQAl}", "MCQA, one answer") in labels and ("", "MCQA, several answers") in labels and ("CLISTER", "STS") in labels
+    # The task that the table of the benchmark does not have comes last
+    assert labels[-1] == ("DEFT-2019", "NER") and labels[-2] == ("FrBMedQA", "MCQA")
+    # A dataset is named once, in front of as many rows as it has tasks
+    named = [label for label, _ in labels if label]
+    assert len(named) == len({task.recipe for task in ALL_TASKS})
+    assert sum(int(label.split("{")[1].rstrip("}")) if label.startswith("\\multirow") else 1 for label in named) == 34
+    # One model: nothing is the best score, and the caption does not say that it is marked. The scores of each kind of task are the ones of the registry
+    assert all("textbf" not in row and "underline" not in row for row in rows)
+    assert caption == (CAPTION + " Scores, out of 100 unless said otherwise: F1 for POS and NER; weighted F1 for CLS; Hamming score / exact match ratio for MCQA; "
+                       "EDRM / Spearman correlation for STS, between 0 and 1.}")
+    by_label = dict(zip(labels, rows))
+    assert by_label["CLISTER", "STS"] == "CLISTER & STS & 0.50 / 0.25 \\\\" and by_label["FrBMedQA", "MCQA"] == "FrBMedQA & MCQA & 50.00 / 25.00 \\\\"
+    assert (registry.TOKEN_CLASSIFICATION.table, registry.CLASSIFICATION.table) == (("overall_f1",), ("weighted_f1",))
+    assert (registry.MULTIPLE_CHOICE.table, registry.SIMILARITY.table) == (("hamming_score", "exact_match"), ("edrm", "spearman_correlation_coef"))
+
+    # A dataset and a task that the benchmark does not have: after the other ones, under their own names
+    of_other_tasks = {"zz_new|some_task|1.0": {"my_score": 0.5, "other": 0.25}, "aa_new|cls_of_mine|1.0": classes(0.75), "essai|task_of_mine|1.0": {"my_score": 0.125}}
+    latex.write({"second/model": {**of_other_tasks, **of_every_task}})
+    rows, _ = latex.rows()
+    assert len(rows) == 37 and rows[-3:] == ["DEFT-2019 & NER & 50.00 \\\\", "AA-NEW & CLS\\_OF\\_MINE & 75.00 \\\\", "ZZ-NEW & SOME\\_TASK & 50.00 / 25.00 \\\\"]
+    # A task that the benchmark does not have, of a dataset that it has, is with the other tasks of this dataset: after them
+    assert rows[4] == "\\multirow{5}{*}{ESSAI} & POS & 50.00 \\\\" and rows[8] == " & TASK\\_OF\\_MINE & 12.50 \\\\"
+    assert rows[9].startswith("\\multirow{2}{*}{QUAERO} & ")
+
+
+def test_latex_table_marks_the_best_score_and_the_second_one(latex):
+    """In a row, the best score is in bold and the second one is underlined: the scores are compared as they are written, and each score of a cell with the same one of the other models."""
+    latex.write({
+        "first/model": {"cas|pos|1.0": tagging(0.84891), "cas|cls|1.0": classes(0.5), "clister|regr|1.0": similarity(0.704, 0.9), "essai|pos|1.0": tagging(0.5)},
+        "second/model": {"cas|pos|1.0": tagging(0.84894), "cas|cls|1.0": classes(0.5), "clister|regr|1.0": similarity(0.7, 0.2)},
+        "third/model_3": {"cas|pos|1.0": tagging(0.9), "cas|cls|1.0": classes(0.5), "clister|regr|1.0": similarity(0.65, 0.5)},
+        "some/writer [zero_shot]": {"cas|pos|1.0": tagging(0.1), "clister|regr|1.0": similarity(0.2, 0.5)},
+    })
+    rows, caption = latex.rows()
+    assert rows == [
+        # Two models have the second score, as it is written
+        "\\multirow{2}{*}{CAS} & POS & \\underline{84.89} & \\underline{84.89} & \\textbf{90.00} & 10.00 \\\\",
+        # Every model has the best score: nothing is second
+        " & CLS & \\textbf{50.00} & \\textbf{50.00} & \\textbf{50.00} & - \\\\",
+        # One model alone has a score: it is not the best one of several
+        "ESSAI & POS & 50.00 & - & - & - \\\\",
+        # Two scores in a cell: each one is compared with the same one of the other models. 0.704 and 0.7 are written in the same way
+        "CLISTER & STS & \\textbf{0.70} / \\textbf{0.90} & \\textbf{0.70} / 0.20 & \\underline{0.65} / \\underline{0.50} & 0.20 / \\underline{0.50} \\\\",
+    ]
+    assert MARKED in caption
+
+    # With the standard deviations of the runs: after each score, for the tasks that have several runs
+    latex.write(
+        {"first/model": {"cas|pos|1.0": tagging(0.5), "clister|regr|1.0": similarity(0.5, 0.25)}, "second/model": {"cas|pos|1.0": tagging(0.75), "clister|regr|1.0": similarity(0.25, 0.5)}},
+        {"first/model": {"cas|pos|1.0": tagging(0.0123, 0.5), "clister|regr|1.0": similarity(0.0456, None)}, "second/model": {"cas|pos|1.0": tagging(None, None)}},
     )
-    assert completed.returncode == 0, completed.stderr[-3000:]
-
-    table = completed.stdout[completed.stdout.index("\\begin{table*}"):]
-    # Two columns for the dataset and the task, and one per model: a model without a short name keeps its own
-    assert "\\begin{tabular}{|l|l|c|c|}\n" in table
-    assert "\\textbf{Dataset} & \\textbf{Task} & \\textbf{DrBERT-FS} & \\textbf{another/model} \\\\ " in table
-    # One row per task of the first model, with the score of its kind of task
-    assert "\\multirow{2}{*}{CAS} & POS & 90.0 & 80.0 \\\\ " in table
-    assert " & CLS & 62.5 & - \\\\ " in table
-    assert "\\multirow{2}{*}{CLISTER} & REGR & 0.75 / 0.8 & - \\\\ " in table
-    assert "\\multirow{2}{*}{FRENCHMEDMCQA} & MCQA & 30.0 / 12.5 & - \\\\ " in table
-    # The two scores of every task whose questions have answers to choose among
-    assert "\\multirow{2}{*}{MEDIQAL} & MCQA_MCQM & 50.0 / 25.0 & - \\\\ " in table
-    assert table.count(" \\\\ ") == 6
+    rows, caption = latex.rows("--std")
+    assert rows == [
+        "CAS & POS & \\underline{50.00} {\\scriptsize $\\pm$ 1.23} & \\textbf{75.00} \\\\",
+        "CLISTER & STS & \\textbf{0.50} {\\scriptsize $\\pm$ 0.05} / \\underline{0.25} & \\underline{0.25} / \\textbf{0.50} \\\\",
+    ]
+    assert caption.endswith(" Each score is followed by the standard deviation of its runs.}")
+    assert latex.rows()[0] == ["CAS & POS & \\underline{50.00} & \\textbf{75.00} \\\\", "CLISTER & STS & \\textbf{0.50} / \\underline{0.25} & \\underline{0.25} / \\textbf{0.50} \\\\"]
+    assert "standard deviation" not in latex.rows()[1]
 
 
-def test_build_latex_table_of_the_models_file(repository, elsewhere):
-    """Without `--models`, the columns are the models of `models.yaml`, but its comments."""
-    (repository / "models.yaml").write_text("# The models to evaluate\nCamemBERT: almanach/camembert-base\n\nDrBERT-FS: Dr-BERT/DrBERT-7GB\n")
-    scores = {"cas|pos|1.0": {"overall_f1": 0.5, "overall_accuracy": 0.5}}
-    (elsewhere / "averages.json").write_text(json.dumps({"almanach/camembert-base": scores, "Dr-BERT/DrBERT-7GB": scores}))
+def test_latex_table_writes_the_characters_of_latex_for_what_they_are(latex):
+    """An underscore, an ampersand or a percent sign of a name is not a command of LaTeX: the table compiles whatever the models and the tasks are called."""
+    latex.write({
+        "R&D/model_50%": {"cas|ner_neg|1.0": tagging(0.5), "new_corpus&co#2|ner_of#1|1.0": tagging(0.25)},
+        "some/writer [few_shot]": {"cas|ner_neg|1.0": tagging(0.25)},
+        "odd/{model}~^$\\": {"cas|ner_neg|1.0": tagging(0.125)},
+    })
+    lines, _ = latex.lines("--models", "R&D/model_50%", "writer", "odd/{model}~^$\\")
+    assert lines[6] == ("\\textbf{Dataset} & \\textbf{Task} & \\textbf{R\\&D/model\\_50\\%} & \\textbf{Writer [few\\_shot]} & "
+                        "\\textbf{odd/\\{model\\}\\textasciitilde{}\\textasciicircum{}\\$\\textbackslash{}} \\\\")
+    assert lines[8] == "CAS & NER Neg & \\textbf{50.00} & \\underline{25.00} & 12.50 \\\\"
+    assert lines[10] == "NEW-CORPUS\\&CO\\#2 & NER\\_OF\\#1 & 25.00 & - & - \\\\"
+    # Nothing that LaTeX reads as a command is left as it is in the cells of the table: an underscore, a percent sign, a hash, an ampersand
+    cells = [cell for line in lines[6:11] if line != "\\hline" for cell in line.removesuffix(" \\\\").split(" & ")]
+    for character in "_%#&":
+        assert all(cell.count(character) == cell.count("\\" + character) for cell in cells), character
 
-    # A path given on the command line is relative to the current directory
-    completed = run_tool("build-latex-table-of-scores", repository, "--results", "averages.json", cwd=elsewhere)
-    assert completed.returncode == 0, completed.stderr[-3000:]
-    assert "\\textbf{Dataset} & \\textbf{Task} & \\textbf{CamemBERT} & \\textbf{DrBERT-FS} \\\\ " in completed.stdout
-    assert "\\begin{tabular}{|l|l|c|c|}\n" in completed.stdout
+
+def test_latex_table_of_the_models_that_are_asked_for(latex):
+    """`--models`: the columns of the table, in their order, by the short names of `models.yaml` or by the names of the models, whatever their case."""
+    latex.write({
+        "first/model": {"cas|pos|1.0": tagging(0.5)}, "second/model": {"cas|pos|1.0": tagging(0.25)}, "third/model_3": {"cas|pos|1.0": tagging(0.75)},
+        "some/writer [zero_shot]": {"cas|cls|1.0": classes(0.5)}, "some/writer [lora]": {"cas|cls|1.0": classes(0.75)},
+        "some/writers [zero_shot]": {"cas|cls|1.0": classes(0.125)}, "some/writer [few_shot 5, prompt short]": {"cas|cls|1.0": classes(0.25)},
+        "other/model": {"essai|pos|1.0": tagging(0.125)},
+    })
+
+    def titles(*models):
+        return latex.lines("--models", *models)[0][6].removeprefix("\\textbf{Dataset} & \\textbf{Task} & ").removesuffix(" \\\\").split(" & ")
+
+    assert titles("third", "FIRST/Model") == ["\\textbf{Third}", "\\textbf{First}"]
+    # A model that the file does not have is named as the scores name it, and a decoder has one column for each thing that its runs did with it
+    assert titles("Other/MODEL", "Writer", "Second") == [
+        "\\textbf{other/model}", "\\textbf{Writer [zero\\_shot]}", "\\textbf{Writer [lora]}", "\\textbf{Writer [few\\_shot 5, prompt short]}", "\\textbf{Second}"]
+    # A model whose name begins with the one of another model is not one of its columns
+    assert titles("some/writers") == ["\\textbf{some/writers [zero\\_shot]}"]
+    # One of the columns of a decoder, and a model that is given twice has one column
+    assert titles("writer [lora]", "second", "Second/Model", "some/writer [lora]") == ["\\textbf{Writer [lora]}", "\\textbf{Second}"]
+    # The rows are the ones of the tasks of these models, and the best score is the best one of these models
+    rows, _ = latex.rows("--models", "second", "first")
+    assert rows == ["CAS & POS & \\underline{25.00} & \\textbf{50.00} \\\\"]
+    assert latex.rows("--models", "other/model")[0] == ["ESSAI & POS & 12.50 \\\\"]
+
+    # A model that has no score is not a column of dashes: the tool says which models have some
+    have = ('first/model, second/model, third/model_3, "some/writer [zero_shot]", "some/writer [lora]", "some/writers [zero_shot]", '
+            '"some/writer [few_shot 5, prompt short]", other/model')
+    assert latex.refused("--models", "first", "Fourth", "writer [dora]") == (
+        f"No score for Fourth, writer [dora] in reports/overall_averaged_metrics.json. The models that have scores: {have}.\n")
 
 
-def test_latex_table_has_a_column_for_each_way_a_decoder_was_asked(repository, elsewhere):
-    """The runs of a decoder are gathered by what they did with it: each of them is a column, after the short name of the model."""
-    (repository / "models.yaml").write_text("encoders:\n  DrBERT-FS: Dr-BERT/DrBERT-7GB\ndecoders:\n  Writer: some/writer\n  Other: other/writer\n")
-    scores = {"cas|cls|1.0": {"macro_f1": 0.5, "weighted_f1": 0.5}}
-    (elsewhere / "averages.json").write_text(json.dumps({
-        "some/writer [zero_shot]": scores, "Dr-BERT/DrBERT-7GB": scores, "some/writer [few_shot 5]": scores,
-        "some/writer [lora, prompt short]": scores, "some/writers [zero_shot]": scores}))
-    completed = run_tool("build-latex-table-of-scores", repository, "--results", "averages.json", cwd=elsewhere)
-    assert completed.returncode == 0, completed.stderr[-3000:]
-    # In the order of the models of the file, then in the one of the scores: a model that has no score keeps its column
-    assert ("\\textbf{Dataset} & \\textbf{Task} & \\textbf{DrBERT-FS} & \\textbf{Writer [zero\\_shot]} & \\textbf{Writer [few\\_shot 5]} & "
-            "\\textbf{Writer [lora, prompt short]} & \\textbf{Other} \\\\ ") in completed.stdout
-    assert "\\begin{tabular}{|l|l|c|c|c|c|c|}\n" in completed.stdout and " & CLS & 50.0 & 50.0 & 50.0 & 50.0 & - \\\\ " in completed.stdout
+def test_latex_table_of_a_models_file_that_is_a_list_of_models(repository, elsewhere):
+    """The file of the models as it was first written, a list of models with its comments: its models are the columns, in its order."""
+    latex = LatexTable(repository, elsewhere, models="# The models to evaluate\nCamemBERT: almanach/camembert-base\n\nDrBERT-FS: Dr-BERT/DrBERT-7GB\n")
+    latex.write({"Dr-BERT/DrBERT-7GB": {"cas|pos|1.0": tagging(0.5)}, "almanach/camembert-base": {"cas|pos|1.0": tagging(0.25)}})
+    lines, said = latex.lines()
+    assert said == "" and lines[6] == "\\textbf{Dataset} & \\textbf{Task} & \\textbf{CamemBERT} & \\textbf{DrBERT-FS} \\\\"
+    assert lines[8] == "CAS & POS & \\underline{25.00} & \\textbf{50.00} \\\\"
+
+
+def test_latex_table_says_what_it_cannot_be_built_from(latex):
+    """The scores are not collected, or no model of `models.yaml` has one: the tool stops with what is missing, and prints nothing."""
+    assert latex.refused() == ("reports/overall_averaged_metrics.json is not there: `python -m drbenchmark.tools.cli collect-and-average-scores` writes it "
+                               "from the results of the runs.\n")
+    # A file that is given, which is not one of the repository, is named whole
+    elsewhere = latex.elsewhere.resolve() / "scores.json"
+    assert latex.refused("--results", "scores.json").startswith(f"{elsewhere} is not there: ")
+
+    latex.write({"other/model": {"cas|pos|1.0": tagging(0.5)}, "another/writer [zero_shot]": {"cas|cls|1.0": classes(0.5)}})
+    assert latex.refused() == ("No model of models.yaml has a score in reports/overall_averaged_metrics.json: `--models` gives the models of the table. "
+                               'The models that have scores: other/model, "another/writer [zero_shot]".\n')
+    assert latex.refused("--std").startswith("reports/overall_std_metrics.json is not there: ")
+    # The scores of a file that is given are read from the current directory, as its path is written
+    shutil.copy(latex.reports / "overall_averaged_metrics.json", latex.elsewhere / "scores.json")
+    assert latex.rows("--results", "scores.json", "--models", "other/model")[0] == ["CAS & POS & 50.00 \\\\"]
+
+    # Without `models.yaml`, the models are the ones of the scores
+    (latex.repository / "models.yaml").unlink()
+    lines, said = latex.lines()
+    assert said == "" and lines[6] == "\\textbf{Dataset} & \\textbf{Task} & \\textbf{other/model} & \\textbf{another/writer [zero\\_shot]} \\\\"
+    # A file of the models that cannot be read is said, and is not taken for a file that is not there
+    (latex.repository / "models.yaml").write_text("encoders: [")
+    assert "models.yaml is not a YAML file: " in latex.refused()
+    # And so is the one that would give the model of a short name
+    assert "models.yaml is not a YAML file: " in latex.refused("--models", "other/model")
+
+
+@pytest.mark.skipif(shutil.which("pdflatex") is None or shutil.which("kpsewhich") is None, reason="LaTeX is not installed")
+def test_latex_table_compiles(latex, tmp_path):
+    """The table of every task, with the names that LaTeX would read as commands, is a table that LaTeX compiles."""
+    import subprocess
+
+    if not subprocess.run(["kpsewhich", "multirow.sty"], capture_output=True, text=True).stdout.strip():
+        pytest.skip("the package multirow of LaTeX is not installed")
+    scores = {"pos": tagging, "ner": tagging, "cls": classes, "mcqa": lambda value: question(value, value / 2), "regr": lambda value: similarity(value, value / 2)}
+    models = ["first/model", "second/model", "third/model_3", "some/writer [zero_shot]", "R&D/model_50% #1 {x}~^$"]
+    averages = {model: {f"{task.recipe}|{task.name.split('-')[1]}|1.0": scores[task.kind]((1 + index + number) / 50) for number, task in enumerate(ALL_TASKS)
+                        if (index + number) % 4} for index, model in enumerate(models)}
+    deviations = {model: {key: {name: 0.0123 for name in values} for key, values in tasks.items()} for model, tasks in averages.items()}
+    latex.write({**averages, "zz/model": {"new_corpus&co#2|ner_of#1|1.0": tagging(0.5)}}, deviations)
+    for name, options in (("table", ()), ("with_deviations", ("--std",))):
+        lines, _ = latex.lines("--models", "first", "second", "third", "writer", "R&D/model_50% #1 {x}~^$", "zz/model", *options)
+        assert sum(line.endswith("\\\\") for line in lines) == 1 + len(ALL_TASKS) + 1
+        (tmp_path / f"{name}.tex").write_text(
+            "\\documentclass{article}\n\\usepackage{multirow}\n\\begin{document}\n" + "\n".join(lines) + "\n\\end{document}\n")
+        compiled = subprocess.run(["pdflatex", "-interaction=nonstopmode", "-halt-on-error", f"{name}.tex"], cwd=tmp_path, capture_output=True, text=True, timeout=120)
+        assert compiled.returncode == 0 and (tmp_path / f"{name}.pdf").stat().st_size > 0, compiled.stdout[-3000:]
+        # No error that LaTeX goes on after: a command that it does not know, a character that is one of its commands
+        assert not [line for line in compiled.stdout.splitlines() if line.startswith("!")]
 
 
 def test_plot_train_ratio_scores(repository, elsewhere):

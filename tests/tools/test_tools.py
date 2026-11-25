@@ -163,6 +163,27 @@ def test_build_excel_table_of_scores(results_repository, tmp_path):
 
 
 @pytest.mark.e2e
+def test_build_latex_table_of_scores(results_repository, tiny_bert, tmp_path):
+    """The LaTeX table of the scores that are collected from real runs: one row per task of the benchmark, for a model that is a directory."""
+    assert run_tool("collect-and-average-scores", results_repository, cwd=tmp_path).returncode == 0
+    completed = run_tool("build-latex-table-of-scores", results_repository, "--models", tiny_bert, cwd=tmp_path)
+    assert completed.returncode == 0 and completed.stderr == "", completed.stderr[-3000:]
+    lines = completed.stdout.splitlines()
+    assert lines[0].startswith("% ") and lines[1] == "\\begin{table*}[t!]" and lines[-1] == "\\end{table*}"
+    # The path of the model is the title of its column, with its underscores written for LaTeX
+    assert lines[6] == "\\textbf{Dataset} & \\textbf{Task} & \\textbf{" + str(tiny_bert).replace("_", "\\_") + "} \\\\"
+    rows = [line for line in lines[7:-5] if line != "\\hline"]
+    assert len(rows) == len(ALL_TASKS)
+    # Two scores for the questions and for the similarities, and a score for every task
+    assert sum(" / " in row for row in rows) == sum(task.kind in ("mcqa", "regr") for task in ALL_TASKS)
+    assert not [row for row in rows if row.endswith("& - \\\\")]
+    # Without the file of the models, the models of the table are the ones of the scores
+    assert not (results_repository / "models.yaml").exists()
+    assert run_tool("build-latex-table-of-scores", results_repository, cwd=tmp_path).stdout == completed.stdout
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.e2e
 def test_report_collects_counts_and_builds_the_table(results_repository, tiny_bert, tmp_path):
     """One command for three tools: the scores are collected, the runs are counted and the table is built."""
     completed = run_tool("report", results_repository, "--nb-run", "1", "--csv", cwd=tmp_path)
@@ -326,11 +347,11 @@ def test_standard_deviation_of_the_runs(runs):
         assert completed.returncode == 0, completed.stderr[-3000:]
         return completed.stdout
 
-    assert f"& CLS & {average} \\\\" in latex()
+    assert f"MorFITT & Multi-Label CLS & {average:.2f} \\\\" in latex().splitlines()
     with_deviations = latex("--std")
-    assert f"& CLS & {average} {{\\scriptsize $\\pm$ {deviation}}} \\\\" in with_deviations
+    assert f"MorFITT & Multi-Label CLS & {average:.2f} {{\\scriptsize $\\pm$ {deviation:.2f}}} \\\\" in with_deviations.splitlines()
     # No standard deviation for the task that has one run
-    assert "& CLS & 25.0 \\\\" in with_deviations
+    assert "DEFT-2021 & Multi-Label CLS & 25.00 \\\\" in with_deviations.splitlines()
     assert latex("--std", str(runs.reports / "overall_std_metrics.json")) == with_deviations
 
 
