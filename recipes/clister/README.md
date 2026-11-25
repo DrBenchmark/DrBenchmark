@@ -38,7 +38,7 @@ Spearman Correlation: reference and system result are correlated
 Spearman Correlation:  0.5433963048273215 ( 4.163071421358024e-32 )
 ```
 
-These numbers are the ones of a run of the first version of the benchmark, which kept the model of the epoch whose RMSE was the highest on the validation set. A run now keeps the epoch of the lowest RMSE, and has other scores: see [docs/train.md](../../docs/train.md).
+These numbers are the ones of a run of the first version of the benchmark, which kept the model of the epoch whose RMSE was the highest on the validation set. A run now keeps the epoch of the lowest RMSE, and its EDRM brings back between 0 and 5 the scores that its model predicts outside of them: it has other scores, see [docs/train.md](../../docs/train.md).
 
 ## Citing the dataset
 

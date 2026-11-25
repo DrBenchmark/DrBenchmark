@@ -426,6 +426,42 @@ def test_regression_keeps_the_checkpoint_with_the_lowest_rmse(task, run_recipe, 
     assert result["hyperparameters"]["kept_epoch"] == "lowest rmse"
 
 
+@pytest.fixture(scope="module")
+def bert_that_scores_above_the_scale(tiny_bert, tmp_path_factory):
+    """The tiny BERT with a head that gives a score, whose first scores are far above the highest one: a short training leaves them there."""
+    import torch
+    from transformers import AutoModelForSequenceClassification, AutoTokenizer
+
+    path = tmp_path_factory.mktemp("models") / "tiny-bert-above-the-scale"
+    model = AutoModelForSequenceClassification.from_pretrained(tiny_bert, num_labels=1)
+    with torch.no_grad():
+        model.classifier.bias.fill_(7.0)
+    model.save_pretrained(path)
+    AutoTokenizer.from_pretrained(tiny_bert).save_pretrained(path)
+    return path
+
+
+@pytest.mark.filterwarnings("ignore:An input array is constant")
+@pytest.mark.parametrize("task", [task for task in ALL_TASKS if task.kind == "regr"], ids=task_ids)
+def test_edrm_of_a_run_brings_the_scores_of_its_model_back_between_the_lowest_and_the_highest_ones(task, run_recipe, bert_that_scores_above_the_scale):
+    """A model predicts a number, which nothing holds between 0 and 5: a score that is outside is the nearest of the two for the EDRM, and no longer an answer that is missing."""
+    from drbenchmark.metrics import similarity
+
+    result = run_recipe(task.name, bert_that_scores_above_the_scale).result
+    predictions = result["predictions"]
+    identifiers, references, predicted = predictions["identifiers"], predictions["real_labels"], predictions["system_predictions"]
+    # The scores are written as the model predicts them: all of them above the highest one here
+    assert references == [0.0, 1.0, 2.0, 3.0, 4.0, 5.0] and all(score > similarity.HIGHEST for score in predicted), predicted
+    # Each of them is the highest score for the EDRM: a pair has what the highest score has for it, and the pair whose score is 5 has everything
+    assert result["metrics"]["EDRM"] == pytest.approx(sum(reference / 5 for reference in references) / len(references)) == pytest.approx(0.5)
+    assert result["metrics"]["EDRM"] == pytest.approx(similarity.scores(identifiers, references, [similarity.bounded(score) for score in predicted])["EDRM"])
+    # Counted as answers that are missing, as they were, they had nothing
+    assert similarity.edrm(dict(zip(identifiers, references)), {}) == 0.0
+    # The correlation is the one of the scores as they are predicted
+    as_predicted = similarity.spearman_correlation(dict(zip(identifiers, references)), dict(zip(identifiers, predicted)))[0]
+    assert result["metrics"]["spearman_correlation_coef"] == pytest.approx(as_predicted, nan_ok=True)
+
+
 def expected_labels(task):
     """The names of the outputs of a model of a task: the classes of the column of its dataset that the model learns."""
     features = synthetic.dataset_of(task.recipe, task.subset)["train"].features

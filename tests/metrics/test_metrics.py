@@ -87,8 +87,19 @@ def test_scores_of_similarity(caplog):
     # The farthest score that could be given to `a` is the one that is given: nothing for it
     assert similarity.edrm({"a": 0.0, "b": 5.0}, {"a": 5.0, "b": 5.0}) == 0.5
     assert similarity.edrm({"a": 1.0, "b": 5.0}, {"a": 2.0, "b": 5.0}) == pytest.approx((1 - 1 / 3 + 1) / 2)
-    # A score out of the scale, or an example without a score, counts for nothing
-    assert similarity.edrm({"a": 0.0, "b": 5.0}, {"a": 7.0, "b": 5.0}) == similarity.edrm({"a": 0.0, "b": 5.0}, {"b": 5.0}) == 0.5
+    # An example without a score counts for nothing
+    assert similarity.edrm({"a": 0.0, "b": 5.0}, {"b": 5.0}) == 0.5
+    # A score below the lowest one or above the highest one is brought back to it: the number that a model predicts is not held between them,
+    # and 5.3 for a pair whose score is 5 is not an answer that is missing
+    assert similarity.edrm({"a": 5.0, "b": 0.0}, {"a": 5.3, "b": -0.2}) == 1.0
+    assert similarity.edrm({"a": 4.0, "b": 5.0}, {"a": 5.3, "b": 5.0}) == similarity.edrm({"a": 4.0, "b": 5.0}, {"a": 5.0, "b": 5.0}) == pytest.approx((1 - 1 / 5 + 1) / 2)
+    assert similarity.edrm({"a": 1.0, "b": 0.0}, {"a": -3.0, "b": 0.0}) == similarity.edrm({"a": 1.0, "b": 0.0}, {"a": 0.0, "b": 0.0}) == pytest.approx((1 - 1 / 5 + 1) / 2)
+    # It is as far as a score can be when it is on the other side: nothing for it, as before
+    assert similarity.edrm({"a": 0.0, "b": 5.0}, {"a": 7.0, "b": 5.0}) == 0.5
+    assert (similarity.bounded(5.3), similarity.bounded(-0.2), similarity.bounded(2.5), similarity.bounded(0), similarity.bounded(5)) == (5, 0, 2.5, 0, 5)
+    # The scores of a model, which have 32 bits: the ones that are between the lowest and the highest scores count as they did
+    scores = {"a": np.float32(1.5), "b": np.float32(4.9), "c": np.float32(5.25)}
+    assert similarity.edrm({"a": 1.0, "b": 5.0, "c": 5.0}, scores) == pytest.approx((1 - 0.5 / 3.5 + 1 - (5.0 - float(np.float32(4.9))) / float(np.float32(4.9)) + 1) / 3)
 
     coefficient, p_value = similarity.spearman_correlation({"a": 0.0, "b": 2.5, "c": 5.0}, {"a": 1.0, "b": 2.0, "c": 4.0})
     assert coefficient == pytest.approx(1.0) and p_value == pytest.approx(0.0)
@@ -194,9 +205,20 @@ def test_pair_without_a_prediction_is_as_wrong_as_a_pair_can_be(caplog):
     assert without["spearman_correlation_coef"] == pytest.approx(farthest["spearman_correlation_coef"])
     assert (similarity.farthest(0.0), similarity.farthest(2.4), similarity.farthest(2.5), similarity.farthest(2.6), similarity.farthest(5.0)) == (5, 5, 0, 0, 0)
     assert (similarity.LOWEST, similarity.HIGHEST) == (0, 5)
-    # A score that is not one is still said, as before
+    # A score that is above the highest one is a score, the highest one: nothing is said of it
+    caplog.clear()
     with caplog.at_level("INFO"):
-        task.metrics(references, [0.0, 1.5, 7.0, 4.0, 2.0], None, ["a", "b", "c", "d", "e"])
+        above = task.metrics(references, [0.0, 1.5, 7.0, 4.0, 2.0], None, ["a", "b", "c", "d", "e"])
+    assert "not in system answers" not in caplog.text
+    assert above["EDRM"] == pytest.approx(task.metrics(references, [0.0, 1.5, 5.0, 4.0, 2.0], None, ["a", "b", "c", "d", "e"])["EDRM"])
+    # The correlation is the one of the scores as they are predicted: two scores above the highest one are not the same score
+    predicted = [0.0, 1.5, 7.0, 6.0, 2.0]
+    as_predicted = similarity.spearman_correlation(dict(zip("abcde", references)), dict(zip("abcde", predicted)))[0]
+    brought_back = similarity.spearman_correlation(dict(zip("abcde", references)), dict(zip("abcde", [similarity.bounded(score) for score in predicted])))[0]
+    assert task.metrics(references, predicted, None, ["a", "b", "c", "d", "e"])["spearman_correlation_coef"] == pytest.approx(as_predicted) != pytest.approx(brought_back)
+    # An example that the system has nothing for is still said, as before
+    with caplog.at_level("INFO"):
+        assert similarity.edrm({"a": 0.0, "c": 4.0}, {"a": 0.0}) == 0.5
     assert "c not in system answers!!!" in caplog.text
     # And the scores of a run where every pair has a score are what they were
     assert task.metrics(references, [0.0, 1.5, 3.0, 4.0, 2.5], None, ["a", "b", "c", "d", "e"]) == similarity.scores(

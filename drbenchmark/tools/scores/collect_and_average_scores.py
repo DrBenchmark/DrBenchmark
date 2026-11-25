@@ -363,6 +363,7 @@ def main():
     if earlier:
         print(f"{earlier} run{'s' if earlier > 1 else ''} of a similarity task {'were' if earlier > 1 else 'was'} computed before such a run kept the epoch of its lowest RMSE "
               "on the validation set: the model of the epoch whose RMSE is the highest was kept, and the scores are the ones of this model. "
+              "Their EDRM also counts a predicted score outside of 0 to 5 as an answer that is missing. "
               "The command that trains computes these runs again, under other names.")
 
     if per_sub_token:

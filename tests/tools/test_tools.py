@@ -770,7 +770,8 @@ def similarity_run(runs, name, kept_epoch=None, scores=(0.6, 0.3), **hyperparame
 
 
 BEFORE_THE_LOWEST_RMSE = (" computed before such a run kept the epoch of its lowest RMSE on the validation set: the model of the epoch whose RMSE is the highest "
-                          "was kept, and the scores are the ones of this model. The command that trains computes these runs again, under other names.")
+                          "was kept, and the scores are the ones of this model. Their EDRM also counts a predicted score outside of 0 to 5 as an answer that is missing. "
+                          "The command that trains computes these runs again, under other names.")
 
 
 def test_similarity_runs_of_before_are_said_to_have_kept_another_epoch(runs):

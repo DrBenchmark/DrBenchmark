@@ -15,23 +15,35 @@ def validation(labels, predictions):
     return {"rmse": rmse}
 
 
+def bounded(score):
+    """A similarity score, brought back between the lowest and the highest ones when it is outside of them."""
+    return min(HIGHEST, max(LOWEST, score))
+
+
 def edrm(ref, systm):
     """EDRM: how close the scores of a system are to the references, each distance being divided by the largest one it could be.
 
     `ref` and `systm` have the score of each example, by its identifier.
+
+    A score of the system that is below the lowest score, or above the highest one, is brought back
+    to it: a model that predicts a number is not held between them, and 5.1 for a pair whose score is
+    5 is close to it. Such a score was counted as an answer that is missing, the farthest that an
+    answer can be, as the script of DEFT 2020 does for what a participant sends.
     """
-    maxVal = 5
+    maxVal = HIGHEST
     dsum = 0
 
     for id in ref.keys():
-        if id in systm and systm[id] >= 0 and systm[id] <= 5:
-            d = abs(ref[id] - systm[id])
-            if abs(0 - systm[id]) > abs(maxVal - systm[id]):
-                dmax = abs(0 - systm[id])
+        # An example that has no prediction has a score that is not a number
+        if id in systm and systm[id] == systm[id]:
+            predicted = bounded(systm[id])
+            d = abs(ref[id] - predicted)
+            if abs(LOWEST - predicted) > abs(maxVal - predicted):
+                dmax = abs(LOWEST - predicted)
             else:
-                dmax = abs(maxVal - systm[id])
+                dmax = abs(maxVal - predicted)
         else:
-            if id not in systm or systm[id] == systm[id]:
+            if id not in systm:
                 # An example that has no prediction is counted by what read the answers: it is not said once more
                 logging.info(f"{id} not in system answers!!!")
             d = maxVal
@@ -63,7 +75,9 @@ def scores(identifiers, references, predictions):
 
     An example that has no prediction, whose score is not a number, is as wrong as an example can
     be: the EDRM counts it as an example without an answer, and the correlation is computed with
-    the score that is the farthest from its reference.
+    the score that is the farthest from its reference. A score that is outside of the scores is
+    only brought back to them for the EDRM, see `edrm`: the correlation is the one of the scores as
+    they are predicted, and they are written as they are in the results of a run.
     """
     predictions = {id: p for id, p in zip(identifiers, predictions)}
     labels = {id: p for id, p in zip(identifiers, references)}
