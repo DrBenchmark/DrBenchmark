@@ -65,6 +65,50 @@ def configuration(files, options=(), write=write):
     write(f"Configuration: {', then '.join(files)}{typed}")
 
 
+# The arguments of a run, in the order it shows them: what it computes, with which model and how, then what it reads and keeps
+PARAMETERS = (
+    "task", "dataset", "subset", "model", "model_name", "hub_model_name", "architecture", "method", "shots", "prompt", "prompt_file", "prompt_digest",
+    "seed", "epochs", "batch_size", "gradient_accumulation_steps", "learning_rate", "weight_decay", "lora_r", "lora_alpha", "lora_dropout",
+    "max_position_embeddings", "train_ratio", "max_train_samples", "max_val_samples", "max_test_samples", "kept_epoch",
+    "offline", "keep_model", "devices", "strategy", "data_dir", "run_dir", "output_dir",
+)
+# The ones whose value is a path, which is shown from the current directory when it is in it
+PATHS = ("model_name", "prompt_file", "data_dir", "run_dir", "output_dir")
+# The YAML file of the task is the first of the files that a run reads: the line of its configuration has it
+NOT_PARAMETERS = ("config",)
+# What a run says of itself, and nobody gives to it: it is only shown for the runs that say it
+ONLY_WITH_A_VALUE = ("kept_epoch",)
+
+
+def parameters(args, origins, write=write):
+    """Write every argument of a run: its value and where it comes from, then the ones that have no value.
+
+    `args` has the arguments by their names, and `origins` where the value of each comes from: the
+    command line, a file, or what the run has when nothing gives it a value, `implicit: <why>`. A
+    run has many values that nobody typed: its method, its devices, what it keeps. They are all here.
+    """
+    names = [name for name in PARAMETERS if name in args] + sorted(name for name in args if name not in PARAMETERS + NOT_PARAMETERS)
+
+    def shown(name):
+        value = args[name]
+        if isinstance(value, bool):
+            return str(value).lower()
+        return shown_path(value) if name in PATHS and os.path.isabs(str(value)) else str(value)
+
+    def origin(name):
+        where = origins.get(name) or "implicit"
+        return shown_path(where) if os.path.isabs(where) else where
+
+    rows = [(name, shown(name), origin(name)) for name in names if args[name] is not None]
+    widths = [max(len(row[column]) for row in rows) for column in (0, 1)] if rows else [0, 0]
+    write("Parameters: every argument of the run, and where its value comes from")
+    for name, value, where in rows:
+        write(f"    {name.ljust(widths[0])}  {value.ljust(widths[1])}  {where}")
+    without = [name for name in names if args[name] is None and name not in ONLY_WITH_A_VALUE]
+    if without:
+        write(f"    without a value: {', '.join(without)}")
+
+
 def scores_of_types(metrics, write=write):
     """Write the scores of each type of entity, or of each part of speech, that a run computed on the test set: one line for each type.
 

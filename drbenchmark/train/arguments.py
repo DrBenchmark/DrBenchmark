@@ -17,7 +17,7 @@ from .. import dependencies, paths
 from ..metrics import registry as scores_registry
 from ..model import methods
 from ..model.decoders import prompts
-from ..model.store import DECODER, TRUSTED_CODE, ModelsFileError, resolve
+from ..model.store import DECODER, TRUSTED_CODE, ModelsFileError, architecture_in_the_file, resolve
 from .run import ALREADY_COMPUTED, EARLIER_NAMES, get_run_path, report_status
 from .runs import shown_scores
 
@@ -72,6 +72,10 @@ REQUIRED = ("task", "dataset", "model_name")
 REQUIRED_TO_TRAIN = ("epochs", "batch_size", "learning_rate", "weight_decay")
 # What a run that trains nothing does not use: it has no value for them, whatever the files and the command line give
 NOT_USED_WITHOUT_TRAINING = REQUIRED_TO_TRAIN + ("gradient_accumulation_steps", "max_position_embeddings", "train_ratio", "max_train_samples", "max_val_samples")
+# Where the value of an argument comes from, when it is not a file: the command line of the run, or the run itself,
+# which has a value that nothing gives to it. A run shows each of its arguments with where it comes from: see `display.parameters`
+COMMAND_LINE = "command line"
+IMPLICIT = "implicit"
 
 
 def is_number(value, whole=False):
@@ -291,13 +295,18 @@ def read_or_stop():
         sys.exit(str(error))
 
 
-def read_arguments(argv=None):
+def read_arguments(argv=None, origins=None):
     """The arguments of the run that a command line asks for: the one of the script, or `argv`.
 
     The values of the YAML file of the task, then the ones of `config.yaml`, then the ones of
     the command line. Nothing else is done: neither the seed of a run that has none is drawn,
     nor the results of the run are looked for.
+
+    `origins`, when it is given, gets where the value of each argument comes from: the command line
+    (`COMMAND_LINE`), the file that gives it, or what the run has when nothing gives it a value, and
+    why (`IMPLICIT`). An argument that has no value has no origin.
     """
+    origins = {} if origins is None else origins
     parser = argparse.ArgumentParser(formatter_class=argparse.RawDescriptionHelpFormatter)
     add_arguments(parser)
 
@@ -326,6 +335,19 @@ def read_arguments(argv=None):
     # Overwrite local and global with command line arguments (which allow precise param changing)
     #  and fills missing arguments with default values
     args.update({k: v for k, v in args_cli.items() if v is not None or k not in args})
+    for name in args:
+        # A file is named whole: a run shows it from the directory that it is started in, as the files of its configuration
+        of_the_task = os.path.abspath(args_cli["config"]) if args_cli["config"] else None
+        given_by = [where for where, values in ((COMMAND_LINE, args_cli), (paths.CONFIG_FILE, args_global), (of_the_task, args_local)) if values.get(name) is not None]
+        if given_by:
+            origins[name] = given_by[0]
+
+    def decided(name, value, why=None):
+        """Give an argument the value that the run has for it, whatever was given: the run says why, unless it has none."""
+        args[name] = value
+        origins.pop(name, None)
+        if value is not None:
+            origins[name] = f"{IMPLICIT}: {why}"
 
     # What a run cannot do without is asked for here: this function, then the libraries that train, would stop on a value
     # that is not there, each with an error of its own. The YAML file of a recipe of one's own may lack a line
@@ -339,11 +361,11 @@ def read_arguments(argv=None):
 
     # The best model of a run is kept unless it is said not to be
     if args['keep_model'] is None:
-        args['keep_model'] = True
+        decided('keep_model', True, "a run keeps its best model")
 
     # Without gradient accumulation, the weights are updated after each batch
     if args['gradient_accumulation_steps'] is None:
-        args['gradient_accumulation_steps'] = 1
+        decided('gradient_accumulation_steps', 1, "the weights are updated after each batch")
 
     # What is not a number is refused here, with what a YAML file does: the libraries that train would stop
     # on it later, once the model is loaded, with an error of their own
@@ -359,7 +381,7 @@ def read_arguments(argv=None):
 
     # Without a proportion, a run uses the whole training set: the YAML file of a recipe of one's own may not have one
     if args['train_ratio'] is None:
-        args['train_ratio'] = 1.0
+        decided('train_ratio', 1.0, "the whole training set")
 
     # The examples that a run uses: a proportion of the training set, or at most a number of examples of a split.
     # What no corpus makes right is refused here, before anything is loaded, started or submitted. How many
@@ -392,10 +414,10 @@ def read_arguments(argv=None):
         if args_cli.get(name):
             args[name] = os.path.abspath(args_cli[name])
             continue
-        args[name] = of_the_repository
+        decided(name, of_the_repository, "the directory of the repository")
         for file, values in files.items():
             if values.get(name):
-                args[name] = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(file)), values[name]))
+                args[name], origins[name] = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(file)), values[name])), os.path.abspath(file)
                 break
 
     # The model: what names it, where it is read and its name on the HuggingFace Hub. See `model.store.resolve`
@@ -403,9 +425,13 @@ def read_arguments(argv=None):
         model = resolve(args["model_name"], args["offline"])
     except ModelsFileError as error:
         sys.exit(str(error))
-    args['model'] = model.name
-    args['model_name'] = model.location
-    args['hub_model_name'] = model.hub_name
+    # The model is named where `model_name` is given; where it is read, and its name on the Hub, are what the run finds of it
+    given_by = origins.get('model_name')
+    decided('model', model.name, "the model that is given")
+    if given_by is not None:
+        origins['model'] = given_by
+    decided('model_name', model.location, "where the model is read")
+    decided('hub_model_name', model.hub_name, "the name of the model on the HuggingFace Hub")
 
     def typed(name):
         """Whether the command line of the run gives a value.
@@ -419,19 +445,32 @@ def read_arguments(argv=None):
 
     # What the run does with its model: a method of its architecture, the first one when none is named
     try:
-        args['architecture'] = methods.architecture_for(model.name, args['architecture'], typed('architecture'))
-        method = args['method']
+        given = args['architecture']
+        args['architecture'] = methods.architecture_for(model.name, given, typed('architecture'))
+        if architecture_in_the_file(model.name) is not None:
+            # What the file says of a model cannot be said otherwise
+            origins['architecture'] = paths.MODELS_FILE
+        elif given is None:
+            decided('architecture', args['architecture'], "a model that models.yaml does not have is an encoder")
+        method = given = args['method']
         if method is None and args['shots'] is not None and args['architecture'] == DECODER:
             # The number of examples that a decoder is shown names its method
             method = methods.of_shots(args['shots'])
         args['method'] = methods.method_of(model.name, method, args['architecture'], typed('method'))
-        args['shots'] = methods.shots_of(args['method'], args['shots'], typed('shots'))
+        if args['method'] != given:
+            named_by = "the number of examples that the run shows" if method == args['method'] else f"the first method of {methods.a(args['architecture'])}"
+            decided('method', args['method'], named_by)
+        given = args['shots']
+        args['shots'] = methods.shots_of(args['method'], given, typed('shots'))
+        if args['shots'] != given:
+            decided('shots', args['shots'], f"what `{args['method']}` shows of the training set")
     except methods.NoMethod as error:
         raise Refused(str(error))
     if args['method'] in methods.WITHOUT_TRAINING:
         if args['strategy'] is not None:
             raise Refused(f"`--strategy {args['strategy']}` shares a training between several GPUs: a `{args['method']}` run trains nothing.")
-        args.update({name: None for name in NOT_USED_WITHOUT_TRAINING})
+        for name in NOT_USED_WITHOUT_TRAINING:
+            decided(name, None)
     elif args['architecture'] == DECODER:
         if args['strategy'] is not None and args['method'] in methods.ON_ONE_GPU:
             raise Refused(
@@ -441,9 +480,9 @@ def read_arguments(argv=None):
         # ones of its method, unless `config.yaml` or the command line gives others
         for name, value in methods.training_of_a_decoder(args['method']).items():
             if args_cli.get(name) is None and args_global.get(name) is None:
-                args[name] = value
+                decided(name, value, f"the value of `{args['method']}` for a decoder")
         # A prompt is read whole by the model, with its answer: nothing is cut at a number of sub-word tokens
-        args['max_position_embeddings'] = None
+        decided('max_position_embeddings', None)
         require(REQUIRED_TO_TRAIN)
     else:
         require(REQUIRED_TO_TRAIN)
@@ -454,7 +493,7 @@ def read_arguments(argv=None):
         if args['method'] not in methods.WITH_ADAPTERS:
             if typed(name):
                 raise Refused(f"`--{name} {args[name]}`: `{name}` is a value of the small matrices that {trained_by} train, and `{args['method']}` trains none.")
-            args[name] = None
+            decided(name, None)
     if args['method'] in methods.WITH_ADAPTERS:
         if not (is_number(args['lora_r'], whole=True) and args['lora_r'] >= 1):
             raise Refused(f"`lora_r` must be a whole number, at least 1, got {args['lora_r']!r}: it is the rank of the small matrices that the run trains.")
@@ -469,11 +508,20 @@ def read_arguments(argv=None):
             prompt = prompts.find(args_cli["config"], args['prompt'])
         except prompts.PromptError as error:
             raise Refused(str(error))
-        args['prompt'], args['prompt_file'], args['prompt_digest'] = prompt.name, prompt.file, prompt.digest
+        if args['prompt'] is None:
+            decided('prompt', prompt.name, "the first prompt of the file")
+        else:
+            # A prompt that is given by the path of its file is named as its file names it
+            args['prompt'] = prompt.name
+        decided('prompt_file', prompt.file, "the file that has the prompt")
+        decided('prompt_digest', prompt.digest, "what the prompt has")
+        # Whatever is given: the weights of a decoder are not the ones of a run
+        origins['keep_model'] = "not used: a run of a decoder keeps no model"
     elif typed('prompt'):
         raise Refused(f"`--prompt {args['prompt']}`: a prompt is what a decoder is asked, and {model.name} is an encoder.")
     else:
-        args['prompt'], args['prompt_file'], args['prompt_digest'] = None, None, None
+        for name in ('prompt', 'prompt_file', 'prompt_digest'):
+            decided(name, None)
 
     # The epoch whose model a run keeps is the one of the best score of its validation set. A similarity is scored by an
     # error, whose lowest value is the best one: a run that fine-tunes an encoder for it says that it keeps the epoch of
@@ -481,11 +529,14 @@ def read_arguments(argv=None):
     # runs, and have other names. A decoder that is trained keeps the epoch of its lowest loss, whatever its task
     kind = scores_registry.kind_of(args['task'] or "")
     lowest = args['architecture'] != DECODER and kind is not None and kind.lower_is_better
-    args['kept_epoch'] = f"lowest {kind.checkpoint}" if lowest else None
+    decided('kept_epoch', f"lowest {kind.checkpoint}" if lowest else None, "the score of a similarity is an error")
 
     # What the run is computed on: one GPU, unless it is said otherwise
     try:
-        args['devices'] = 1 if args['devices'] is None else devices(args['devices'])
+        if args['devices'] is None:
+            decided('devices', 1, "one GPU, the first one that is visible, or the CPU")
+        else:
+            args['devices'] = devices(args['devices'])
     except argparse.ArgumentTypeError as error:
         raise Refused(f"`devices`: {error}")
     if args['strategy'] is not None and args['devices'] in ("cpu", 1):
@@ -527,7 +578,8 @@ def parse_args():
     The script first says where the values of its run come from, as soon as they are read: a run that
     is already computed says it too. The processes of a distributed training read the same ones, and say nothing.
     """
-    args = read_arguments()
+    origins = {}
+    args = read_arguments(origins=origins)
     use_devices(args['devices'])
     if not is_distributed_worker():
         display.configuration([display.shown_path(os.path.abspath(args["config"])), display.shown_path(paths.CONFIG_FILE)], typed_options())
@@ -544,6 +596,7 @@ def parse_args():
         while os.path.exists(get_run_path(args)):
             # If yes pick another seed
             args['seed'] = (args['seed'] + 1) % (2**32)
+        origins['seed'] = f"{IMPLICIT}: drawn, for a run that is given none"
     elif not is_distributed_worker():
         # If a seed was provided: checl whether it was already computed
         if os.path.exists(get_run_path(args)):
@@ -552,5 +605,9 @@ def parse_args():
             show_computed(args)
             report_status(ALREADY_COMPUTED, get_run_path(args))
             exit(0)
+
+    if not is_distributed_worker():
+        # Every argument of the run that starts, with the ones that nothing gave to it
+        display.parameters(args, origins)
 
     return argparse.Namespace(**args)

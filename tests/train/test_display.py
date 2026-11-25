@@ -1,5 +1,6 @@
 """Tests of what a run shows when it starts, while it trains and when it ends: `drbenchmark.train.display` and `drbenchmark.train.progress`."""
 
+import re
 import sys
 import types
 
@@ -318,6 +319,48 @@ def test_line_is_written_above_a_progress_bar(monkeypatch, capsys):
     assert "tqdm" not in sys.modules
 
 
+def test_run_shows_every_argument_with_where_its_value_comes_from(tmp_path, monkeypatch):
+    """The value of each argument, then the file or the option that gives it, or why the run has it when nothing does: the arguments that have no value are named last."""
+    monkeypatch.chdir(tmp_path)
+    args = {
+        "config": str(tmp_path / "recipes" / "cas" / "yaml" / "pos.yaml"), "task": "cas-pos", "model": "Dr-BERT/DrBERT-7GB", "method": "full_finetuning",
+        "seed": 0, "epochs": 10, "learning_rate": 1e-05, "offline": True, "keep_model": False, "shots": None, "strategy": None, "kept_epoch": None,
+        "run_dir": str(tmp_path / "runs" / "cas-pos"), "data_dir": "/somewhere/else/corpora", "something_new": 3,
+    }
+    origins = {
+        "task": str(tmp_path / "recipes" / "cas" / "yaml" / "pos.yaml"), "model": "command line", "method": "implicit: the first method of an encoder", "seed": "command line",
+        "epochs": str(tmp_path / "recipes" / "cas" / "yaml" / "pos.yaml"), "learning_rate": "/elsewhere/config.yaml", "offline": str(tmp_path / "config.yaml"),
+        "keep_model": "command line", "run_dir": "implicit: the directory of the repository", "data_dir": "command line",
+    }
+    written = []
+    display.parameters(args, origins, write=written.append)
+    assert written == [
+        "Parameters: every argument of the run, and where its value comes from",
+        # In the order of what a run is, does and keeps: the files and the directories are written from the current directory when they are in it
+        "    task           cas-pos                  recipes/cas/yaml/pos.yaml",
+        "    model          Dr-BERT/DrBERT-7GB       command line",
+        "    method         full_finetuning          implicit: the first method of an encoder",
+        "    seed           0                        command line",
+        "    epochs         10                       recipes/cas/yaml/pos.yaml",
+        "    learning_rate  1e-05                    /elsewhere/config.yaml",
+        "    offline        true                     config.yaml",
+        "    keep_model     false                    command line",
+        "    data_dir       /somewhere/else/corpora  command line",
+        "    run_dir        runs/cas-pos             implicit: the directory of the repository",
+        # An argument that the list does not have yet is shown after the other ones, and one whose origin is not said is one of the run
+        "    something_new  3                        implicit",
+        # What the run says of itself is not something that it lacks, and the YAML file of the task is in the line of the configuration
+        "    without a value: shots, strategy",
+    ]
+    assert display.NOT_PARAMETERS == ("config",) and display.ONLY_WITH_A_VALUE == ("kept_epoch",)
+    assert len(set(display.PARAMETERS)) == len(display.PARAMETERS) and set(display.PATHS) <= set(display.PARAMETERS)
+
+    # A run that has a value for each of its arguments has no last line
+    written = []
+    display.parameters({"task": "cas-pos", "kept_epoch": None}, {"task": "command line"}, write=written.append)
+    assert written == ["Parameters: every argument of the run, and where its value comes from", "    task  cas-pos  command line"]
+
+
 # ---------------------------------------------------------------------------------------------
 # What a run really prints
 # ---------------------------------------------------------------------------------------------
@@ -340,6 +383,22 @@ def test_run_shows_a_line_for_its_epoch_then_the_scores_of_its_test_set(task, ru
     assert [line for line in printed if line.startswith("Configuration: ")] == [configuration]
     # It is the first line that the script writes, before it loads what trains
     assert printed[0] == configuration
+    # Then every argument of the run, with the ones that nothing gave to it: each of them once, and the ones that have no value on the last line
+    assert printed[1] == "Parameters: every argument of the run, and where its value comes from" and run.log.count("Parameters: ") == 1
+    last = next(number for number, line in enumerate(printed) if line.startswith("    without a value: "))
+    # A line has the name of an argument, its value and where it comes from, in columns that at least two spaces set apart
+    cells = {name: (value, origin) for name, value, origin in (re.split(r" {2,}", line.strip()) for line in printed[2:last])}
+    shown, hyperparameters = set(cells), result["hyperparameters"]
+    without = printed[last][len("    without a value: "):].split(", ")
+    assert set(shown) | set(without) == set(hyperparameters) - {"config"} - ({"kept_epoch"} - set(shown)) and not set(shown) & set(without)
+    assert all(hyperparameters[name] is None for name in without) and all(hyperparameters[name] is not None for name in shown)
+    assert cells["task"] == (task.name, str(task.config_path)) and cells["seed"] == ("0", "command line")
+    assert cells["model"] == (str(tiny_bert), "command line") and cells["offline"] == ("true", "command line")
+    assert cells["method"] == ("full_finetuning", "implicit: the first method of an encoder")
+    assert cells["devices"] == ("1", "implicit: one GPU, the first one that is visible, or the CPU")
+    assert cells["max_position_embeddings"] == ("512", str(REPO / "config.yaml")) and cells["keep_model"] == ("true", "implicit: a run keeps its best model")
+    assert cells.get("kept_epoch") == (("lowest rmse", "implicit: the score of a similarity is an error") if task.kind == "regr" else None)
+    assert all(origin == "command line" or origin.startswith("implicit: ") or origin.endswith(".yaml") for _, origin in cells.values())
     state = result["trainer_state"]
     evaluation = next(entry for entry in state["log_history"] if "eval_loss" in entry)
     kind = registry.kind_of(task.name)

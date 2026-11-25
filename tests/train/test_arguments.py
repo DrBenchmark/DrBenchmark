@@ -1203,6 +1203,106 @@ def test_name_of_a_run_does_not_have_the_method_of_the_earlier_runs():
         "kept_epoch": None}
 
 
+def origins_of(task, *options, model=MODEL):
+    """The arguments of a run as a command line gives them, from the root of the repository, and where the value of each comes from."""
+    origins = {}
+    args = script_arguments.read_arguments([*Task(task).script_args(model, REPO), *options], origins=origins)
+    return args, origins
+
+
+def test_every_argument_of_a_run_says_where_its_value_comes_from(models_file, tmp_path, monkeypatch):
+    """The command line, the file that gives it, or the run itself, with why it has this value: an argument that has a value has an origin, and the other ones have none."""
+    task = Task("cas-pos")
+    monkeypatch.chdir(REPO)
+    args, origins = origins_of("cas-pos", "--seed", "1", "--epochs", "2")
+    assert set(origins) == {name for name, value in args.items() if value is not None}
+    # A file is named whole, however the script is given it: a run shows it from the directory that it is started in
+    yaml_file, config_file = str(task.config_path), str(REPO / "config.yaml")
+    assert (origins["task"], origins["dataset"], origins["batch_size"], origins["learning_rate"]) == (yaml_file,) * 4
+    # An option takes the place of the value of a file, and `config.yaml` the one of the YAML file of the task
+    assert (origins["epochs"], origins["seed"], origins["model"]) == ("command line",) * 3 and (origins["offline"], origins["max_position_embeddings"]) == (config_file,) * 2
+    # What nothing gives: the run says why it has it
+    # A model of `models.yaml` has the architecture of its part of the file, and another one is an encoder unless the run says otherwise
+    assert origins["method"] == "implicit: the first method of an encoder" and origins["architecture"] == str(models_file)
+    assert origins_of("cas-pos", "--seed", "1", model="another/model")[1]["architecture"] == "implicit: a model that models.yaml does not have is an encoder"
+    assert origins_of("cas-cls", "--seed", "1", "--architecture", "decoder", model="another/model")[1]["architecture"] == "command line"
+    assert origins["keep_model"] == "implicit: a run keeps its best model" and origins["devices"] == "implicit: one GPU, the first one that is visible, or the CPU"
+    assert origins["gradient_accumulation_steps"] == "implicit: the weights are updated after each batch"
+    assert (origins["run_dir"], origins["output_dir"], origins["data_dir"]) == ("implicit: the directory of the repository",) * 3
+    assert (origins["model_name"], origins["hub_model_name"]) == ("implicit: where the model is read", "implicit: the name of the model on the HuggingFace Hub")
+    assert script_arguments.COMMAND_LINE == "command line" and script_arguments.IMPLICIT == "implicit"
+    # A directory, a number of GPUs and a number of batches that are given are not the ones of the run itself
+    args, origins = origins_of("cas-pos", "--seed", "1", "--run_dir", str(tmp_path), "--devices", "cpu", "--gradient_accumulation_steps", "2", "--keep_model", "false")
+    assert (origins["run_dir"], origins["devices"], origins["gradient_accumulation_steps"], origins["keep_model"]) == ("command line",) * 4
+    assert origins["output_dir"] == "implicit: the directory of the repository"
+
+    # A model of the file has the architecture of its part
+    args, origins = origins_of("cas-cls", "--seed", "1", model="Writer")
+    assert set(origins) == {name for name, value in args.items() if value is not None}
+    assert origins["architecture"] == str(models_file) and origins["method"] == "implicit: the first method of a decoder" and "epochs" not in origins
+    assert (origins["prompt"], origins["prompt_file"], origins["prompt_digest"]) == (
+        "implicit: the first prompt of the file", "implicit: the file that has the prompt", "implicit: what the prompt has")
+    # Whatever is given of it: the weights of a decoder are not kept
+    assert origins["keep_model"] == "not used: a run of a decoder keeps no model"
+    assert origins_of("cas-cls", "--seed", "1", "--keep_model", "true", model="Writer")[1]["keep_model"] == "not used: a run of a decoder keeps no model"
+    # A number of examples names the method, and a method the number of examples that it shows
+    args, origins = origins_of("cas-cls", "--seed", "1", "--shots", "3", model="Writer")
+    assert (origins["method"], origins["shots"]) == ("implicit: the number of examples that the run shows", "command line")
+    args, origins = origins_of("cas-cls", "--seed", "1", "--method", "few_shot", model="Writer")
+    assert (origins["method"], origins["shots"], args["shots"]) == ("command line", "implicit: what `few_shot` shows of the training set", 5)
+    args, origins = origins_of("cas-cls", "--seed", "1", "--prompt", "default", model="Writer")
+    assert origins["prompt"] == "command line"
+
+    # A decoder that is trained has the values of its method, unless the command line or `config.yaml` gives others
+    args, origins = origins_of("cas-cls", "--seed", "1", "--method", "lora", "--lora_r", "8", "--epochs", "1", model="Writer")
+    assert set(origins) == {name for name, value in args.items() if value is not None}
+    assert (origins["batch_size"], origins["learning_rate"], origins["lora_alpha"]) == ("implicit: the value of `lora` for a decoder",) * 3
+    assert (origins["lora_r"], origins["epochs"], origins["method"]) == ("command line",) * 3 and "max_position_embeddings" not in origins
+
+    # A similarity run says which epoch it keeps
+    args, origins = origins_of("clister-regr", "--seed", "1")
+    assert origins["kept_epoch"] == "implicit: the score of a similarity is an error" and "kept_epoch" not in origins_of("cas-pos", "--seed", "1")[1]
+
+    # The file of every task takes the place of the YAML file of a task, and the command line the place of both
+    config = tmp_path / "config.yaml"
+    config.write_text("offline: True\nepochs: 7\nmax_position_embeddings: 256\nrun_dir: my_runs\n")
+    monkeypatch.setattr(paths, "CONFIG_FILE", str(config))
+    args, origins = origins_of("cas-pos", "--seed", "1", "--max_position_embeddings", "128")
+    assert (args["epochs"], origins["epochs"]) == (7, str(config)) and (args["max_position_embeddings"], origins["max_position_embeddings"]) == (128, "command line")
+    # A directory that a file gives is read from the directory of this file, and comes from it
+    assert (args["run_dir"], origins["run_dir"]) == (str(tmp_path / "my_runs"), str(config)) and origins["data_dir"] == "implicit: the directory of the repository"
+
+
+def test_run_that_starts_shows_every_argument(parse, stores, capsys):
+    """After the line of its configuration, and before it loads what trains: a run that is already computed shows its scores instead, and a seed that is drawn says so."""
+    args = parse("cas-pos", "--seed", "1")
+    printed = capsys.readouterr().out.splitlines()
+    assert printed[0].startswith("Configuration: ") and printed[1] == "Parameters: every argument of the run, and where its value comes from"
+    shown = {line.split()[0]: line for line in printed[2:-1]}
+    assert shown["seed"].split()[1:] == ["1", "command", "line"] and shown["task"].split()[1] == "cas-pos" and printed[-1].startswith("    without a value: shots, prompt, ")
+    assert set(shown) == {name for name, value in vars(args).items() if value is not None} - {"config"}
+
+    # A run that is given no seed draws one, which is not a value of the command line
+    parse("cas-pos")
+    printed = capsys.readouterr().out.splitlines()
+    assert [line.split()[2:] for line in printed if line.startswith("    seed ")] == [["implicit:", "drawn,", "for", "a", "run", "that", "is", "given", "none"]]
+
+    # A run whose results exist is not started: it shows what it got, and not its arguments
+    run_path = run_module.get_run_path(args)
+    os.makedirs(os.path.dirname(run_path))
+    open(run_path, "w").close()
+    with pytest.raises(SystemExit):
+        parse("cas-pos", "--seed", "1")
+    assert "Parameters: " not in capsys.readouterr().out
+
+
+def test_processes_of_a_shared_training_do_not_show_the_arguments_again(parse, stores, capsys, monkeypatch):
+    """The run that starts them showed its arguments: they are this script too, and say nothing."""
+    monkeypatch.setenv(script_arguments.DISTRIBUTED_WORKER, "1")
+    parse("cas-pos", "--seed", "1", "--devices", "2", "--strategy", "ddp")
+    assert capsys.readouterr().out == ""
+
+
 def test_run_of_a_similarity_that_keeps_its_best_epoch_is_not_a_run_of_before():
     """A similarity run kept the epoch of its highest error until it said which one it keeps: the runs of before keep their names, and a run of today has another one."""
     arguments = {"task": "clister-regr", "seed": 0, "epochs": 30, "train_ratio": 1.0}

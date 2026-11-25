@@ -47,6 +47,25 @@ The results of a run have:
 
 A run first says where its values come from: `Configuration: recipes/cas/yaml/pos.yaml, then config.yaml, then the command line (--model_name Dr-BERT/DrBERT-7GB --seed 0)`. The YAML file of its task, then `config.yaml`, then the options of its command line: each one takes the place of the values before it. The paths are written from the current directory, and whole when the files are not in it.
 
+A run that starts then shows every argument that it has: its value, and where it comes from. The file or the option that gives it, or `implicit` with the reason, for a value that nothing gave to the run: its method, the device that it is computed on, what it keeps, the directories of the repository, or the hyper-parameters that a decoder has from its method. The arguments that have no value are named on the last line. A run whose results exist shows its scores instead, and the processes of a shared training show nothing.
+
+```plain
+Parameters: every argument of the run, and where its value comes from
+    task                         cas-pos                               recipes/cas/yaml/pos.yaml
+    model                        Dr-BERT/DrBERT-7GB                    command line
+    model_name                   models/pretrained/Dr-BERT/DrBERT-7GB  implicit: where the model is read
+    architecture                 encoder                               models.yaml
+    method                       full_finetuning                       implicit: the first method of an encoder
+    seed                         0                                     command line
+    epochs                       10                                    recipes/cas/yaml/pos.yaml
+    gradient_accumulation_steps  1                                     implicit: the weights are updated after each batch
+    max_position_embeddings      512                                   config.yaml
+    keep_model                   true                                  implicit: a run keeps its best model
+    devices                      1                                     implicit: one GPU, the first one that is visible, or the CPU
+    ...
+    without a value: shots, prompt, prompt_file, prompt_digest, lora_r, lora_alpha, lora_dropout, max_train_samples, max_val_samples, max_test_samples, strategy
+```
+
 While it trains, a run writes one line for each epoch: the loss of the training, then the loss and the scores of the validation set, under a title that names this set with its number of examples. A star marks an epoch whose model takes the place of the one that is kept: the model of a run is the one of the epoch whose score on the validation set is the best, the highest F1 or accuracy, and the lowest RMSE for a similarity ([metrics.md](./metrics.md) has the score of each kind of task). The scores of the test set come last, with the file of the results, after the table of the scores of each class, or of each type of entity, for the tasks that have some: [tutorial.md](./tutorial.md#1-train-a-model-on-a-task) shows these lines for one run. The progress bars are only drawn on a terminal: in a file, as the log of a job, a run writes its step every 500 steps instead, between the lines of two epochs.
 
 **The epoch that a similarity run keeps.** The checkpoint of the two similarity tasks, `clister-regr` and `deft2020-regr`, is chosen on the RMSE of the validation set, which is an error: its lowest value is the best one. The library that trains takes the highest value of a score for the best one, unless the score is a loss, and the scripts did not tell it otherwise: since the first version of the benchmark, a run of these tasks kept the model of the epoch whose RMSE was the highest, which is often the first epoch. The numbers of the paper for these two tasks are the ones of such models. A run now keeps the epoch of the lowest RMSE and says so in its results, `kept_epoch: lowest rmse`. It is another run than the one of before, with another name: the command that trains computes it, and leaves the results of before where they are. `collect-and-average-scores` does not average the runs of before with the ones of today, and says how many runs of before it reads: see [tools.md](./tools.md). The other tasks, and the trainings of the decoders, kept the epoch of their best score, and their runs keep their names.

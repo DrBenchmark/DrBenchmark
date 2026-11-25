@@ -58,7 +58,7 @@ Results: runs/quaero-ner_medline/DrBenchmark-quaero-ner_medline-988fab3d3f682c77
 2026-11-22 14:38:46 INFO::1 run(s): 1 computed, 0 already computed, 0 failed
 ```
 
-The run first says where its values come from: the YAML file of its task, then `config.yaml`, whose values are the ones of every task, then the options of its command line, which the command gives it. Each one takes the place of the values before it: `--epochs 5` is here instead of the 15 epochs of the YAML file.
+The run first says where its values come from: the YAML file of its task, then `config.yaml`, whose values are the ones of every task, then the options of its command line, which the command gives it. Each one takes the place of the values before it: `--epochs 5` is here instead of the 15 epochs of the YAML file. It then lists every argument that it has, `Parameters:`, with where each value comes from: one of these files, the command line, or `implicit` for what nothing gave to it, as its method and the device that it is computed on ([train.md](./train.md) shows this list).
 
 The model is trained on the training set, and evaluated on the validation set after each epoch: each line of the table is an epoch, with the loss of the training, then the loss and the scores of the validation set, under the title that names it. A star marks an epoch whose model is the best one so far, by the score that chooses the model of the task: the accuracy for this one. The best one is the model of the run: it is evaluated on the test set, whose scores come last, and kept. The run writes:
 
