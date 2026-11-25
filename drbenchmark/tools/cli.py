@@ -20,6 +20,7 @@ TOOLS = {
     "build-excel-table-of-scores": "scores.build_excel_table_of_scores",
     "build-latex-table-of-scores": "scores.build_latex_table_of_scores",
     "plot-train-ratio-scores": "scores.plot_train_ratio_scores",
+    "estimate-confidence-intervals": "scores.estimate_confidence_intervals",
     "show-prediction-errors": "runs.show_prediction_errors",
     "migrate-layout": "runs.migrate_layout",
     "probe-biases-with-mask-filling": "analysis.probe_biases_with_mask_filling",

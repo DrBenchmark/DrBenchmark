@@ -9,6 +9,7 @@ The scores of the tasks are computed by [drbenchmark/metrics/](../drbenchmark/me
 | `multi_label`     | Several labels: the same scores for each label, the accuracy and the area under the ROC curve of all of them |
 | `similarity`      | A similarity score: RMSE, EDRM and the correlation of Spearman                                             |
 | `multiple_choice` | The answers of a question: the Hamming score and the exact match                                           |
+| `stored`          | The scores of a run, computed again by its task from the predictions that it wrote in its results          |
 
 ## What each kind of task does with its scores
 

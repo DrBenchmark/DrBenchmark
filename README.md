@@ -158,6 +158,7 @@ python -m drbenchmark.tools.cli show-prediction-errors --task cas-pos --model Dr
 
 - **The scores are written in `reports/`**: the ones of each run, their averages and their standard deviations, then the tables. The runs of an encoder are gathered under the name of their model, and the ones of a decoder under its name and what they did with it: `model [zero_shot]`, `model [few_shot 5]`, `model [lora]`.
 - **The runs that are averaged were trained in the same way.** When the runs of a task for a model do not share their hyper-parameters, their corpus or the revision of their model, nothing is written, and the tool lists what differs.
+- **How sure a score is**: `python -m drbenchmark.tools.cli estimate-confidence-intervals --task cas-pos --models DrBERT-FS CamemBERT` gives the confidence interval of the scores of a task, and tests the difference between two models, from the predictions that the runs kept: nothing is trained again.
 - **The predictions of another system** are scored with the scores of a task, without any model: `python -m drbenchmark.metrics.cli --task cas-pos --predictions predicted.conll --references annotated.conll`.
 
 [docs/tools.md](./docs/tools.md) describes the tools, and [docs/metrics.md](./docs/metrics.md) the scores of each kind of task.

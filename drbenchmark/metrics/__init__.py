@@ -6,6 +6,7 @@
 - `multi_label`: F1 of the tasks that give several labels to an example, with their accuracy and the area under their ROC curve
 - `similarity`: EDRM, Spearman correlation and RMSE of the tasks that give a similarity score
 - `multiple_choice`: Hamming score and exact match ratio of the questions with several right answers
+- `stored`: the scores of a run, computed again from the predictions that it wrote in its results
 - `cli`: the command that scores predictions which are in a file, `python -m drbenchmark.metrics.cli`
 """
 

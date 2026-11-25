@@ -21,6 +21,7 @@ python -m drbenchmark.tools.cli collect-and-average-scores --help
 | [build-excel-table-of-scores](../drbenchmark/tools/scores/build_excel_table_of_scores.py)               | Builds the table of the benchmark                                         | `reports/overall_results_<n>runs.xlsx`, or CSV printed                                          |
 | [build-latex-table-of-scores](../drbenchmark/tools/scores/build_latex_table_of_scores.py)               | Builds the LaTeX table of the scores                                      | printed                                                                                       |
 | [plot-train-ratio-scores](../drbenchmark/tools/scores/plot_train_ratio_scores.py)                     | Draws the scores for each proportion of the training set                  | `reports/train_ratio/<corpus>@<task>.pdf`                                                       |
+| [estimate-confidence-intervals](../drbenchmark/tools/scores/estimate_confidence_intervals.py) | Gives the confidence intervals of the scores, and tests the difference between two models |
 | [show-prediction-errors](../drbenchmark/tools/runs/show_prediction_errors.py)                     | Shows the test examples that a run got wrong, and the classes it confused | printed                                                                                       |
 | [migrate-layout](../drbenchmark/tools/runs/migrate_layout.py)                                     | Moves the runs, the corpora and the models of the earlier layout          | `runs/`, `models/`, `corpora/`                                                                |
 | [probe-biases-with-mask-filling](../drbenchmark/tools/analysis/probe_biases_with_mask_filling.py)         | Lists the words the models predict about groups of patients               | `reports/bias.json`, `reports/bias.tex`                                                           |
@@ -98,6 +99,38 @@ Prints the LaTeX table of the averaged scores (`reports/overall_averaged_metrics
 ### plot-train-ratio-scores
 
 Draws, for each task, the score of the models when they are trained on 25%, 50%, 75% and 100% of the training set: `reports/train_ratio/<corpus>@<task>.pdf`. The runs on a part of the training set are the ones started with `--train_ratio 0.25`, `0.5` or `0.75`; a run with another proportion makes the tool fail. Only the models of `models.yaml` are drawn, under their short names. With more models than a figure has colours, two lines of one colour have two styles, and with more than ten models the legend is written next to the figure. `--results` gives another file than `reports/results.json`.
+
+### estimate-confidence-intervals
+
+```bash
+python -m drbenchmark.tools.cli estimate-confidence-intervals --task cas-pos
+python -m drbenchmark.tools.cli estimate-confidence-intervals --task cas-pos --models DrBERT-FS CamemBERT
+```
+
+Says how sure the scores of a task are, without training anything: the results of a run have what it predicted for each example of its test set, and its scores are computed again from them.
+
+The test set is one sample of the texts that a model may read, and the runs of a model are a few of the runs that it may have. The tool draws the examples of the test set again, with replacement, 1000 times (`--samples`), and the runs of a model that has several: the score of a model for a draw is the average of the scores of its runs on the examples that are drawn, as its score in the tables is the average of its runs. The interval of a score is the one that has 95% of the scores of the draws (`--confidence`), with as many of the other ones below it as above it. The same seed gives the same draws (`--seed`).
+
+```plain
+Task cas-pos: 758 examples of the test set, drawn again 1000 times, with the runs of each model that has several (seed 0)
+
+overall_f1, with the interval that has 95% of the draws
+    model      runs  score   interval
+    DrBERT-FS  2     0.9667  [0.9632, 0.9702]
+    CamemBERT  2     0.8849  [0.8754, 0.8937]
+  DrBERT-FS against each other model, on the same draws of the examples
+    model      difference  interval            p
+    CamemBERT  +0.0818     [+0.0737, +0.0909]  0.001
+```
+
+These lines are the ones of two runs of each model that were trained for three epochs, to show them: not the scores of the benchmark.
+
+- **The models** are every model that has runs of the task, or the ones of `--models`: by their short names of `models.yaml` or by their names, and with what its runs did for a decoder, as in the tables (`"mistralai/Mistral-7B-Instruct-v0.3 [zero_shot]"`). The runs are the ones on the whole sets of the corpus: neither a part of the training set, nor a number of examples.
+- **The comparison** is the one of the first model of `--models` with each of the other ones, on the same draws of the examples: the two models are scored on the same sentences each time, which says more than two intervals side by side. The tool gives the difference between the two scores, its interval, and `p`: how often a draw is as far from this difference as the difference is from zero, between 0 and 1. A small `p` says that the difference is not the one of this sample of examples and of these runs. With 1000 draws, `p` is at least 0.001.
+- **The scores** are the ones of the table of the benchmark for the task, or the ones of `--score`, among the scores that are kept of a run. They are computed by the code of today from the predictions of the runs ([metrics.md](./metrics.md)): for a run that was computed before a score changed, as the EDRM, they are the scores of today, and not the ones of its results.
+- **The runs of a model were trained in the same way**, as the ones that `collect-and-average-scores` averages: the tool stops when they were not, with what they differ on, and `--ignore NAME` accepts a difference. The runs of a similarity task that did not keep the same epoch, the ones of before and the ones that are computed again, are not one score.
+- **The runs that are compared predicted the same examples**: the tool stops when the runs of a model, or of two models, do not have the predictions of the same test set.
+- `--json FILE` also writes what is printed in a file: the score of each model, its interval, and the differences.
 
 ### show-prediction-errors
 
