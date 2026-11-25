@@ -194,7 +194,7 @@ Une [femme de 44 ans]/LIVB était hospitalisée pour une [toux sèche]/DISO .
 The words between brackets are an entity, followed by its class: a living being (`LIVB`) and a disorder (`DISO`), two of the ten classes of QUAERO, which [its README](../recipes/quaero/README.md) lists. The other words are in no entity.
 
 - Without a sentence, the command asks for sentences, until an empty line.
-- `--input sentences.txt` labels the sentences of a file, and `--evaluate corpus.conll` scores the model on an annotated corpus of yours: see [Using a trained model](../README.md#using-a-trained-model).
+- `--input sentences.txt` labels the sentences of a file, and `--evaluate corpus.conll` scores the model on an annotated corpus of yours: [predict.md](./predict.md#files) has the forms of these files.
 - The notebook [predict_demo.ipynb](../notebooks/predict_demo.ipynb) highlights the entities of a sentence that is typed.
 
 ## 5. Look at the errors of the model
@@ -254,5 +254,5 @@ rm runs/quaero-ner_medline/DrBenchmark-quaero-ner_medline-988fab3d3f682c77.json 
 
 - **The whole benchmark**: `python -m drbenchmark.train.cli --tasks all --nb-run 4` does 4 runs of every task for each model of `models.yaml`, which is where [other models](../README.md#evaluate-other-models) are added. With `--devices 4`, four runs are done at the same time, each on a GPU of its own, and on a cluster `--slurm <profile>` writes a job array with one job per run: see [What the runs are computed on](../README.md#what-the-runs-are-computed-on) and [Running with SLURM](../README.md#running-with-slurm).
 - **Without network access**: `python -m drbenchmark.corpus.cli download` and `python -m drbenchmark.model.cli download` save the corpora and the models where the runs read them, on a machine that has the network. The command that trains is then typed without `--offline false`: the offline mode is the default one, and a run has the same name in both modes.
-- **Your own data**: the command that predicts labels the sentences of a file, and scores a model on an annotated corpus: see [Using a trained model](../README.md#using-a-trained-model).
+- **Your own data**: the command that predicts labels the sentences of a file, and scores a model on an annotated corpus: see [predict.md](./predict.md).
 - **A task of your own**: [adding_a_task.md](./adding_a_task.md) adds a task to the benchmark, from a template recipe.

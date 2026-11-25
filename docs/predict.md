@@ -8,13 +8,50 @@ python -m drbenchmark.predict.cli --task cas-pos --model DrBERT-FS --evaluate co
 python -m drbenchmark.predict.cli --model-dir models/fine_tuned/cas-pos/<run> "Le patient présente une toux sèche."
 ```
 
-Each run keeps its best model in `models/fine_tuned/<task>/`. The command predicts with one of them, on your own data.
+Each run that fine-tunes an encoder keeps its best model in `models/fine_tuned/<task>/`. The command predicts with one of them, on your own data: the forms of the files that it reads and writes, and what is kept with a model, are below.
 
 - **Which model**: the one of a task (`--task`) for a model that was fine-tuned (`--model`: its short name, its name on the HuggingFace Hub, or its path). When several runs kept their model, the one with the best score on the validation set is taken, among the runs on the whole training set, or the one of `--seed`. A run that was given a number of examples (`--max_train_samples`, `--max_val_samples`, `--max_test_samples`) is a try: its model is not taken. `--list` shows the runs, their scores and the one that is taken. `--model-dir` gives the directory of a kept model instead, wherever it is: the model of a try too, which the command then says.
-- **What the model reads** is built by the script of the task, as when the model was trained.
+- **What the model reads** is built by the script of the task, by the code that built it when the model was trained: the stop words of DiaMED are removed, the question and the five answers of FrenchMedMCQA are joined, and so on. A task that reads several texts is given them in their order, which the command says when their number is wrong: two sentences for CLISTER, a question and its five answers for FrenchMedMCQA.
 - **A sentence, a file, or annotated data**: texts on the command line, or typed when none is given; `--input` for the examples of a file; `--evaluate` for annotated examples, which are scored with the metrics of the task.
 
-The formats of the files, what is written and what is kept with a model are described in the [main README](../README.md#using-a-trained-model). The scores are the ones of [metrics.md](./metrics.md): `python -m drbenchmark.metrics.cli` computes them without a model, from two files.
+The scores are the ones of [metrics.md](./metrics.md): `python -m drbenchmark.metrics.cli` computes them without a model, from two files.
+
+## What is shown
+
+A sentence with the labels of its words, `word/LABEL`, or `[several words]/LABEL` for an entity of several words; the name of a class; the names of the labels of a multi-label task; a similarity score; the letters of the answers of FrenchMedMCQA. For instance, the same sentence for `cas-pos` and for `quaero-ner_medline`, by two models fine-tuned from `Dr-BERT/DrBERT-7GB`:
+
+```plain
+Une/DET:ART femme/NOM de/PRP 44/NUM ans/NOM était/VER:impf hospitalisée/VER:pper pour/PRP une/DET:ART toux/NOM sèche/ADJ ./SENT
+Une [femme de 44 ans]/LIVB était hospitalisée pour une [toux sèche]/DISO .
+```
+
+**Words**: for the tasks that read the words of a sentence, the sentence is split as most datasets of the benchmark are: the punctuation is apart, and `l'examen` gives `l'` and `examen`. With `--words`, the sentence is only split at its spaces: its words are given as they are.
+
+## Files
+
+`--input` reads the examples to predict and `--evaluate` annotated examples, in one of these forms (`--format` says which one when the name of the file does not):
+
+| Form                              | Tasks                                 | Content                                                                                                                                       |
+|:----------------------------------|:--------------------------------------|:----------------------------------------------------------------------------------------------------------------------------------------------|
+| Text file                         | all, without annotation               | One example per line. A tabulation between the texts of a task that reads several                                                             |
+| CoNLL file (`.conll`)             | the ones that label words (POS, NER)  | One word per line, an empty line after each sentence. With `--evaluate`, the label of a word at the end of its line                           |
+| CSV or TSV file (`.csv`, `.tsv`)  | the other ones                        | A first line that names the columns: the ones of the dataset of the task. With `--evaluate`, the column of the answer: the name of the class, the names of the labels separated by `\|`, the score, or the letters of the right answers |
+| Directory                         | all                                   | A corpus that is saved, `corpora/<corpus>/<subset>/`, or a dataset saved by `datasets` (`save_to_disk`), with the columns of the dataset of the task. `--split` chooses its split (`test` by default) |
+
+The predictions of `--input` are written on the standard output, or in the file of `--output`: in the CoNLL format for the tasks that label words (the word, then its label), in CSV for the other ones (the columns that were read, then `prediction`). `--evaluate` prints the scores of the task: the ones a run computes on its test set, for the whole corpus then for each class. With `--output`, it also writes its predictions, next to what was expected.
+
+**Predictions of another system**: `python -m drbenchmark.metrics.cli --task cas-pos --predictions predicted.conll --references annotated.conll` scores predictions that are in a file with the scores of a task, without any model: the two files are the ones that `--evaluate` reads and that `--output` writes. The scores of each kind of task, the ones of the table of the benchmark and the one that chooses the checkpoint of a run are in [drbenchmark/metrics/registry.py](../drbenchmark/metrics/registry.py).
+
+## The models that are kept
+
+A model of the size of BERT base takes about 440 MB, and every run that fine-tunes an encoder keeps one.
+
+- `--keep_model false`, given to the command that trains or to a launcher, does not keep the model of a run: only its results stay. It is the same run, with the same name: to get its model later, remove its results file and run it again.
+- `python -m drbenchmark.model.cli remove --fine-tuned` lists the kept models that are not taken to predict (for each task and each fine-tuned model, all but the one of the best run), and removes them with `--yes`. `python -m drbenchmark.model.cli list --fine-tuned` shows every kept model, with its size.
+
+**What is kept with a model**: the names of its classes, in its `config.json`, a description for programs, `drbenchmark.json` (task, model that was fine-tuned, seed, hyper-parameters, scores, script that builds what the model reads), and the same as a model card, `README.md`. The directory is enough to predict (`--model-dir`), and can be published on the HuggingFace Hub as it is: `python -m drbenchmark.model.cli publish --task <task> --model <model> --repository <your name>/<name of the model>` shows what it would send, and sends it with `--yes`. Outside this repository a model is given the text as it is typed, without what the script of its task does to it (the stop words that DiaMED removes, the texts that other tasks join): `drbenchmark.predict` is what gives a model what it was trained on.
+
+**Models kept before the command that predicts existed**: the ones of the tasks that label words, of the similarity tasks and of `frenchmedmcqa-mcqa` predict as the recent ones. The classification models were saved without the names of their classes: a class is shown as `LABEL_<number>`. A directory given with `--model-dir` needs its task (`--task`).
 
 ## In Python
 
@@ -30,6 +67,6 @@ model.predict([example])
 print(predict.list_runs())
 ```
 
-The notebook [notebooks/predict_demo.ipynb](../notebooks/predict_demo.ipynb) highlights the entities of a sentence that is typed.
+The notebook [notebooks/predict_demo.ipynb](../notebooks/predict_demo.ipynb) highlights the entities of a sentence that is typed (`pip install notebook`).
 
 The modules are in [drbenchmark/predict/](../drbenchmark/predict/): `cli` (the command), `predictor` (the runs that kept a model, and a model that is loaded with its task), `files` (the examples that are read and the predictions that are written) and `display` (a prediction as it is shown).

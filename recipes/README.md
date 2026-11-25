@@ -83,7 +83,7 @@ The other arguments override the values of the YAML file: they follow the model 
 
 Each run writes its metrics, its hyper-parameters, its predictions on the test set and the versions that computed it (Python, the libraries and the commit of the repository) in `runs/<task>/DrBenchmark-<task>-<hash>.json`, and saves its best model in `models/fine_tuned/<task>/DrBenchmark-<task>-<hash>/`. The hash is the one of what the run computes: its task, its model, its seed and its hyper-parameters. Neither where its files are nor the offline mode are part of it: a run has the same name on every machine, with or without the network. With `--seed`, a run whose results exist is not computed again; without it, a seed that was not used yet is drawn.
 
-The best model is saved with the names of its classes, with a description (`drbenchmark.json`) and with a model card (`README.md`): `python -m drbenchmark.predict.cli` predicts with it on other data (see [Using a trained model](../README.md#using-a-trained-model)). `--keep_model false` does not keep it: the run is the same one, with the same name and the same results.
+The best model is saved with the names of its classes, with a description (`drbenchmark.json`) and with a model card (`README.md`): `python -m drbenchmark.predict.cli` predicts with it on other data (see [docs/predict.md](../docs/predict.md)). `--keep_model false` does not keep it: the run is the same one, with the same name and the same results.
 
 ## The script of a task
 

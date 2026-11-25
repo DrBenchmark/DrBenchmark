@@ -1,14 +1,19 @@
 <p align="center">
-  <img src="./assets/logo.svg" alt="drawing" width="250"/>
+  <img src="./assets/logo.svg" alt="DrBenchmark" width="250"/>
 </p>
 
 # DrBenchmark: A Large Language Understanding Evaluation Benchmark for French Biomedical Domain
 
-## Abstract
+DrBenchmark is a benchmark of language understanding for the French biomedical domain, and the toolkit that runs it. It has 34 tasks, built on 19 corpora: part-of-speech tagging, named-entity recognition, classification, multiple-choice question answering and semantic textual similarity. Two kinds of models are evaluated on them, on the same test sets and with the same scores:
 
-The biomedical domain has sparked a significant interest in the field of Natural Language Processing (NLP), which has seen substantial advancements with pre-trained language models (PLMs). However, comparing these models has proven challenging due to variations in evaluation protocols across different models. A fair solution is to aggregate diverse downstream tasks into a benchmark, allowing for the assessment of intrinsic PLMs qualities from various perspectives. Although still limited to few languages, this initiative has been undertaken in the biomedical field, notably English and Chinese. This limitation hampers the evaluation of the latest French biomedical models, as they are either assessed on a minimal number of tasks with non-standardized protocols or evaluated using general downstream tasks. To bridge this research gap and account for the unique sensitivities of French, we present the first-ever publicly available French biomedical language understanding benchmark called DrBenchmark. It encompasses 20 diversified tasks, including named-entity recognition, part-of-speech tagging, question-answering, semantic textual similarity, and classification. We evaluate 8 state-of-the-art pre-trained masked language models (MLMs) on general and biomedical-specific data, as well as English specific MLMs to assess their cross-lingual capabilities. Our experiments reveal that no single model excels across all tasks, while generalist models are sometimes still competitive.
+- **encoders**, as CamemBERT, DrBERT or ModernBERT, which are fine-tuned for each task;
+- **decoders**, the large language models, which are asked a prompt for each example: as they are, after a few examples, or once they are trained to write the answers (full fine-tuning, LoRA, QLoRA, DoRA).
 
-## Running the benchmark
+Each run writes its scores, its predictions and what it was computed with, and the tools turn the runs into the tables of the benchmark. The benchmark was first published at LREC-COLING 2024, with 20 tasks and 8 masked language models, pre-trained on general or on biomedical data, with English models among them to assess what they transfer to French: no single model excelled across all the tasks, and the generalist models were sometimes still competitive. See [the paper](https://hal.science/hal-04470938) and [how to cite it](#citing-drbenchmark).
+
+**Contents**: [Quick start](#quick-start) · [Running the benchmark](#running-the-benchmark) · [Encoders and decoders](#encoders-and-decoders) · [Scores and tables](#scores-and-tables) · [Using a trained model](#using-a-trained-model) · [Evaluate other models](#evaluate-other-models) · [Add a task](#add-a-task) · [Tasks](#tasks) · [Datasets](#datasets) · [Documentation](#documentation) · [Tests](#tests) · [Citing DrBenchmark](#citing-drbenchmark)
+
+## Quick start
 
 ```bash
 git clone https://github.com/DrBenchmark/DrBenchmark
@@ -16,37 +21,63 @@ cd DrBenchmark
 conda create -n DrBenchmark python pip
 conda activate DrBenchmark
 pip install -r requirements.txt
-# if a GLIBC/CMake error occurs try `pip install -r requirements.txt "pyarrow<20" "safetensors<0.7"`
+```
 
-# Run the benchmark for a specific task and model
-python -m drbenchmark.train.cli --tasks frenchmedmcqa-mcqa --models Dr-BERT/DrBERT-7GB --nb-run 1
-# or to run all tasks for all models in ./models.yaml
+```bash
+# One task and one model: the corpus and the model are downloaded from the HuggingFace Hub
+python -m drbenchmark.train.cli --tasks frenchmedmcqa-mcqa --models Dr-BERT/DrBERT-7GB --offline false
+# Every task, for every model of models.yaml, with four seeds
 python -m drbenchmark.train.cli --tasks all --nb-run 4
+# The scores of the runs, averaged, and the table of the benchmark
+python -m drbenchmark.tools.cli report
 ```
 
 **New to the benchmark?** [docs/tutorial.md](./docs/tutorial.md) goes through one task step by step, with what each command prints: it trains a model, collects the scores of its runs and tests the model on a sentence.
 
-**Note**: With conda, `conda env create -f environment.yml` creates the `DrBenchmark` environment and installs the dependencies of `requirements.txt` in it: it does what the two commands above do.
+About the installation:
 
-**Note**: The access to **DEFT-2019** data is restricted. Once data is acquired, `python -m drbenchmark.corpus.cli prepare DEFT2019 --from <directory of its files>` saves the corpus where the runs read it (see [its README](./recipes/deft2019/README.md) for the expected layout).
+- **With conda**, `conda env create -f environment.yml` creates the `DrBenchmark` environment and installs the dependencies of `requirements.txt` in it: it does what the two commands above do.
+- **The versions**: `requirements.txt` bounds each dependency below the next major release after the one the tests were run with, and the tests are also run with the lowest versions that it allows. `pip install -r requirements.txt -c constraints.txt` installs exactly the versions of a tested environment (Python >= 3.12 is needed). If a GLIBC or CMake error occurs, try `pip install -r requirements.txt "pyarrow<20" "safetensors<0.7"`.
+- **The commands** of the package `drbenchmark` are run with `python -m`, from the root of the repository. Once the package is installed (`pip install -e .`), they can be run from any directory: they find the files of the repository from the location of the package, and a relative path that is given to them, as the one of a local model, is relative to the current directory.
+- **The Python that runs them** is the one of the environment that has the libraries. In a terminal where it is not activated, a command says which library is not installed, and for which Python: activate the environment and run it again.
+- **Bash** is only needed by the launchers of the recipes (`run*.sh`) and by the jobs for SLURM. The benchmark has not been tested on Windows.
 
-**Note**: `offline` is set to `True` by default in `./config.yaml`: nothing is downloaded, and the corpora and the models have to be saved first, with `python -m drbenchmark.corpus.cli download` and `python -m drbenchmark.model.cli download`, in `corpora/` and `models/pretrained/`. The second one saves the models of `models.yaml`, or the ones that are given, e.g. `python -m drbenchmark.model.cli download Dr-BERT/DrBERT-7GB`. This is the mode to use on an **offline machine / cluster**. With `offline` set to `False` in `./config.yaml`, or `--offline false` given to the command that trains, a corpus that is not saved yet is downloaded from the HuggingFace Hub and saved, and a model that has no copy is read from the Hub. A run is the same one in both modes: it has the same name, and is not computed twice.
+## Running the benchmark
 
-**Note**: `requirements.txt` bounds each dependency below the next major release after the one the tests were run with, and the tests are also run with the lowest versions it allows. To install exactly the versions of a tested environment, which are listed in `constraints.txt`, use `pip install -r requirements.txt -c constraints.txt` (Python >= 3.12 is needed).
+A run is a task, a model and a seed. `python -m drbenchmark.train.cli` starts the script of the task for each run, and each run writes its results in `runs/<task>/`.
 
-**Note**: The commands of the package `drbenchmark` are run with `python -m`, from the root of the repository. Once the package is installed (`pip install -e .`, from the root of the repository), they can be run from any directory: they find the files of the repository from the location of the package. A relative path given on their command line, such as the one of a local model, is relative to the current directory. The launchers of the recipes find their files from their own location.
+```bash
+# Two tasks, two models of models.yaml by their short names, four runs of each
+python -m drbenchmark.train.cli --tasks cas-pos quaero-ner_medline --models DrBERT-FS CamemBERT --nb-run 4
+# The options of the recipes are given to every run
+python -m drbenchmark.train.cli --tasks cas-pos --epochs 1 --train_ratio 0.25
+```
 
-**Note**: The commands are run by the Python of the environment that has the libraries of `requirements.txt`. In a terminal where this environment is not activated, `python` is another one: a command then says which library is not installed, and for which Python. Activate the environment (`conda activate DrBenchmark`) and run the command again.
+| Option                               | What it gives                                                                                              |
+|:-------------------------------------|:-----------------------------------------------------------------------------------------------------------|
+| `--tasks`                            | Names of tasks, or `all`: `--help` lists them, and [recipes/README.md](./recipes/README.md) describes them |
+| `--models`                           | Short names of `models.yaml`, names on the HuggingFace Hub or directories (default: the models of `models.yaml`) |
+| `--nb-run`, `--seed`                 | The number of runs of each task for each model, and the seed of the first one: 0, then 1, and so on        |
+| `--epochs`, `--learning_rate`, ...   | The options of the recipes, which take the place of the values of the YAML file of a task and of `config.yaml` |
+| `--devices`, `--strategy`, `--slurm` | What the runs are computed on: see [below](#what-the-runs-are-computed-on)                                 |
 
-**Note**: `python -m drbenchmark.train.cli` starts the Python script of each task itself, with the Python that runs it: it needs neither bash nor the launchers of the recipes (`run*.sh`), which are shortcuts for a shell. Bash is only needed by these launchers and by the jobs for SLURM. The benchmark has not been tested on Windows.
+- **A run that is computed is not computed again.** Its results are looked for in `runs/<task>/` before anything is loaded: the same command resumes a benchmark that was interrupted, and `--nb-run 4` after `--nb-run 2` only computes the two runs that are missing. The last message of the command says how many runs were computed, were already computed and failed. A launcher of a recipe that is given no seed draws one: the command does not take such a run for one of its own.
+- **A run is named after what it computes**: its task, its model, its seed and its hyper-parameters. A run with other hyper-parameters is another run, with its own results. `--offline`, `--keep_model` and `--devices` do not make another run: they say whether the network is used, what is kept and what the run is computed on.
+- **What a run shows**: the files that its values come from, then every parameter that it has, with the ones that nothing gave to it (its method, its device, what it keeps), one line for each epoch, and the scores of its test set. [docs/train.md](./docs/train.md) shows these lines.
+- **The model of a run** is the one of the epoch whose score on the validation set is the best: the highest F1 or accuracy, the lowest RMSE for the two similarity tasks, and the lowest loss for a decoder that is trained. Every corpus has a validation set: a corpus without one is refused when it is saved. The two similarity tasks kept the epoch of the highest RMSE in the first version of the benchmark, and the numbers of the paper for them are the ones of such models: [docs/train.md](./docs/train.md) says what a run does now, and what becomes of the runs of before.
+- **What an encoder reads of a text** is its first 512 sub-word tokens, whatever the model: `max_position_embeddings` of `config.yaml`, the value of the paper. A model that reads more, as ModernBERT (8,192 tokens), is given longer texts with `--max_position_embeddings 8192`: it is another run, which needs more memory. This number is not checked against what a model reads: CamemBERT and BERT read 512 tokens, and fail on a longer text.
 
-**Note**: The command gives each run its seed: 0 for the first run of a task for a model, 1 for the second one, and so on (`--seed` gives another seed to the first run). A run whose results already are in `runs/<task>/` is not computed again: the same command resumes a benchmark that was interrupted, and `--nb-run 4` after `--nb-run 2` only computes the two runs that are missing. Such a run is skipped at once: its script stops before it loads the libraries that train. Its last message says how many runs were computed, were already computed and failed. A launcher that is not given a seed draws one: the command does not take such a run for one of its own.
+### Without network access
 
-**Note**: The command accepts the options of the recipes and gives them to every run, e.g. `python -m drbenchmark.train.cli --tasks cas-pos --offline false --epochs 1 --train_ratio 0.25`. They are listed by `python -m drbenchmark.train.cli --help`. A run with other hyper-parameters is another run, with its own results. `--offline` and `--keep_model` do not make another run: they say whether the network is used and what is kept, not what is computed.
+`offline` is `True` by default in `config.yaml`: nothing is downloaded, and the corpora and the models have to be saved first, in `corpora/` and `models/pretrained/`. This is the mode of a machine or a cluster without network access.
 
-The tasks, their names and the way to run each of them separately are described in [recipes/README.md](./recipes/README.md).
+```bash
+python -m drbenchmark.corpus.cli download                      # the corpora of the benchmark
+python -m drbenchmark.model.cli download                       # the models of models.yaml
+python -m drbenchmark.model.cli download Dr-BERT/DrBERT-7GB    # or some of them
+```
 
-More information on managing environments with Anaconda can be found in [the conda cheat sheet](https://docs.conda.io/projects/conda/en/4.6.0/_downloads/52a95608c49671267e40c689e0bc00ca/conda-cheatsheet.pdf).
+With `offline: False` in `config.yaml`, or `--offline false` given to the command that trains, a corpus that is not saved yet is downloaded from the HuggingFace Hub and saved, and a model that has no copy is read from the Hub. A run is the same one in both modes: it has the same name, and is not computed twice. The access to **DEFT-2019** is restricted: once its data is acquired, `python -m drbenchmark.corpus.cli prepare DEFT2019 --from <directory of its files>` saves the corpus where the runs read it (see [its README](./recipes/deft2019/README.md)).
 
 ### What the runs are computed on
 
@@ -59,8 +90,8 @@ More information on managing environments with Anaconda can be found in [the con
 | `--slurm <profile>`             | Nothing is computed: a job array for SLURM is written, with one job for each run that is not computed yet             |
 
 - **One GPU for a run, unless it is asked otherwise.** Without this, a machine with several GPUs gives all of them to a run, and each of them reads a batch: the run does not train with the batch size of its task any more.
-- **A shared training keeps the batch size of the task.** With `--strategy ddp`, N processes train a run together, and each of them reads `batch_size / N` examples: the weights are updated as often as on one GPU. The processes only train: the run then evaluates the model that they kept on the test set and writes its results, alone. The training of a decoder is shared in the same way (`full_finetuning`, `lora`, `dora`). `DRBENCHMARK_DISTRIBUTED_ON_CPU=1`, in the environment, makes the processes share the CPU, to try it on a machine without GPUs.
-- **A run is the same one on every machine**: what it is computed on is not part of its name. Its results say what it was trained on (`hardware`: the device, its GPUs and the number of processes), and `collect-and-average-scores` says when the runs that it averages were not trained on the same hardware.
+- **A shared training keeps the batch size of the task.** With `--strategy ddp`, N processes train a run together, and each of them reads `batch_size / N` examples: the weights are updated as often as on one GPU. The run then evaluates the model that they trained on the test set and writes its results, alone. The training of a decoder is shared in the same way (`full_finetuning`, `lora`, `dora`).
+- **A run is the same one on every machine**: what it is computed on is not part of its name. Its results say what it was trained on, and the tools say when the runs that they average were not trained on the same hardware.
 
 ### Running with SLURM
 
@@ -71,35 +102,99 @@ python -m drbenchmark.train.cli --tasks all --nb-run 4 --slurm default > jobs.sh
 python -m drbenchmark.train.cli --tasks all --nb-run 4 --slurm default --submit
 ```
 
-- A job is the command for one run, `python -m drbenchmark.train.cli --tasks <task> --models <model> --nb-run 1 --seed <seed>`, with the options of the recipes that were given. It goes to the repository first: the job array can be submitted from any directory, and SLURM writes the logs of the jobs in `logs/`.
+- A job is the command for one run, with the options that were given. It goes to the repository first: the job array can be submitted from any directory, and SLURM writes the logs of the jobs in `logs/`.
 - As a run whose results exist has no job, the same command, once the jobs are done, only writes the jobs of the runs that failed or were not done.
-- A profile is a YAML file of [slurm/](./slurm/), named after its cluster: what each job asks SLURM for (`options`, the `#SBATCH` lines), how many jobs run at the same time (`max_running_jobs`), and what a job runs before the command (`setup`: the modules to load, the environment to activate). Copy [slurm/default.yaml](./slurm/default.yaml) to make the one of your cluster.
+- A profile is a YAML file of [slurm/](./slurm/), named after its cluster: what each job asks SLURM for, how many jobs run at the same time, and what a job runs before the command (the modules to load, the environment to activate). Copy [slurm/default.yaml](./slurm/default.yaml) to make the one of your cluster.
 - With `--devices N --strategy ddp`, each job trains its run on N GPUs: the profile has to ask for them (`gpus-per-node: N`).
 
-### Running with SLURM on Jean-Zay
+On **Jean-Zay**: find your account identifier with the command `idr_compuse`, replace `<ACCOUNT>` by it in [slurm/jean-zay.yaml](./slurm/jean-zay.yaml), then run `python -m drbenchmark.train.cli --tasks all --nb-run 4 --slurm jean-zay --submit`.
 
-1. Find your account identifier with `idr_compuse` command
-2. Edit [slurm/jean-zay.yaml](./slurm/jean-zay.yaml) to replace `<ACCOUNT>` by your account identifier
-3. Run `python -m drbenchmark.train.cli --tasks all --nb-run 4 --slurm jean-zay --submit`
+## Encoders and decoders
 
-### Documentation
+`models.yaml` has a part for each kind of model, and a run does with its model what its method says:
 
-[docs/](./docs/README.md) has a page for each part of the toolkit: the [corpora](./docs/corpus.md), the [models](./docs/model.md), the [tasks](./docs/task.md), the [training](./docs/train.md), the [predictions](./docs/predict.md), the [metrics](./docs/metrics.md) and the [tools](./docs/tools.md). [docs/decoders.md](./docs/decoders.md) is for the models that generate a text, as the large language models: a run asks one the prompt of its task for each example, as it is, after a few examples, or once it is trained to write the answers of the training set (LoRA). Every task of the benchmark has a prompt. [docs/migration.md](./docs/migration.md) is for a repository that was used before the package `drbenchmark`: it says where everything went, and how to keep the runs that were computed.
+| Model   | Method                  | What the run does                                                                                                 |
+|:--------|:------------------------|:------------------------------------------------------------------------------------------------------------------|
+| Encoder | `full_finetuning`       | A head is added to the model for the task, and all its weights are fine-tuned                                     |
+| Decoder | `zero_shot`             | The model is asked the prompt of the task for each example, and its answer is read                                |
+| Decoder | `one_shot`, `few_shot`  | The same, after examples of the training set with their answers (`--shots`)                                       |
+| Decoder | `full_finetuning`       | All the weights of the model are trained to write the answers of the training set                                 |
+| Decoder | `lora`, `qlora`, `dora` | Small matrices that are added to its layers are trained: on its weights, on weights of 4 bits, or with magnitudes |
 
-The benchmark is also used from Python ([docs/api.md](./docs/api.md)):
-
-```python
-from drbenchmark import train, predict, load_corpus
-
-run = train("cas-pos", "DrBERT-FS", epochs=2)
-predict("cas-pos", "DrBERT-FS", ["Le patient présente une toux sèche."])
-corpus = load_corpus("CAS", "pos")
+```bash
+# A model that models.yaml does not have: the run says that it is a decoder. It is asked as it is
+python -m drbenchmark.train.cli --tasks frenchmedmcqa-mcqa --models mistralai/Mistral-7B-Instruct-v0.3 --architecture decoder
+# Five examples of the training set before each question, drawn with each of four seeds
+python -m drbenchmark.train.cli --tasks frenchmedmcqa-mcqa --models mistralai/Mistral-7B-Instruct-v0.3 --architecture decoder --shots 5 --nb-run 4
+# The model is first trained to write the answers of the training set, with LoRA
+python -m drbenchmark.train.cli --tasks frenchmedmcqa-mcqa --models mistralai/Mistral-7B-Instruct-v0.3 --architecture decoder --method lora
 ```
+
+- **The prompts** of a task are in a file of its recipe, `recipes/<recipe>/prompts/<task>.yaml`: every task of the benchmark has one, and `--prompt` chooses another prompt of the file.
+- **The answers** are read as the predictions of the task: letters for a question, the name of a class, a score, a label for each word. An answer that cannot be read is a wrong prediction, and the run says how many there are.
+- **A run of a decoder keeps no model**, and the command that predicts takes the model of a run that fine-tuned an encoder.
+- `lora`, `qlora` and `dora` need the library `peft`, which `requirements.txt` has, and `qlora` also needs `bitsandbytes` and a GPU of NVIDIA.
+
+[docs/decoders.md](./docs/decoders.md) has the methods, the prompts, how an answer is read and what each method costs.
+
+## Scores and tables
+
+```bash
+# The scores of every run, their averages, the runs that are missing, and the table of the benchmark
+python -m drbenchmark.tools.cli report
+# Step by step: the scores and their averages, then the LaTeX table with the standard deviations
+python -m drbenchmark.tools.cli collect-and-average-scores
+python -m drbenchmark.tools.cli build-latex-table-of-scores --std
+# What a run got wrong on its test set
+python -m drbenchmark.tools.cli show-prediction-errors --task cas-pos --model Dr-BERT/DrBERT-7GB
+```
+
+| Kind of task                              | Scores                              |
+|:------------------------------------------|:------------------------------------|
+| POS tagging, named-entity recognition     | `overall_f1`, `overall_accuracy`    |
+| Classification (multi-class, multi-label) | `macro_f1`, `weighted_f1`           |
+| Multiple-choice question answering        | `hamming_score`, `exact_match`      |
+| Semantic textual similarity               | `edrm`, `spearman_correlation_coef` |
+
+- **The scores are written in `reports/`**: the ones of each run, their averages and their standard deviations, then the tables. The runs of an encoder are gathered under the name of their model, and the ones of a decoder under its name and what they did with it: `model [zero_shot]`, `model [few_shot 5]`, `model [lora]`.
+- **The runs that are averaged were trained in the same way.** When the runs of a task for a model do not share their hyper-parameters, their corpus or the revision of their model, nothing is written, and the tool lists what differs.
+- **The predictions of another system** are scored with the scores of a task, without any model: `python -m drbenchmark.metrics.cli --task cas-pos --predictions predicted.conll --references annotated.conll`.
+
+[docs/tools.md](./docs/tools.md) describes the tools, and [docs/metrics.md](./docs/metrics.md) the scores of each kind of task.
+
+## Using a trained model
+
+Each run that fine-tunes an encoder keeps its best model in `models/fine_tuned/<task>/`. `python -m drbenchmark.predict.cli` predicts with it on your own data: a sentence, a file or an annotated corpus.
+
+```bash
+# The runs, their scores and the models that they kept
+python -m drbenchmark.predict.cli --list
+# The labels of the words of a sentence
+python -m drbenchmark.predict.cli --task cas-pos --model Dr-BERT/DrBERT-7GB "Le patient présente une toux sèche."
+# The sentences of a file, one per line
+python -m drbenchmark.predict.cli --task cas-pos --model Dr-BERT/DrBERT-7GB --input sentences.txt --output labels.conll
+# An annotated corpus: the scores of the task, as a run computes them on its test set
+python -m drbenchmark.predict.cli --task cas-pos --model Dr-BERT/DrBERT-7GB --evaluate corpus.conll
+```
+
+The same sentence for `cas-pos` and for `quaero-ner_medline`, by two models fine-tuned from `Dr-BERT/DrBERT-7GB`:
+
+```plain
+Une/DET:ART femme/NOM de/PRP 44/NUM ans/NOM était/VER:impf hospitalisée/VER:pper pour/PRP une/DET:ART toux/NOM sèche/ADJ ./SENT
+Une [femme de 44 ans]/LIVB était hospitalisée pour une [toux sèche]/DISO .
+```
+
+- **Which model**: `--task` is the name of a task and `--model` the model that was fine-tuned. When several runs kept their model, the one with the best score on the validation set is taken, and `--seed` takes another one. `--model-dir` gives the directory of a kept model instead, wherever it is.
+- **What the model reads** is built by the script of the task, by the code that built it when the model was trained.
+- **A kept model takes about 440 MB** for a model of the size of BERT base. `--keep_model false` does not keep the model of a run, and `python -m drbenchmark.model.cli remove --fine-tuned` removes the models that are not taken to predict.
+- **A kept model can be published** on the HuggingFace Hub as it is, with the names of its classes, a description and a model card: `python -m drbenchmark.model.cli publish`.
+
+[docs/predict.md](./docs/predict.md) has the forms of the files that are read and written, what is kept with a model, and the same in Python and in a notebook.
 
 ## Evaluate other models
 
 1. Open the `./models.yaml` file.
-2. Add a line for each model you wish to evaluate, in the part of its architecture: a short name, then the name of its repository on the HuggingFace Hub, or the path of its directory (_prefer absolute file path_). The file has a part for the encoders, `encoders:`, which are BERT and the models that were built after it, and a part for the decoders, `decoders:`, which are the models that generate a text: a run fine-tunes an encoder, and asks a decoder the prompt of its task, with or without a training ([docs/decoders.md](./docs/decoders.md)). The lines that start with `#` are ignored.
+2. Add a line for each model you wish to evaluate, in the part of its architecture: a short name, then the name of its repository on the HuggingFace Hub, or the path of its directory (_prefer absolute file path_). The file has a part for the encoders, `encoders:`, and a part for the decoders, `decoders:`. The lines that start with `#` are ignored.
 
 For example, we chose the following models for the DrBenchmark paper:
 
@@ -115,69 +210,15 @@ encoders:
   CamemBERT-BIO: almanach/camembert-bio-base
 ```
 
-`models.yaml` also has sixteen models that were added since the paper, as ModernBERT, EuroBERT and French or biomedical models that were built from them: [docs/model.md](./docs/model.md#the-models-of-the-file) lists them, with what they need.
+`models.yaml` also has sixteen encoders that were added since the paper, as ModernBERT, EuroBERT and French or biomedical models that were built from them: [docs/model.md](./docs/model.md#the-models-of-the-file) lists them, with what they need.
 
-The short name of a model is its name in the tables and the figures. It also names the model on a command line, whatever its case: `--models drbert-fs` is `--models Dr-BERT/DrBERT-7GB`. The results of a run have the name of its model, not its short name: renaming a model in the file renames no run.
-
-`python -m drbenchmark.model.cli` manages the models: `list` shows the ones of the file and the copies that are saved, `download` saves copies for a machine without network access, which are the files that the HuggingFace Hub has for a model at one commit, `info`, `verify` and `remove` print, check and remove a copy. It also manages the models that the runs kept (`list --fine-tuned`, `remove --fine-tuned`), and sends one to the HuggingFace Hub (`publish`).
+- **The short name** of a model is its name in the tables and the figures. It also names the model on a command line, whatever its case: `--models drbert-fs` is `--models Dr-BERT/DrBERT-7GB`. The results of a run have the name of its model, not its short name: renaming a model in the file renames no run.
+- **A model that the file does not have** is given by its name on the Hub or by the path of its directory, and is an encoder unless the run says otherwise (`--architecture decoder`).
+- **`python -m drbenchmark.model.cli`** manages the models: `list` shows the ones of the file and the copies that are saved, `download` saves copies for a machine without network access, and `info`, `verify` and `remove` print, check and remove a copy.
 
 ## Add a task
 
-A task is a Python script and a YAML file in a recipe, with a line in the table of the tasks, `drbenchmark/task/registry.py`. [docs/adding_a_task.md](./docs/adding_a_task.md) is a guide to add one, from the template recipe [recipes/template/](./recipes/template/): its data, its script, its tests and its place in the tables.
-
-## Using a trained model
-
-Each run keeps its best model in `models/fine_tuned/<task>/`. `python -m drbenchmark.predict.cli` predicts with it on your own data: a sentence, a file or an annotated corpus.
-
-```bash
-# The runs, their scores and the models that they kept
-python -m drbenchmark.predict.cli --list
-# The labels of the words of a sentence
-python -m drbenchmark.predict.cli --task cas-pos --model Dr-BERT/DrBERT-7GB "Le patient présente une toux sèche."
-# Without a sentence, they are asked for until an empty line
-python -m drbenchmark.predict.cli --task cas-pos --model Dr-BERT/DrBERT-7GB
-# The sentences of a file, one per line
-python -m drbenchmark.predict.cli --task cas-pos --model Dr-BERT/DrBERT-7GB --input sentences.txt --output labels.conll
-# An annotated corpus: the scores of the task, as a run computes them on its test set
-python -m drbenchmark.predict.cli --task cas-pos --model Dr-BERT/DrBERT-7GB --evaluate corpus.conll
-```
-
-**Which model**: `--task` is a name of `python -m drbenchmark.train.cli --help` and `--model` the model that was fine-tuned, as it was given to train it. When several runs kept their model, the one with the best score on the validation set is taken (`--seed` takes another one); the runs on a part of the training set (`--train_ratio`) are not taken, nor the ones that were given a number of examples (`--max_train_samples`, `--max_val_samples`, `--max_test_samples`). `python -m drbenchmark.predict.cli --list` shows, for each run, its score on the validation set, its scores on the test set, whether its model is there and which one is taken. `--model-dir` gives the directory of a kept model instead, wherever it is.
-
-**What the model reads** is built by the script of the task, by the code that built it when the model was trained: the stop words of DiaMED are removed, the question and the five answers of FrenchMedMCQA are joined, and so on. A task that reads several texts is given them in their order, which the command says when their number is wrong: two sentences for CLISTER, a question and its five answers for FrenchMedMCQA.
-
-**What is shown**: a sentence with the labels of its words, `word/LABEL`, or `[several words]/LABEL` for an entity of several words; the name of a class; the names of the labels of a multi-label task; a similarity score; the letters of the answers of FrenchMedMCQA. For instance, the same sentence for `cas-pos` and for `quaero-ner_medline`, by two models fine-tuned from `Dr-BERT/DrBERT-7GB`:
-
-```plain
-Une/DET:ART femme/NOM de/PRP 44/NUM ans/NOM était/VER:impf hospitalisée/VER:pper pour/PRP une/DET:ART toux/NOM sèche/ADJ ./SENT
-Une [femme de 44 ans]/LIVB était hospitalisée pour une [toux sèche]/DISO .
-```
-
-**Words**: for the tasks that read the words of a sentence, the sentence is split as most datasets of the benchmark are: the punctuation is apart, and `l'examen` gives `l'` and `examen`. With `--words`, the sentence is only split at its spaces: its words are given as they are.
-
-**Files**: `--input` reads the examples to predict and `--evaluate` annotated examples, in one of these forms (`--format` says which one when the name of the file does not):
-
-| Form                              | Tasks                                 | Content                                                                                                                                       |
-|:----------------------------------|:--------------------------------------|:----------------------------------------------------------------------------------------------------------------------------------------------|
-| Text file                         | all, without annotation               | One example per line. A tabulation between the texts of a task that reads several                                                             |
-| CoNLL file (`.conll`)             | the ones that label words (POS, NER)  | One word per line, an empty line after each sentence. With `--evaluate`, the label of a word at the end of its line                           |
-| CSV or TSV file (`.csv`, `.tsv`)  | the other ones                        | A first line that names the columns: the ones of the dataset of the task. With `--evaluate`, the column of the answer: the name of the class, the names of the labels separated by `\|`, the score, or the letters of the right answers |
-| Directory                         | all                                   | A corpus that is saved, `corpora/<corpus>/<subset>/`, or a dataset saved by `datasets` (`save_to_disk`), with the columns of the dataset of the task. `--split` chooses its split (`test` by default) |
-
-The predictions of `--input` are written on the standard output, or in the file of `--output`: in the CoNLL format for the tasks that label words (the word, then its label), in CSV for the other ones (the columns that were read, then `prediction`). `--evaluate` prints the scores of the task: the ones a run computes on its test set, for the whole corpus then for each class. With `--output`, it also writes its predictions, next to what was expected.
-
-**Predictions of another system**: `python -m drbenchmark.metrics.cli --task cas-pos --predictions predicted.conll --references annotated.conll` scores predictions that are in a file with the scores of a task, without any model: the two files are the ones that `--evaluate` reads and that `--output` writes. The scores of each kind of task, the ones of the table of the benchmark and the one that chooses the checkpoint of a run are in [drbenchmark/metrics/registry.py](./drbenchmark/metrics/registry.py).
-
-**Which models are kept**: a model of the size of BERT base takes about 440 MB, and every run keeps one.
-
-- `--keep_model false`, given to the command that trains or to a launcher, does not keep the model of a run: only its results stay. It is the same run, with the same name: to get its model later, remove its results file and run it again.
-- `python -m drbenchmark.model.cli remove --fine-tuned` lists the kept models that are not taken to predict (for each task and each fine-tuned model, all but the one of the best run), and removes them with `--yes`. `python -m drbenchmark.model.cli list --fine-tuned` shows every kept model, with its size.
-
-**What is kept with a model**: the names of its classes, in its `config.json`, a description for programs, `drbenchmark.json` (task, model that was fine-tuned, seed, hyper-parameters, scores, script that builds what the model reads), and the same as a model card, `README.md`. The directory is enough to predict (`--model-dir`), and can be published on the HuggingFace Hub as it is: `python -m drbenchmark.model.cli publish --task <task> --model <model> --repository <your name>/<name of the model>` shows what it would send, and sends it with `--yes`. Outside this repository a model is given the text as it is typed, without what the script of its task does to it (the stop words that DiaMED removes, the texts that other tasks join): `drbenchmark.predict` is what gives a model what it was trained on.
-
-**Models kept before the command that predicts existed**: the ones of the tasks that label words, of the similarity tasks and of `frenchmedmcqa-mcqa` predict as the recent ones. The classification models were saved without the names of their classes: a class is shown as `LABEL_<number>`. A directory given with `--model-dir` needs its task (`--task`).
-
-**In a notebook**: [notebooks/predict_demo.ipynb](./notebooks/predict_demo.ipynb) does the same with the functions of `drbenchmark.predict`: choose a task and a model, type a sentence, and see its entities highlighted (`pip install notebook`).
+A task is a Python script and a YAML file in a recipe, with a line in the table of the tasks, `drbenchmark/task/registry.py`, and a file of prompts for the decoders. [docs/adding_a_task.md](./docs/adding_a_task.md) is a guide to add one, from the template recipe [recipes/template/](./recipes/template/): its data, its script, its tests and its place in the tables.
 
 ## Tasks
 
@@ -218,7 +259,7 @@ The predictions of `--input` are written on the standard output, or in the file 
 | FRASIMED - DISTEMIST-FR |  8534 |       1227 | 2602 | Named Entity Recognition (NER)            | F1                  | [LINK](https://zenodo.org/records/8355629)                        |
 | FrBMedQA               | 16310 |       1776 | 1755 | Multiple-Choice Question Answering (MCQA)  | Hamming Score / EMR | [LINK](https://huggingface.co/datasets/abdellahennajari/FrBMedQA) |
 
-The tasks 2, 3 and 4 of CAS and ESSAI, and DEFT-2019, are additional tasks: they are not part of the 20 tasks evaluated in the DrBenchmark paper. Neither are the tasks of the corpora that were added since, which are read where their authors distribute them: MediQAl, MedExpQA, PARHAF, FRACCO, FRASIMED and FrBMedQA.
+The first version of the benchmark has 20 of these tasks. The tasks 2, 3 and 4 of CAS and ESSAI, and DEFT-2019, are additional tasks, and so are the tasks of the corpora that were added since, which are read where their authors distribute them: MediQAl, MedExpQA, PARHAF, FRACCO, FRASIMED and FrBMedQA. The names of the tasks on a command line, and the way to run each of them separately, are in [recipes/README.md](./recipes/README.md).
 
 ## Datasets
 
@@ -260,29 +301,53 @@ The tasks 2, 3 and 4 of CAS and ESSAI, and DEFT-2019, are additional tasks: they
 
 [FrBMedQA](https://huggingface.co/datasets/abdellahennajari/FrBMedQA) is a French biomedical question answering dataset in the cloze style, made automatically from the biomedical articles of the French Wikipedia: an example is a passage and a sentence in which a biomedical entity is missing, and the answer is one of the entities of the example. The benchmark has the 19,841 distinct examples of the files that it reads, and a model gives the number of the right entity among the candidates.
 
+## Documentation
+
+[docs/](./docs/README.md) has a page for each part of the toolkit:
+
+| Page                                     | What it is                                                                         |
+|:-----------------------------------------|:-----------------------------------------------------------------------------------|
+| [tutorial](./docs/tutorial.md)           | One task and one model, step by step, with what each command prints                |
+| [corpus](./docs/corpus.md)               | The corpora: their format, the command that manages them, a corpus of your own     |
+| [model](./docs/model.md)                 | The models: `models.yaml`, the copies, the models that the runs kept               |
+| [decoders](./docs/decoders.md)           | The models that generate a text: their methods, the prompts, how an answer is read |
+| [task](./docs/task.md)                   | What a task is: its script, its YAML file and its kind                             |
+| [train](./docs/train.md)                 | The command that trains: the runs, their names and their results, the GPUs, SLURM  |
+| [predict](./docs/predict.md)             | Predicting with a model that a run kept                                            |
+| [metrics](./docs/metrics.md)             | The scores of each kind of task, and the command that scores predictions           |
+| [tools](./docs/tools.md)                 | From the runs to the tables, the errors of a run, the analyses                     |
+| [adding a task](./docs/adding_a_task.md) | A guide to add a task, from a template recipe                                      |
+| [api](./docs/api.md)                     | The benchmark from Python                                                          |
+| [migration](./docs/migration.md)         | Coming from the layout of the repository before the package `drbenchmark`          |
+
+The benchmark is also used from Python:
+
+```python
+from drbenchmark import train, predict, load_corpus
+
+run = train("cas-pos", "DrBERT-FS", epochs=2)
+predict("cas-pos", "DrBERT-FS", ["Le patient présente une toux sèche."])
+corpus = load_corpus("CAS", "pos")
+```
+
 ## Tests
 
 ```bash
 pip install pytest
-# Everything: a few minutes on a laptop
+# Everything: about twenty minutes on a laptop
 pytest
-# Only the fast checks, without any training: about one minute
+# Only the fast checks, without any training: about two minutes
 pytest -m "not e2e"
 # Only the tests of a sub-package
 pytest tests/corpus
 ```
 
-The tests are laid out as the package: `tests/corpus/`, `tests/model/`, `tests/task/`, `tests/train/`, `tests/predict/`, `tests/metrics/` and `tests/tools/` have the tests of the sub-package that has their name, `tests/recipes/` and `tests/docs/` the ones of the recipes and of the documentation.
-
-The tests need neither the data nor a network access: each task of the benchmark is run end to end with a tiny randomly initialised model on synthetic datasets that have the schema of the real ones (see [tests/](./tests/)). The scores they produce are meaningless: the tests check that every recipe runs and writes the results expected by the tools.
-
-The known bugs are kept as expected failures (`xfail`): they are listed at the end of the output of `pytest`, and the corresponding test has to be unmarked once a bug is fixed.
-
-The tests are run by GitHub Actions on every push to `master` and on every pull request (see [.github/workflows/tests.yml](./.github/workflows/tests.yml)), with the latest versions of the dependencies allowed by `requirements.txt`, with the versions of `constraints.txt`, and with the lowest versions that `requirements.txt` allows (the ones that `python tests/minimum_versions.py` prints).
-
-The code is also checked there by [flake8](https://flake8.pycqa.org), with the rules of [.flake8](./.flake8): `pip install flake8==7.5.0`, which is the version of the workflow, then `flake8` at the root of the repository.
-
-To support a new major release of a dependency, raise its bound in `requirements.txt`, check that the tests pass, then update `constraints.txt` (the command is given at the top of that file).
+- **The tests are laid out as the package**: `tests/corpus/`, `tests/model/`, `tests/task/`, `tests/train/`, `tests/predict/`, `tests/metrics/` and `tests/tools/` have the tests of the sub-package that has their name, `tests/recipes/` and `tests/docs/` the ones of the recipes and of the documentation.
+- **They need neither the data nor a network access**: each task of the benchmark is run end to end with a tiny randomly initialised model on synthetic datasets that have the schema of the real ones (see [tests/](./tests/)). The scores that they produce are meaningless: the tests check that every recipe runs and writes the results that the tools expect.
+- **The known bugs are kept as expected failures** (`xfail`): they are listed at the end of the output of `pytest`, and the test of a bug has to be unmarked once it is fixed.
+- **GitHub Actions runs them** on every push to `master` and on every pull request (see [.github/workflows/tests.yml](./.github/workflows/tests.yml)): with the latest versions of the dependencies that `requirements.txt` allows, with the versions of `constraints.txt`, and with the lowest versions that it allows (the ones that `python tests/minimum_versions.py` prints).
+- **The code is checked by [flake8](https://flake8.pycqa.org)**, with the rules of [.flake8](./.flake8): `pip install flake8==7.5.0`, which is the version of the workflow, then `flake8` at the root of the repository.
+- **To support a new major release of a dependency**, raise its bound in `requirements.txt`, check that the tests pass, then update `constraints.txt` (the command is given at the top of that file).
 
 ## Citing DrBenchmark
 
