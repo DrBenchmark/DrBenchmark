@@ -14,6 +14,7 @@ import argparse
 
 from . import display
 from .. import dependencies, paths
+from ..metrics import registry as scores_registry
 from ..model import methods
 from ..model.decoders import prompts
 from ..model.store import DECODER, TRUSTED_CODE, ModelsFileError, resolve
@@ -473,6 +474,14 @@ def read_arguments(argv=None):
         raise Refused(f"`--prompt {args['prompt']}`: a prompt is what a decoder is asked, and {model.name} is an encoder.")
     else:
         args['prompt'], args['prompt_file'], args['prompt_digest'] = None, None, None
+
+    # The epoch whose model a run keeps is the one of the best score of its validation set. A similarity is scored by an
+    # error, whose lowest value is the best one: a run that fine-tunes an encoder for it says that it keeps the epoch of
+    # the lowest error. The runs that were computed before kept the one of the highest: they do not say it, are other
+    # runs, and have other names. A decoder that is trained keeps the epoch of its lowest loss, whatever its task
+    kind = scores_registry.kind_of(args['task'] or "")
+    lowest = args['architecture'] != DECODER and kind is not None and kind.lower_is_better
+    args['kept_epoch'] = f"lowest {kind.checkpoint}" if lowest else None
 
     # What the run is computed on: one GPU, unless it is said otherwise
     try:

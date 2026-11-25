@@ -32,9 +32,13 @@ EARLIER_NAMES = {"train_ratio": "fewshot"}
 
 # The values that a run is not named with: the ones of every run that was computed before the argument existed, which
 # keep their names. `method`, what a run does with its model, was the fine-tuning of all the weights of an encoder: the
-# model was an encoder, had no prompt, was shown no example, and no small matrix was added to its layers
+# model was an encoder, had no prompt, was shown no example, and no small matrix was added to its layers.
+# `kept_epoch` is the epoch whose model a run keeps, for the runs that say it: a similarity task, whose runs kept the
+# epoch of the highest error of the validation set until they said that they keep the one of the lowest. These runs
+# are other runs than the ones of before, under other names: see `arguments.read_arguments`
 UNNAMED_VALUES = {
-    "method": "full_finetuning", "architecture": "encoder", "prompt_digest": None, "shots": None, "lora_r": None, "lora_alpha": None, "lora_dropout": None}
+    "method": "full_finetuning", "architecture": "encoder", "prompt_digest": None, "shots": None, "lora_r": None, "lora_alpha": None, "lora_dropout": None,
+    "kept_epoch": None}
 
 # What follows the name of a run in the name of the directory of its checkpoints, which is removed at its end
 CHECKPOINTS = ".checkpoints"

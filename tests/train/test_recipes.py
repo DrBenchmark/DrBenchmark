@@ -388,20 +388,26 @@ def test_gradient_accumulation_given_on_the_command_line(run_recipe, tiny_bert):
     assert run.result["trainer_state"]["global_step"] == 2
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="Known bug: `metric_for_best_model='rmse'` is used without `greater_is_better=False`, "
-           "so the checkpoint with the highest validation RMSE is kept.",
-)
 @pytest.mark.parametrize("task", [task for task in ALL_TASKS if task.kind == "regr"], ids=task_ids)
 def test_regression_keeps_the_checkpoint_with_the_lowest_rmse(task, run_recipe, tiny_bert):
+    """The score of a similarity is an error: the model of a run is the one of the epoch whose RMSE is the lowest on the validation set.
+
+    The library that trains takes the highest value of a score for the best one, unless it is a loss: until it was
+    told otherwise, a run kept the model of the epoch whose RMSE was the highest.
+    """
     # A high learning rate makes the RMSE clearly different from one epoch to the next
     run = run_recipe(task.name, tiny_bert, "--epochs", "3", "--learning_rate", "0.01")
-    state = run.result["trainer_state"]
-    rmse = [log["eval_rmse"] for log in state["log_history"] if "eval_rmse" in log]
-    assert len(rmse) >= 3
-    assert state["best_metric"] == pytest.approx(min(rmse))
+    result, state = run.result, run.result["trainer_state"]
+    rmse = [log["eval_rmse"] for log in state["log_history"] if "eval_rmse" in log][:3]
+    assert len(rmse) == 3 and max(rmse) > min(rmse)
+    assert state["best_metric"] == pytest.approx(min(rmse)) and state["best_metric"] != pytest.approx(max(rmse))
+    assert result["validation"] == {"metric": "rmse", "score": state["best_metric"]}
+    # The checkpoint of this epoch is the one that the run read again, and what it shows says which epoch it is
+    best = rmse.index(min(rmse)) + 1
+    assert state["best_model_checkpoint"].endswith(f"checkpoint-{best * state['global_step'] // 3}")
+    assert f"* The model of epoch {best} is kept: rmse {min(rmse):.4f} on the validation set." in run.log.splitlines()
+    # The run says which epoch it keeps: it is not a run of before, which kept another one
+    assert result["hyperparameters"]["kept_epoch"] == "lowest rmse"
 
 
 def expected_labels(task):

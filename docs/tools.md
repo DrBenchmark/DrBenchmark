@@ -65,6 +65,8 @@ The scores that are kept depend on the kind of task:
 
 A run that was given a number of examples (`--max_train_samples`, `--max_val_samples`, `--max_test_samples`) is a try: its scores are not the ones of its task. It is left out, and the tool says how many runs it left out.
 
+A run that fine-tuned an encoder for a similarity task (`clister-regr`, `deft2020-regr`) before such a run kept the epoch of its lowest RMSE kept the model of the epoch whose RMSE is the highest: its scores are the ones of this model, as the numbers of the paper for these tasks. The tool says how many of these runs it reads, and averages them as it did. A run of today says which epoch it keeps, `kept_epoch`: the runs of before and the ones of today are not averaged together, as any runs that were not trained in the same way. Move the results of before out of `runs/<task>/` once the command that trains has computed these runs again: see [train.md](./train.md).
+
 Two things are checked on the way, and a third one is reported.
 
 **The runs that are averaged were trained in the same way.** The runs of a task for a model have to share their hyper-parameters. When they do not, nothing is written: the tool lists the hyper-parameters that differ, their values and the runs that have them. Either move the runs that should not be averaged out of the `runs/` directories, or accept a difference with `--ignore`:

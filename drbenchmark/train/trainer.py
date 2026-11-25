@@ -165,11 +165,17 @@ def prepare_splits(run, function, **map_kwargs):
 def training_arguments(run, metric_for_best_model, **kwargs):
     """Arguments of the Trainer: one evaluation per epoch, and the best checkpoint is kept.
 
+    The best checkpoint is the one of the highest score of the validation set, unless the lowest
+    value of this score is the best one: an error, as the RMSE of a similarity. The library takes
+    every score for one whose highest value is the best, but a loss: it is told otherwise.
+
     The batch size is the one of the task on one device. The processes of a distributed
     training share each batch: each of them reads its part of it.
     """
     args = run.args
     os.makedirs(args.output_dir, exist_ok=True)
+    if metric_for_best_model in scores_registry.LOWER_IS_BETTER:
+        kwargs = {"greater_is_better": False, **kwargs}
     train_batch_size = args.batch_size
     if distributed.is_worker():
         distributed.check_devices(args)

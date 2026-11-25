@@ -52,12 +52,15 @@ EFFECTIVE_BATCH_SIZE = "effective_batch_size"
 UPDATES_PER_EPOCH = "updates_per_epoch"
 CORPUS_FINGERPRINT = "corpus_fingerprint"
 MODEL_REVISION = "model_revision"
+# The epoch whose model a run keeps, among its hyper-parameters: only the runs of a similarity task say it, see `earlier_similarity`
+KEPT_EPOCH = "kept_epoch"
 DESCRIPTIONS = {
     EFFECTIVE_BATCH_SIZE: "batch_size x gradient_accumulation_steps",
     UPDATES_PER_EPOCH: "measured: updates of the weights during the training / epochs",
     CORPUS_FINGERPRINT: "the examples of the corpus that the run read",
     MODEL_REVISION: "the commit, on the HuggingFace Hub, of the model that the run fine-tuned",
     "prompt_digest": "what the prompt of a decoder has: its texts, and the number of tokens that the model may generate",
+    KEPT_EPOCH: "the epoch whose model a run of a similarity task keeps: a run that does not say it kept the one of the highest RMSE of the validation set",
 }
 # The name of the first prompt of a task, in the recipes of the benchmark: the runs that were asked it are not named with it
 FIRST_PROMPT = "default"
@@ -135,6 +138,19 @@ def normalise(value):
         except ValueError:
             return value
     return json.dumps(value, sort_keys=True)
+
+
+def earlier_similarity(hyperparameters):
+    """Whether a run fine-tuned an encoder for a similarity task before such a run kept the epoch of its lowest error.
+
+    The checkpoint of these tasks is chosen on the RMSE of the validation set. The library that
+    trains took its highest value for the best one: these runs kept the model of the epoch whose RMSE
+    is the highest, often the first one, and their scores are the ones of this model. A run that
+    keeps the epoch of the lowest RMSE says so, `kept_epoch`, and has another name.
+    """
+    kind = registry.kind_of(hyperparameters.get("task") or "")
+    return (kind is not None and kind.lower_is_better and hyperparameters.get("architecture", ENCODER) == ENCODER
+            and hyperparameters.get(KEPT_EPOCH) is None)
 
 
 def configuration(data):
@@ -299,6 +315,8 @@ def main():
     environments, hardware = [], []
     # The runs that were given a number of examples: their scores are not the ones of their task
     tries = 0
+    # The runs of a similarity task that kept the epoch of their highest error: see `earlier_similarity`
+    earlier = 0
     for file_path in tqdm(file_paths):
 
         with open(file_path) as f_json:
@@ -308,6 +326,7 @@ def main():
         if limits_of(hyperparameters):
             tries += 1
             continue
+        earlier += earlier_similarity(hyperparameters)
         scores = registry.scores_of(hyperparameters['task'], data["metrics"])
         read.append((file_path, hyperparameters, scores, configuration(data)))
         environments.append(data.get("environment") or {})
@@ -316,6 +335,11 @@ def main():
     if tries:
         print(f"{tries} run{'s' if tries > 1 else ''} left out: a run that was given a number of examples (--max_train_samples, --max_val_samples "
               "or --max_test_samples) is a try, and its scores are not the ones of its task.")
+
+    if earlier:
+        print(f"{earlier} run{'s' if earlier > 1 else ''} of a similarity task {'were' if earlier > 1 else 'was'} computed before such a run kept the epoch of its lowest RMSE "
+              "on the validation set: the model of the epoch whose RMSE is the highest was kept, and the scores are the ones of this model. "
+              "The command that trains computes these runs again, under other names.")
 
     for differences_between_the_runs in (different_versions(environments), different_hardware(hardware)):
         if differences_between_the_runs:

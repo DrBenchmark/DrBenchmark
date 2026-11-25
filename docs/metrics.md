@@ -19,9 +19,9 @@ The scores of the tasks are computed by [drbenchmark/metrics/](../drbenchmark/me
 | A label for each word                 | `pos`, `ner`    | `overall_f1`, `overall_accuracy`     | `overall_f1`                         | `f1`, the highest             |
 | One class, or several labels          | `cls`           | `macro_f1`, `weighted_f1`            | `weighted_f1`                        | `accuracy`, or `f1_weighted` for several labels |
 | Multiple-choice question answering    | `mcqa`          | `hamming_score`, `exact_match`       | `hamming_score`, `exact_match`       | `accuracy`                    |
-| A similarity score                    | `regr`          | `edrm`, `spearman_correlation_coef`  | `edrm`, `spearman_correlation_coef`  | `rmse`                        |
+| A similarity score                    | `regr`          | `edrm`, `spearman_correlation_coef`  | `edrm`, `spearman_correlation_coef`  | `rmse`, the lowest            |
 
-The script of a task may name another score for its checkpoint: `metric_for_best_model="accuracy"`.
+The script of a task may name another score for its checkpoint: `metric_for_best_model="accuracy"`. The checkpoint that a run keeps is the one of the highest value of its score, and of the lowest one for an error, as the RMSE: the registry says which scores are errors (`lower_is_better`), and the Trainer is told. The runs of the similarity tasks kept the epoch of their highest RMSE until they did: see [train.md](./train.md).
 
 A training shows a line for each epoch, with the scores of the validation set: every score that it computes, but for the questions, whose line has the Hamming score and the exact match ratio. They are computed on the validation set as they are on the test set, with the scores of the classes that a classification computes: the model that is kept is still chosen by the accuracy of the classes, which is the exact match ratio.
 

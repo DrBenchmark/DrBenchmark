@@ -1199,7 +1199,34 @@ def test_name_of_a_run_does_not_have_the_method_of_the_earlier_runs():
     others |= {run_module.create_run_name({**arguments, name: value}) for name, value in (("lora_r", 16), ("lora_alpha", 32), ("lora_dropout", 0.05))}
     assert len(others) == 10 and earlier not in others
     assert run_module.UNNAMED_VALUES == {
-        "method": "full_finetuning", "architecture": "encoder", "prompt_digest": None, "shots": None, "lora_r": None, "lora_alpha": None, "lora_dropout": None}
+        "method": "full_finetuning", "architecture": "encoder", "prompt_digest": None, "shots": None, "lora_r": None, "lora_alpha": None, "lora_dropout": None,
+        "kept_epoch": None}
+
+
+def test_run_of_a_similarity_that_keeps_its_best_epoch_is_not_a_run_of_before():
+    """A similarity run kept the epoch of its highest error until it said which one it keeps: the runs of before keep their names, and a run of today has another one."""
+    arguments = {"task": "clister-regr", "seed": 0, "epochs": 30, "train_ratio": 1.0}
+    earlier = "DrBenchmark-clister-regr-61694c8ff253148d"
+    assert run_module.create_run_name(arguments) == run_module.create_run_name({**arguments, "kept_epoch": None}) == earlier
+    assert run_module.create_run_name({**arguments, "kept_epoch": "lowest rmse"}) == "DrBenchmark-clister-regr-3497c55e2b616ede"
+
+
+def test_run_of_a_similarity_says_that_it_keeps_the_epoch_of_its_lowest_error(parse, models_file):
+    """The checkpoint of a similarity is chosen on an error, whose lowest value is the best: the run that fine-tunes an encoder for it says so, and is named with it."""
+    for task in ("clister-regr", "deft2020-regr"):
+        args = parse(task, "--seed", "1")
+        assert args.kept_epoch == "lowest rmse"
+        # The name of before is the one of the same arguments, without what the run says of its epoch
+        earlier = run_module.create_run_name({**vars(args), "kept_epoch": None})
+        assert run_module.create_run_name(args) != earlier and earlier == run_module.create_run_name(but(args, "kept_epoch"))
+    # The other kinds of tasks keep the epoch of their highest score, as they did: their runs say nothing, and keep their names
+    for task in ("cas-pos", "cas-cls", "morfitt-cls", "frenchmedmcqa-mcqa", "quaero-ner_emea"):
+        args = parse(task, "--seed", "1")
+        assert args.kept_epoch is None and run_module.create_run_name(args) == run_module.create_run_name(but(args, "kept_epoch"))
+    # A decoder is not fine-tuned on this error: it is asked as it is, or trained on its loss, whose lowest value the library takes
+    for options in ((), ("--shots", "3"), ("--method", "lora")):
+        args = parse("clister-regr", "--seed", "1", *options, model="Writer")
+        assert args.kept_epoch is None and run_module.create_run_name(args) == run_module.create_run_name(but(args, "kept_epoch"))
 
 
 def test_options_of_a_command_line_are_shown_as_they_are_typed(said, monkeypatch):
