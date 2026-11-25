@@ -64,6 +64,7 @@ DESCRIPTIONS = {
     MODEL_REVISION: "the commit, on the HuggingFace Hub, of the model that the run fine-tuned",
     "prompt_digest": "what the prompt of a decoder has: its texts, and the number of tokens that the model may generate",
     KEPT_EPOCH: "the epoch whose model a run of a similarity task keeps: a run that does not say it kept the one of the highest RMSE of the validation set",
+    "half_precision": "the fine-tuning of an encoder with numbers of 16 bits where 32 are not needed: a run that does not say it was computed in single precision",
     LABEL_OF_A_WORD: "the sub-token whose label is the one of its word, for FlauBERT on a task that labels words: a run that does not say it scored one label per sub-token",
 }
 # The name of the first prompt of a task, in the recipes of the benchmark: the runs that were asked it are not named with it

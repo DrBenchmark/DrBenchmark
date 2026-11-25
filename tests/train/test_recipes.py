@@ -15,7 +15,7 @@ import sys
 import pytest
 
 import synthetic
-from helpers import ALL_TASKS, RECIPES, REPO, Task, close, load_module, named, read_json, run_command
+from helpers import ALL_TASKS, RECIPES, REPO, Task, close, half_precision_of_the_library, load_module, named, read_json, run_command
 
 from drbenchmark.train import run as run_module
 
@@ -378,6 +378,52 @@ def test_flaubert_token_classification(task_name, run_recipe, tiny_flaubert, tin
     # A model whose tokenizer says the word of a sub-token has nothing to say: its runs are the ones of before
     other = run_recipe(task_name, tiny_bert)
     assert other.result["hyperparameters"].get("label_of_a_word") is None and "label_of_a_word" not in other.log
+
+
+def test_half_precision_is_computed_on_a_gpu_and_refused_elsewhere(run_recipe, tiny_bert, tmp_path):
+    """`--half_precision true`: another run than the one in single precision, computed where the library can, and a run that stops with what is wrong elsewhere."""
+    import torch
+    import transformers
+
+    plain = run_recipe("cas-cls", tiny_bert)
+    assert plain.result["hyperparameters"]["half_precision"] is None
+    assert "half_precision" not in read_json(plain.model_dir / "drbenchmark.json")["hyperparameters"] and "half_precision" not in (plain.model_dir / "README.md").read_text()
+
+    # On the CPU, whatever the machine has: nothing is trained, and nothing is written
+    on_cpu = run_recipe("cas-cls", tiny_bert, "--half_precision", "true", "--devices", "cpu")
+    assert on_cpu.returncode != 0 and on_cpu.run_files == [] and "Traceback" not in on_cpu.log
+    assert on_cpu.log.strip().splitlines()[-1] == ("`--half_precision true` computes with numbers of 16 bits on a GPU, and this run is computed on the CPU: "
+                                                   "without the option, the run is the one in single precision.")
+
+    half = run_recipe("cas-cls", tiny_bert, "--half_precision", "true")
+    # A GPU of NVIDIA computes so for every version of the libraries, and the GPU of a Mac for the versions that know how
+    of_a_mac = torch.backends.mps.is_available() and not torch.cuda.is_available()
+    if torch.cuda.is_available() or (of_a_mac and half.returncode == 0):
+        assert half_precision_of_the_library(tmp_path)
+        result = half.result
+        assert result["hyperparameters"]["half_precision"] is True and half.run_files[0].name != plain.run_files[0].name
+        assert_score(result["metrics"]["weighted avg"]["f1-score"])
+        shown = [line.split() for line in half.log.splitlines() if line.startswith("    half_precision ")]
+        assert shown == [["half_precision", "true", "command", "line"]]
+        # The model that the run keeps has the weights of any model, numbers of 32 bits, and says how it was fine-tuned
+        from transformers import AutoModelForSequenceClassification
+        assert str(AutoModelForSequenceClassification.from_pretrained(half.model_dir).dtype) == "torch.float32"
+        assert read_json(half.model_dir / "drbenchmark.json")["hyperparameters"]["half_precision"] is True
+        assert "\n- half_precision: True\n" in (half.model_dir / "README.md").read_text()
+    else:
+        assert half.returncode != 0 and half.run_files == [] and "Traceback" not in half.log
+        said = half.log.strip().splitlines()[-1]
+        if not of_a_mac:
+            # Without a GPU, the run is on the CPU
+            assert said == "`--half_precision true` computes with numbers of 16 bits on a GPU, and this run is computed on the CPU: without the option, the run is the one in single precision."
+        elif not half_precision_of_the_library(tmp_path):
+            # With the GPU of a Mac, an earlier version of transformers says that it does not know how
+            assert said == (f"`--half_precision true`: transformers {transformers.__version__} only computes with numbers of 16 bits on a GPU of NVIDIA, "
+                            "which this machine does not have. Without the option, the run is the one in single precision.")
+        else:
+            # Or accelerate and torch do, when the Trainer is created
+            assert said.startswith("`--half_precision true`: the libraries that are installed do not compute with numbers of 16 bits on this machine (")
+            assert said.endswith("). Without the option, the run is the one in single precision.")
 
 
 GRADIENT_ACCUMULATION_TASKS = [task for task in ALL_TASKS if "gradient_accumulation_steps" in task.config]

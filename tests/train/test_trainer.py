@@ -4,18 +4,21 @@ Nothing is trained: the arguments of the Trainer are the ones of the library.
 """
 
 import argparse
+import re
 import types
 
 import pytest
 
+from helpers import half_precision_of_the_library
+
 from drbenchmark.metrics import registry
-from drbenchmark.train import arguments as script_arguments
+from drbenchmark.train import arguments as script_arguments, distributed
 
 
-def arguments_of(trainer, tmp_path, metric, **more):
+def arguments_of(trainer, tmp_path, metric, devices="cpu", half_precision=None, strategy=None, **more):
     """The arguments that the Trainer of a run is given, for a score that chooses its checkpoint."""
     args = argparse.Namespace(output_dir=str(tmp_path / "models"), batch_size=4, learning_rate=2e-5, gradient_accumulation_steps=1, epochs=2,
-                              weight_decay=0.01, devices="cpu", strategy=None)
+                              weight_decay=0.01, devices=devices, strategy=strategy, half_precision=half_precision)
     run = types.SimpleNamespace(args=args, checkpoints=str(tmp_path / "models" / "run.checkpoints"))
     return trainer.training_arguments(run, metric, **more)
 
@@ -39,3 +42,95 @@ def test_best_checkpoint_is_the_one_of_the_lowest_error(trainer, tmp_path):
     assert arguments_of(trainer, tmp_path, "f1", greater_is_better=True).greater_is_better is True
     assert arguments_of(trainer, tmp_path, "rmse", greater_is_better=True).greater_is_better is True
     assert arguments_of(trainer, tmp_path, "rmse", prediction_loss_only=True).greater_is_better is False
+
+
+def test_half_precision_is_asked_of_the_trainer_on_a_gpu(trainer, tmp_path, monkeypatch):
+    """`--half_precision true`: the Trainer computes with numbers of 16 bits where it can, on a GPU. A run that cannot be computed so stops, and says why."""
+    import transformers
+
+    # A run that does not ask for it is computed in single precision, whatever it is computed on
+    assert arguments_of(trainer, tmp_path, "f1").fp16 is False and arguments_of(trainer, tmp_path, "f1", devices=1).fp16 is False
+    assert arguments_of(trainer, tmp_path, "f1", devices=1, half_precision=False).fp16 is False
+
+    # On the CPU, the run stops before it trains anything
+    with pytest.raises(SystemExit) as stopped:
+        arguments_of(trainer, tmp_path, "f1", devices="cpu", half_precision=True)
+    on_the_cpu = ("`--half_precision true` computes with numbers of 16 bits on a GPU, and this run is computed on the CPU: "
+                  "without the option, the run is the one in single precision.")
+    assert str(stopped.value) == on_the_cpu
+    # A training that is shared between processes which are tried on the CPU is trained there: the run that starts them stops too
+    monkeypatch.setenv(distributed.ON_CPU, "1")
+    with pytest.raises(SystemExit) as stopped:
+        arguments_of(trainer, tmp_path, "f1", devices=2, strategy="ddp", half_precision=True)
+    assert str(stopped.value) == on_the_cpu
+    assert arguments_of(trainer, tmp_path, "f1", devices=2, strategy="ddp").fp16 is False
+    # The variable is the one of a shared training: a run on one device does not read it
+    if half_precision_of_the_library(tmp_path):
+        assert arguments_of(trainer, tmp_path, "f1", devices=1, half_precision=True).fp16 is True
+    monkeypatch.delenv(distributed.ON_CPU)
+
+    # On a GPU: the one of NVIDIA, or the one of a Mac for the versions of the library that compute so on it
+    if half_precision_of_the_library(tmp_path):
+        asked = arguments_of(trainer, tmp_path, "f1", devices=1, half_precision=True)
+        assert asked.fp16 is True and asked.bf16 is False and asked.fp16_full_eval is False
+        # What trains says of the precision of its own computations is kept
+        assert arguments_of(trainer, tmp_path, "f1", devices=1, half_precision=True, fp16=False).fp16 is False
+    else:
+        import torch
+
+        with pytest.raises(SystemExit) as stopped:
+            arguments_of(trainer, tmp_path, "f1", devices=1, half_precision=True)
+        on_a_gpu = torch.backends.mps.is_available()
+        assert str(stopped.value) == (
+            f"`--half_precision true`: transformers {transformers.__version__} only computes with numbers of 16 bits on a GPU of NVIDIA, which this machine "
+            "does not have. Without the option, the run is the one in single precision." if on_a_gpu else
+            "`--half_precision true` computes with numbers of 16 bits on a GPU, and this run is computed on the CPU: "
+            "without the option, the run is the one in single precision.")
+
+
+def test_trainer_that_the_libraries_refuse_in_half_precision_stops_the_run(trainer, tmp_path, monkeypatch):
+    """The Trainer of a run in half precision is created by accelerate and torch: where they do not compute so on the GPU of a Mac, the run stops with what they say."""
+    said = []
+
+    class Refusing:
+        def __init__(self, model, training_args, **kwargs):
+            raise ValueError(said[0])
+
+    def created(fp16, device):
+        asked = types.SimpleNamespace(fp16=fp16, device=types.SimpleNamespace(type=device))
+        return trainer.create_trainer(object(), asked, None, None, None, None)
+
+    monkeypatch.setattr(trainer, "Trainer", Refusing)
+    for words in ("fp16 mixed precision requires a GPU (not 'mps').", "Grad Scaler with MPS device requires a Pytorch >= 2.8.0", "fp16 mixed precision is not supported on 'mps'."):
+        said[:] = [words]
+        with pytest.raises(SystemExit) as stopped:
+            created(True, "mps")
+        assert str(stopped.value) == (f"`--half_precision true`: the libraries that are installed do not compute with numbers of 16 bits on this machine ({words.rstrip('.')}). "
+                                      "Without the option, the run is the one in single precision.")
+        # A GPU of NVIDIA computes so with every version: an error there is another one, and so is the one of a run in single precision
+        for fp16, device in ((True, "cuda"), (False, "mps")):
+            with pytest.raises(ValueError, match="^" + re.escape(words) + "$"):
+                created(fp16, device)
+    # An error that says nothing of the precision is not about it
+    said[:] = ["The model did not return a loss"]
+    with pytest.raises(ValueError, match="^The model did not return a loss$"):
+        created(True, "mps")
+
+
+def test_another_error_of_the_arguments_of_the_trainer_is_not_the_one_of_half_precision(trainer, tmp_path, monkeypatch):
+    """An argument that the library refuses for another reason keeps its error: it is not said to be the precision."""
+    def refused(*args, **kwargs):
+        raise ValueError("something else is wrong")
+
+    monkeypatch.setattr(trainer, "half_precision", lambda args: {"fp16": True})
+    monkeypatch.setattr(trainer, "TrainingArguments", refused)
+    with pytest.raises(ValueError, match="something else is wrong"):
+        arguments_of(trainer, tmp_path, "f1", devices=1, half_precision=True)
+
+    # The error of the earlier versions of the library, on a machine without a GPU of NVIDIA
+    def only_on_nvidia(*args, **kwargs):
+        raise ValueError("FP16 Mixed precision training with AMP or APEX (`--fp16`) can only be used on CUDA devices")
+
+    monkeypatch.setattr(trainer, "TrainingArguments", only_on_nvidia)
+    with pytest.raises(SystemExit, match="only computes with numbers of 16 bits on a GPU of NVIDIA"):
+        arguments_of(trainer, tmp_path, "f1", devices=1, half_precision=True)

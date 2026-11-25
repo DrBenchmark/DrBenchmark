@@ -38,10 +38,11 @@ EARLIER_NAMES = {"train_ratio": "fewshot"}
 # are other runs than the ones of before, under other names: see `arguments.read_arguments`.
 # `label_of_a_word` is the sub-token whose label is the one of its word, for the runs that say it: the ones of a model
 # that is given its words one by one, FlauBERT, on a task that labels words. They scored one label per sub-token
-# until they said that they score the one of the first sub-token of each word: other runs too, under other names
+# until they said that they score the one of the first sub-token of each word: other runs too, under other names.
+# `half_precision` is asked by the runs that fine-tune an encoder with numbers of 16 bits: the other ones have no value for it
 UNNAMED_VALUES = {
     "method": "full_finetuning", "architecture": "encoder", "prompt_digest": None, "shots": None, "lora_r": None, "lora_alpha": None, "lora_dropout": None,
-    "kept_epoch": None, "label_of_a_word": None}
+    "kept_epoch": None, "label_of_a_word": None, "half_precision": None}
 
 # What follows the name of a run in the name of the directory of its checkpoints, which is removed at its end
 CHECKPOINTS = ".checkpoints"

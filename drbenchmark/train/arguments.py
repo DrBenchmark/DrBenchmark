@@ -233,6 +233,10 @@ def add_arguments(parser, but=()):
     add("--max_test_samples", type=int, required=False,
         help="For debugging purposes or quicker evaluation, truncate the number of test examples to this value if set: "
              "at least 1. A test set that has fewer examples is used whole.")
+    add("--half_precision", type=str2bool, required=False, metavar="{true,false}",
+        help="Fine-tune an encoder with numbers of 16 bits where numbers of 32 bits are not needed (mixed precision), on a GPU: "
+             "a GPU of NVIDIA computes it faster and in less memory, and the numbers of the run are slightly different. It is "
+             "another run than the one in single precision (default: false). A decoder is computed in the precision of its weights.")
     add("--keep_model", type=str2bool, required=False, metavar="{true,false}",
         help="Keep the best model of the run, to predict with it later (default: true). With false, only "
              "the results of the run are kept: its scores and its predictions on the test set. A decoder that is trained "
@@ -489,6 +493,17 @@ def read_arguments(argv=None, origins=None):
         require(REQUIRED_TO_TRAIN)
     else:
         require(REQUIRED_TO_TRAIN)
+
+    # Half precision is an option of the fine-tuning of an encoder, which is another run with it: its numbers are not the ones
+    # of single precision. A run that does not ask for it has no value for it, and the name that it had. A decoder is
+    # loaded and trained in the precision of its weights: see `model.decoders.fine_tuning`
+    if args['architecture'] == DECODER:
+        if typed('half_precision'):
+            raise Refused(f"`--half_precision {str(args['half_precision']).lower()}`: half precision is an option of the fine-tuning of an encoder, "
+                          f"and {model.name} is a decoder, which is computed in the precision of its weights on a GPU.")
+        decided('half_precision', None)
+    elif args['half_precision'] is not True:
+        decided('half_precision', None)
 
     # What a decoder keeps of its training, unless it is said otherwise. The small matrices of a method that trains some are
     # tens of megabytes, and are kept as the model of an encoder is. All the weights of a decoder are as large as the model,

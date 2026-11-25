@@ -265,6 +265,23 @@ class Runs:
         return self.model_dir_of(path.parent.name, path.stem)
 
 
+def half_precision_of_the_library(directory):
+    """Whether the library that is installed computes in half precision on the GPU of this machine: the earlier versions only do on a GPU of NVIDIA.
+
+    It is asked of the library, with the arguments of a Trainer that writes in `directory`: a
+    machine without a GPU does not compute so.
+    """
+    import torch
+    from transformers import TrainingArguments
+
+    if not (torch.cuda.is_available() or torch.backends.mps.is_available()):
+        return False
+    try:
+        return TrainingArguments(str(directory / "tried"), report_to="none", fp16=True).fp16
+    except ValueError:
+        return False
+
+
 def close(first, second):
     """Whether two predictions, or two sets of scores, are the same: the numbers of a model depend on how it is run."""
     if isinstance(first, dict):

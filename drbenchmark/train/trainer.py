@@ -165,6 +165,22 @@ def prepare_splits(run, function, scored=None, **map_kwargs):
     return train, validation, test
 
 
+def half_precision(args):
+    """What the Trainer is told of a run that asks for half precision: the run stops, and says why, where it is not computed on a GPU.
+
+    The numbers of 16 bits are the ones of the computations that do not need more (`fp16`, automatic
+    mixed precision): the weights stay in single precision, and so does the model that the run keeps.
+    """
+    import torch
+
+    # The processes of a shared training that is tried on the CPU train there: the run that starts them stops before it does
+    on_cpu = args.devices == "cpu" or (distributed.processes(args) > 1 and distributed.on_cpu())
+    if on_cpu or not (torch.cuda.is_available() or torch.backends.mps.is_available()):
+        sys.exit("`--half_precision true` computes with numbers of 16 bits on a GPU, and this run is computed on the CPU: "
+                 "without the option, the run is the one in single precision.")
+    return {"fp16": True}
+
+
 def training_arguments(run, metric_for_best_model, **kwargs):
     """Arguments of the Trainer: one evaluation per epoch, and the best checkpoint is kept.
 
@@ -186,7 +202,21 @@ def training_arguments(run, metric_for_best_model, **kwargs):
     if args.devices == "cpu" or (distributed.is_worker() and distributed.on_cpu()):
         # Neither a GPU nor the one of a Mac, which hiding the GPUs does not hide
         kwargs = {"use_cpu": True, **kwargs}
+    if getattr(args, "half_precision", None):
+        kwargs = {**half_precision(args), **kwargs}
+        try:
+            return arguments_of_the_trainer(run, args, metric_for_best_model, train_batch_size, kwargs)
+        except ValueError as error:
+            # The earlier versions of the library only compute in half precision on a GPU of NVIDIA, and say so in an error
+            if "fp16" not in str(error).lower():
+                raise
+            sys.exit(f"`--half_precision true`: transformers {transformers_version} only computes with numbers of 16 bits on a GPU of NVIDIA, "
+                     "which this machine does not have. Without the option, the run is the one in single precision.")
+    return arguments_of_the_trainer(run, args, metric_for_best_model, train_batch_size, kwargs)
 
+
+def arguments_of_the_trainer(run, args, metric_for_best_model, train_batch_size, kwargs):
+    """The arguments of the Trainer of a run, with the ones of its kind of run."""
     return TrainingArguments(
         run.checkpoints,
         **{'eval_strategy' if transformers_version >= parse_version('4.41') else 'evaluation_strategy': 'epoch'},
@@ -211,16 +241,33 @@ def training_arguments(run, metric_for_best_model, **kwargs):
     )
 
 
+# What the libraries say of a half precision that they do not compute on a device, in the error of a Trainer that is created
+ABOUT_HALF_PRECISION = ("fp16", "mixed precision", "grad scaler", "autocast")
+
+
 def create_trainer(model, training_args, train_dataset, eval_dataset, tokenizer, compute_metrics, **kwargs):
-    return Trainer(
-        model,
-        training_args,
-        train_dataset=train_dataset,
-        eval_dataset=eval_dataset,
-        **{'processing_class' if transformers_version >= parse_version('4.46') else 'tokenizer': tokenizer},
-        compute_metrics=compute_metrics,
-        **kwargs,
-    )
+    """The Trainer of a run.
+
+    A run in half precision that is not on a GPU of NVIDIA is computed by what accelerate and torch
+    know of its device, the GPU of a Mac: they say so in an error when they do not, and the run
+    stops with it.
+    """
+    try:
+        return Trainer(
+            model,
+            training_args,
+            train_dataset=train_dataset,
+            eval_dataset=eval_dataset,
+            **{'processing_class' if transformers_version >= parse_version('4.46') else 'tokenizer': tokenizer},
+            compute_metrics=compute_metrics,
+            **kwargs,
+        )
+    except ValueError as error:
+        said = str(error)
+        if not training_args.fp16 or training_args.device.type == "cuda" or not any(words in said.lower() for words in ABOUT_HALF_PRECISION):
+            raise
+        sys.exit(f"`--half_precision true`: the libraries that are installed do not compute with numbers of 16 bits on this machine ({said.rstrip('.')}). "
+                 "Without the option, the run is the one in single precision.")
 
 
 def hardware(run, trainer):
@@ -335,6 +382,8 @@ def describe_model(run, trainer, metrics, directory):
         "max_length": args.max_position_embeddings,
         "hyperparameters": {
             **{name: getattr(args, name) for name in ("epochs", "batch_size", "gradient_accumulation_steps", "learning_rate", "weight_decay", "train_ratio")},
+            # A model that was fine-tuned with numbers of 16 bits says so, from what its Trainer computed: the other ones were in single precision
+            **({"half_precision": True} if trainer.args.fp16 else {}),
             **limits,
         },
         "validation": validation,

@@ -1200,7 +1200,7 @@ def test_name_of_a_run_does_not_have_the_method_of_the_earlier_runs():
     assert len(others) == 10 and earlier not in others
     assert run_module.UNNAMED_VALUES == {
         "method": "full_finetuning", "architecture": "encoder", "prompt_digest": None, "shots": None, "lora_r": None, "lora_alpha": None, "lora_dropout": None,
-        "kept_epoch": None, "label_of_a_word": None}
+        "kept_epoch": None, "label_of_a_word": None, "half_precision": None}
 
 
 def origins_of(task, *options, model=MODEL):
@@ -1349,6 +1349,43 @@ def test_run_of_a_similarity_says_that_it_keeps_the_epoch_of_its_lowest_error(pa
     for options in ((), ("--shots", "3"), ("--method", "lora")):
         args = parse("clister-regr", "--seed", "1", *options, model="Writer")
         assert args.kept_epoch is None and run_module.create_run_name(args) == run_module.create_run_name(but(args, "kept_epoch"))
+
+
+def test_half_precision_is_another_run_of_an_encoder(parse, models_file, monkeypatch):
+    """`--half_precision true`: the fine-tuning of an encoder with numbers of 16 bits, whose numbers are not the ones of single precision. A run that does not ask for it keeps its name."""
+    plain = parse("cas-pos", "--seed", "1")
+    half = parse("cas-pos", "--seed", "1", "--half_precision", "true")
+    assert (plain.half_precision, half.half_precision) == (None, True)
+    assert run_module.create_run_name(half) != run_module.create_run_name(plain) == run_module.create_run_name(but(plain, "half_precision"))
+    # Asked not to: the run in single precision, which has no value for it
+    said_not = parse("cas-pos", "--seed", "1", "--half_precision", "false")
+    assert said_not.half_precision is None and run_module.create_run_name(said_not) == run_module.create_run_name(plain)
+    # A decoder has no value for it
+    for options in ((), ("--method", "lora"), ("--shots", "3")):
+        assert parse("cas-cls", "--seed", "1", *options, model="Writer").half_precision is None
+
+    # Where its value comes from: the command line, and nothing for a run that does not ask for it
+    monkeypatch.chdir(REPO)
+    origins = origins_of("cas-pos", "--seed", "1", "--half_precision", "true")[1]
+    assert origins["half_precision"] == "command line" and "half_precision" not in origins_of("cas-pos", "--seed", "1", "--half_precision", "false")[1]
+    # A decoder is computed in the precision of its weights: the option is refused on its command line
+    for options in ((), ("--method", "lora"), ("--shots", "3")):
+        with pytest.raises(script_arguments.Refused) as refused:
+            origins_of("cas-cls", "--seed", "1", *options, "--half_precision", "true", model="Writer")
+        assert str(refused.value) == ("`--half_precision true`: half precision is an option of the fine-tuning of an encoder, and writer/model is a decoder, "
+                                      "which is computed in the precision of its weights on a GPU.")
+
+
+def test_half_precision_of_a_file_is_the_one_of_the_encoders(models_file, tmp_path, monkeypatch):
+    """A value that `config.yaml` gives to every run: the fine-tunings of the encoders are computed with it, and a decoder leaves it."""
+    config = tmp_path / "config.yaml"
+    config.write_text("offline: True\nmax_position_embeddings: 512\nhalf_precision: true\n")
+    monkeypatch.setattr(paths, "CONFIG_FILE", str(config))
+    monkeypatch.chdir(REPO)
+    args, origins = origins_of("cas-pos", "--seed", "1")
+    assert (args["half_precision"], origins["half_precision"]) == (True, str(config))
+    args, origins = origins_of("cas-cls", "--seed", "1", "--method", "lora", model="Writer")
+    assert args["half_precision"] is None and "half_precision" not in origins
 
 
 def test_run_of_flaubert_that_scores_one_label_per_word_is_not_a_run_of_before():

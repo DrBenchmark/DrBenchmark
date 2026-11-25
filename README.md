@@ -91,6 +91,7 @@ With `offline: False` in `config.yaml`, or `--offline false` given to the comman
 
 - **One GPU for a run, unless it is asked otherwise.** Without this, a machine with several GPUs gives all of them to a run, and each of them reads a batch: the run does not train with the batch size of its task any more.
 - **A shared training keeps the batch size of the task.** With `--strategy ddp`, N processes train a run together, and each of them reads `batch_size / N` examples: the weights are updated as often as on one GPU. The run then evaluates the model that they trained on the test set and writes its results, alone. The training of a decoder is shared in the same way (`full_finetuning`, `lora`, `dora`).
+- **Half precision is an option, for an encoder.** `--half_precision true` fine-tunes with numbers of 16 bits where numbers of 32 bits are not needed, on a GPU: mixed precision, which a GPU of NVIDIA computes faster and in less memory, and which the GPU of a Mac computes no faster. Its numbers are slightly different: it is another run than the one in single precision, under another name, and the tools do not average the two together: see [docs/train.md](./docs/train.md#what-the-runs-are-computed-on).
 - **A run is the same one on every machine**: what it is computed on is not part of its name. Its results say what it was trained on, and the tools say when the runs that they average were not trained on the same hardware.
 
 ### Running with SLURM

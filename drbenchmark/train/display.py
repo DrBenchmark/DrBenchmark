@@ -68,7 +68,7 @@ def configuration(files, options=(), write=write):
 # The arguments of a run, in the order it shows them: what it computes, with which model and how, then what it reads and keeps
 PARAMETERS = (
     "task", "dataset", "subset", "model", "model_name", "hub_model_name", "architecture", "method", "shots", "prompt", "prompt_file", "prompt_digest",
-    "seed", "epochs", "batch_size", "gradient_accumulation_steps", "learning_rate", "weight_decay", "lora_r", "lora_alpha", "lora_dropout",
+    "seed", "epochs", "batch_size", "gradient_accumulation_steps", "learning_rate", "weight_decay", "half_precision", "lora_r", "lora_alpha", "lora_dropout",
     "max_position_embeddings", "train_ratio", "max_train_samples", "max_val_samples", "max_test_samples", "kept_epoch", "label_of_a_word",
     "offline", "keep_model", "devices", "strategy", "data_dir", "run_dir", "output_dir",
 )

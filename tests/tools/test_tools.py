@@ -814,6 +814,20 @@ def test_similarity_runs_of_before_are_not_averaged_with_the_ones_that_keep_thei
     assert sorted(runs.results()["some/model"]["clister|regr|1.0"]["spearman_correlation_coef"]) == [0.6, 0.8]
 
 
+def test_runs_in_half_precision_are_not_averaged_with_the_ones_in_single_precision(runs):
+    """The numbers of a run that is computed with 16 bits are not the ones of single precision: the two are not averaged together unless it is asked."""
+    runs.write_run("single", seed=0, scores=(0.5, 0.25))
+    runs.write_run("single_too", seed=1, scores=(0.6, 0.35), half_precision=None)
+    runs.write_run("half", seed=0, scores=(0.7, 0.45), half_precision=True)
+    completed = runs.collect_and_average_scores()
+    assert completed.returncode == 1 and not (runs.reports / "results.json").exists()
+    assert ("    half_precision (the fine-tuning of an encoder with numbers of 16 bits where 32 are not needed: a run that does not say it was computed in single precision)\n"
+            "        not set: 2 run(s)\n") in completed.stderr
+    assert "        True: 1 run(s)\n            runs/morfitt-cls/half.json\n" in completed.stderr and "--ignore half_precision" in completed.stderr
+    completed = runs.collect_and_average_scores("--ignore", "half_precision")
+    assert completed.returncode == 0 and sorted(runs.results()["some/model"]["morfitt|cls|1.0"]["macro_f1"]) == [0.5, 0.6, 0.7]
+
+
 FLAUBERT = "flaubert/flaubert_base_uncased"
 
 
