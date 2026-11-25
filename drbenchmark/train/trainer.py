@@ -23,7 +23,7 @@ from . import arguments, display, distributed, progress
 from .. import paths
 from ..corpus import registry as corpus_registry, sources as corpus_sources, store as corpus_store
 from ..metrics import registry as scores_registry
-from ..model import store as model_store
+from ..model import methods, store as model_store
 from ..task.base import model_of
 from .run import COMPUTED, DESCRIPTION, Run, create_run_name, environment, get_model_path, get_run_path, report_status
 from .runs import described_limits, limits_of, main_scores, shown_scores
@@ -399,6 +399,129 @@ With the repository of DrBenchmark, which builds what the model reads as when it
 ```bash
 python -m drbenchmark.predict.cli --model-dir <this directory> "..."
 ```
+"""
+    with open(os.path.join(directory, "README.md"), "w", encoding="utf-8") as f:
+        f.write(card)
+
+
+# What the run of a decoder keeps of its training: the small matrices that its method added to the model, or the model whole
+ADAPTER, WHOLE = "adapter", "model"
+
+
+def describe_decoder(run, model, prompt, metrics, directory, validation=None, answers=None):
+    """Write, next to what the run of a decoder kept of its training, what it is: for a program and for the reader.
+
+    - `drbenchmark.json`: the task, the model that was trained and how, the prompt that it learnt
+      to answer, with its texts, and the scores of the run.
+    - `README.md`: the same as a model card, which the HuggingFace Hub shows when the directory
+      is published there, with how the weights are loaded.
+
+    `prompt` is the prompt of the run as its results have it, and `answers` the number of the
+    examples of the test set and of the answers that could not be read.
+    """
+    args, task = run.args, run.task
+    script = os.path.realpath(sys.argv[0])
+    if arguments.is_in_repository(script):
+        script = os.path.relpath(script, paths.REPO_DIR)
+    kept = ADAPTER if args.method in methods.WITH_ADAPTERS else WHOLE
+    # A model that is not one of the HuggingFace Hub is a directory: its name is enough for a reader
+    shown_model = args.hub_model_name or os.path.basename(os.path.normpath(args.model_name))
+    limits = limits_of(vars(args))
+    names = ("epochs", "batch_size", "gradient_accumulation_steps", "learning_rate", "weight_decay", "train_ratio") + (tuple(methods.ADAPTERS) if kept == ADAPTER else ())
+    description = {
+        "task": args.task,
+        "kind": task.kind if task is not None else None,
+        "dataset": args.dataset,
+        "subset": args.subset,
+        "model": model_of(args),
+        "architecture": args.architecture,
+        "method": args.method,
+        "kept": kept,
+        "seed": args.seed,
+        "script": script,
+        "labels": run.labels,
+        "prompt": prompt,
+        "hyperparameters": {**{name: getattr(args, name) for name in names}, **limits},
+        "validation": validation,
+        "metrics": metrics,
+        "answers": answers,
+        "environment": environment(),
+        "hardware": run.hardware,
+        "sources": sources(run, model),
+    }
+    with open(os.path.join(directory, DESCRIPTION), "w", encoding="utf-8") as f:
+        json.dump(description, f, ensure_ascii=False, indent=4, default=np_encoder)
+
+    header = ["language: fr", f"library_name: {'peft' if kept == ADAPTER else 'transformers'}", "tags:", "- drbenchmark", "- biomedical"]
+    header += [f"- {args.method}"] if kept == ADAPTER else []
+    header.append("pipeline_tag: text-generation")
+    if args.hub_model_name:
+        header.append(f"base_model: {args.hub_model_name}")
+    corpus = corpus_registry.find(args.dataset)
+    if corpus is not None and isinstance(corpus.source, corpus_sources.Hub):
+        header += ["datasets:", f"- {corpus.source.repository}"]
+    scores = "\n".join(f"| {name} | {score:.4f} |" for name, score in main_scores(metrics).items())
+    hyperparameters = "\n".join(f"- {name}: {value}" for name, value in description["hyperparameters"].items())
+    unread = ""
+    if answers:
+        unread = f"\nAnswers that could not be read as predictions, which are wrong ones: {answers['unread']} of {answers['examples']}.\n"
+    best = ""
+    if validation and validation.get("score") is not None:
+        best = f": the ones of the epoch whose {validation['metric']} on the validation set is the lowest ({validation['score']:.4f})"
+    a_try = ""
+    if limits:
+        a_try = (f"\n**This run is a try**: it was given a number of examples of its corpus ({described_limits(limits)}), "
+                 "and its scores are not the ones of the task.\n")
+    if kept == ADAPTER:
+        what = (f"the small matrices that `{args.method}` added to the layers of `{shown_model}` and trained, without the weights of this model")
+        loading = f"""```python
+from peft import PeftModel
+from transformers import AutoModelForCausalLM, AutoTokenizer
+
+model = PeftModel.from_pretrained(AutoModelForCausalLM.from_pretrained("{args.hub_model_name or shown_model}"), "<this directory>")
+tokenizer = AutoTokenizer.from_pretrained("<this directory>")
+```
+
+`adapter_config.json` names the model that the matrices were added to as the run read it, which may be a directory of the machine of the run."""
+    else:
+        what = f"all the weights of `{shown_model}`, as the run trained them"
+        loading = """```python
+from transformers import AutoModelForCausalLM, AutoTokenizer
+
+model = AutoModelForCausalLM.from_pretrained("<this directory>")
+tokenizer = AutoTokenizer.from_pretrained("<this directory>")
+```"""
+    newline = "\n"
+    card = f"""---
+{newline.join(header)}
+---
+
+# {shown_model} trained on {args.task} ({args.method})
+
+This directory has what one run of [DrBenchmark](https://github.com/DrBenchmark/DrBenchmark), a benchmark of French biomedical
+language understanding, kept of its training: {what}.
+
+The model learnt to write the answer of each example of the training set of `{args.task}` after the prompt `{prompt['name']}` of the task
+({task.kind if task is not None else 'a task'}, on the dataset `{args.dataset}`{f" (subset `{args.subset}`)" if args.subset else ""}), with the seed {args.seed}.
+These weights are the ones that the run answered its test set with{best}.
+{a_try}
+## Scores on the test set
+
+| Metric | Score |
+|:-------|------:|
+{scores}
+{unread}
+## Training
+
+- method: {args.method}
+{hyperparameters}
+
+## Loading
+
+{loading}
+
+The model answers the prompt that it learnt: `{DESCRIPTION}` has its texts (`prompt`), with what is written here for programs.
+An answer is read as a prediction by the task of the repository of DrBenchmark, `{script}`.
 """
     with open(os.path.join(directory, "README.md"), "w", encoding="utf-8") as f:
         f.write(card)

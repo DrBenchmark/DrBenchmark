@@ -1242,9 +1242,10 @@ def test_every_argument_of_a_run_says_where_its_value_comes_from(models_file, tm
     assert origins["architecture"] == str(models_file) and origins["method"] == "implicit: the first method of a decoder" and "epochs" not in origins
     assert (origins["prompt"], origins["prompt_file"], origins["prompt_digest"]) == (
         "implicit: the first prompt of the file", "implicit: the file that has the prompt", "implicit: what the prompt has")
-    # Whatever is given of it: the weights of a decoder are not kept
-    assert origins["keep_model"] == "not used: a run of a decoder keeps no model"
-    assert origins_of("cas-cls", "--seed", "1", "--keep_model", "true", model="Writer")[1]["keep_model"] == "not used: a run of a decoder keeps no model"
+    # Whatever is given of it: a run that trains nothing has no model to keep
+    assert origins["keep_model"] == "not used: a run that trains nothing has no model of its own"
+    assert origins_of("cas-cls", "--seed", "1", "--keep_model", "true", model="Writer")[1]["keep_model"] == "not used: a run that trains nothing has no model of its own"
+    assert origins_of("cas-cls", "--seed", "1", "--shots", "3", "--keep_model", "false", model="Writer")[1]["keep_model"] == "not used: a run that trains nothing has no model of its own"
     # A number of examples names the method, and a method the number of examples that it shows
     args, origins = origins_of("cas-cls", "--seed", "1", "--shots", "3", model="Writer")
     assert (origins["method"], origins["shots"]) == ("implicit: the number of examples that the run shows", "command line")
@@ -1258,6 +1259,21 @@ def test_every_argument_of_a_run_says_where_its_value_comes_from(models_file, tm
     assert set(origins) == {name for name, value in args.items() if value is not None}
     assert (origins["batch_size"], origins["learning_rate"], origins["lora_alpha"]) == ("implicit: the value of `lora` for a decoder",) * 3
     assert (origins["lora_r"], origins["epochs"], origins["method"]) == ("command line",) * 3 and "max_position_embeddings" not in origins
+
+    # What a decoder keeps of its training: the small matrices of a method that trains some, and all its weights when it is asked
+    for method in ("lora", "qlora", "dora"):
+        args, origins = origins_of("cas-cls", "--seed", "1", "--method", method, model="Writer")
+        assert (args["keep_model"], origins["keep_model"]) == (True, "implicit: a run keeps the small matrices that it trained")
+        args, origins = origins_of("cas-cls", "--seed", "1", "--method", method, "--keep_model", "false", model="Writer")
+        assert (args["keep_model"], origins["keep_model"]) == (False, "command line")
+    args, origins = origins_of("cas-cls", "--seed", "1", "--method", "full_finetuning", model="Writer")
+    assert (args["keep_model"], origins["keep_model"]) == (False, "implicit: all the weights of a decoder are as large as the model: `--keep_model true` keeps them")
+    args, origins = origins_of("cas-cls", "--seed", "1", "--method", "full_finetuning", "--keep_model", "true", model="Writer")
+    assert (args["keep_model"], origins["keep_model"]) == (True, "command line")
+    # An encoder keeps its best model, as it did
+    args, origins = origins_of("cas-cls", "--seed", "1")
+    assert (args["keep_model"], origins["keep_model"]) == (True, "implicit: a run keeps its best model")
+    assert origins_of("cas-cls", "--seed", "1", "--keep_model", "false")[0]["keep_model"] is False
 
     # A similarity run says which epoch it keeps
     args, origins = origins_of("clister-regr", "--seed", "1")

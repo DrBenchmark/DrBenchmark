@@ -10,9 +10,9 @@ the best model and the state of the training, and stop. The run that started the
 this model, evaluates it on the test set and writes its results as a run on one GPU does: one
 process evaluates on the test set and writes.
 
-A run that keeps no model, as the one of a decoder, is left the weights that the processes
-trained: its small matrices, or all its weights. It gives them to the model that it loaded, which
-then answers the test set as the model of a run on one GPU does.
+The run of a decoder is left the weights that the processes trained: its small matrices, or all
+its weights. It gives them to the model that it loaded, which then answers the test set as the
+model of a run on one GPU does, and it writes itself what it keeps of them.
 
 A machine without GPUs can try it: with `DRBENCHMARK_DISTRIBUTED_ON_CPU=1` in the environment,
 the processes share the CPU instead. It is slower than one process: it is only a way to check
@@ -33,7 +33,7 @@ ON_CPU = "DRBENCHMARK_DISTRIBUTED_ON_CPU"
 # What the first process of the training writes in the directory of the checkpoints, for the run that started it
 STATE = "state_of_the_training.json"
 HARDWARE = "hardware_of_the_training.json"
-# The weights that the processes trained, in the same directory: for a run that keeps no model
+# The weights that the processes trained, in the same directory: for a run whose processes do not write its model
 WEIGHTS = "trained_weights.pt"
 
 

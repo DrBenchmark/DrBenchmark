@@ -9,7 +9,7 @@ training set (`--train_ratio`), nor a number of examples (`--max_*_samples`).
 
 import os
 
-from ..train.runs import best_run
+from ..train.runs import best_run, of_a_decoder
 
 
 def size_of(directory):
@@ -48,12 +48,18 @@ def taken_to_predict(runs):
 
 
 def models_to_remove(runs, everything):
-    """The runs whose kept model is removed, and the ones whose model stays."""
+    """The runs whose kept model is removed, and the ones whose model stays.
+
+    The models that the command which predicts does not take are removed: the ones of the runs of
+    an encoder that are not the best of their task for their model. What the run of a decoder
+    kept of its training stays, as no command chooses among them: `everything` removes it too.
+    """
     kept = with_their_model(runs)
     if everything:
         return kept, []
     taken = taken_to_predict(kept)
-    return [run for run in kept if run.path not in taken], [run for run in kept if run.path in taken]
+    stay = [run for run in kept if run.path in taken or of_a_decoder(run)]
+    return [run for run in kept if run not in stay], stay
 
 
 def publish(directory, repository, private=False, message=None):

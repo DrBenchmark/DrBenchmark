@@ -113,7 +113,7 @@ A copy is not replaced without `--force`: for the model and the tasks above, the
 
 ## The models that the runs kept
 
-Each run keeps its best model in `models/fine_tuned/<task>/<run>/`: about 440 MB for a model of the size of BERT base, with the names of its classes, a description (`drbenchmark.json`) and a model card (`README.md`).
+Each run that fine-tunes an encoder keeps its best model in `models/fine_tuned/<task>/<run>/`: about 440 MB for a model of the size of BERT base, with the names of its classes, a description (`drbenchmark.json`) and a model card (`README.md`). The run of a decoder that trains small matrices (`lora`, `qlora`, `dora`) keeps them there too, without the weights of its model, and one that trains all its weights keeps them when it is given `--keep_model true`: see [decoders.md](./decoders.md). They are listed with the other ones, as `model [lora]`; the command that predicts does not take them, and `remove --fine-tuned` leaves them unless it is given `--all`.
 
 ```bash
 python -m drbenchmark.model.cli list --fine-tuned

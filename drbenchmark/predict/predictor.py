@@ -12,7 +12,7 @@ from ..metrics import registry as metrics_registry
 from ..model import store as model_store
 from ..task import registry
 from ..train.run import DESCRIPTION
-from ..train.runs import best_run, described_limits, limits_of, on_the_whole_corpus, read_runs
+from ..train.runs import best_run, described_limits, limits_of, of_a_decoder, on_the_whole_corpus, read_runs
 
 
 # The words of a sentence, as most datasets of the benchmark split it: the punctuation is
@@ -116,6 +116,14 @@ def list_runs(task=None, model=None):
 def chosen_run(task, model, seed=None):
     """The run of a task for a model whose kept model is used, and the runs it was chosen among."""
     of_the_model = read_runs(task, model)
+    if of_the_model and all(of_a_decoder(run) for run in of_the_model):
+        kept = sorted(run.model_dir for run in of_the_model if run.model_dir is not None)
+        raise PredictError(
+            f"The runs of {task} for {model} are the ones of a decoder: the command that predicts takes the model of a run that fine-tuned an encoder.\n"
+            + ("What they kept of their training is in " + ", ".join(kept) + f": {DESCRIPTION} and README.md say there how it is loaded." if kept
+               else "They kept nothing of a training."))
+    # The model of an encoder, when the model also has runs that asked it as a decoder
+    of_the_model = [run for run in of_the_model if not of_a_decoder(run)]
     runs = [run for run in of_the_model if on_the_whole_corpus(run)]
     if not runs and of_the_model:
         raise PredictError(
@@ -247,6 +255,9 @@ def load(task=None, model=None, seed=None, model_dir=None):
     """Load the model that a run kept: the one of a task for a model, or the one of a directory."""
     description = {}
     if model_dir is not None:
+        if os.path.isfile(os.path.join(model_dir, "adapter_config.json")):
+            raise PredictError(f"{model_dir} has the small matrices that a decoder trained (adapter_config.json): the command that predicts takes the model of a run "
+                               f"that fine-tuned an encoder. README.md says there how they are loaded.")
         if not os.path.isfile(os.path.join(model_dir, "config.json")):
             raise PredictError(f"{model_dir} is not the directory of a model: it has no config.json")
     else:
@@ -273,6 +284,9 @@ def load(task=None, model=None, seed=None, model_dir=None):
         raise PredictError(
             f"{model_dir} has no {DESCRIPTION}, which says what the task of the model is: "
             "it was kept by an earlier version of the scripts. Give its task with --task.")
+    if description.get("architecture") == "decoder":
+        raise PredictError(f"{model_dir} has the weights of a decoder that a run trained ({description.get('method')}): the command that predicts takes the model of a run "
+                           "that fine-tuned an encoder. README.md says there how they are loaded.")
 
     # Once the model is found: what predicts is slow to load
     script = script_for(description)

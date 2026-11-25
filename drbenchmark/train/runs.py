@@ -7,7 +7,7 @@ from glob import glob
 
 from .. import paths
 from ..metrics import registry
-from ..model.methods import WITHOUT_TRAINING
+from ..model.methods import WITH_ADAPTERS, WITHOUT_TRAINING
 from ..model.store import is_same, name_in_results
 from .run import written
 
@@ -15,6 +15,18 @@ from .run import written
 # ---------------------------------------------------------------------------------------------
 # The runs, and the models that they kept
 # ---------------------------------------------------------------------------------------------
+
+# What the directory of a kept model has: the configuration of a model, or the one of the small matrices that a decoder trained
+KEPT_FILES = ("config.json", "adapter_config.json")
+# The score of the validation set that chooses the epoch of a decoder which is trained
+LOSS = "loss"
+DECODER = "decoder"
+
+
+def of_a_decoder(run):
+    """Whether a run is the one of a decoder: what it kept of its training is not a model that the command which predicts loads."""
+    return run.hyperparameters.get("architecture") == DECODER
+
 
 # The options that give a run at most a number of examples of a split, and how each split is named when they are displayed
 LIMITS = {"max_train_samples": "train", "max_val_samples": "validation", "max_test_samples": "test"}
@@ -97,9 +109,10 @@ def read_run(path):
     state = results.get("trainer_state") or {}
     validation = results.get("validation") or {}
     metric = validation.get("metric")
-    # The error of a similarity score is the only score of the benchmark that is better when it is lower
-    lowest = registry.LOWER_IS_BETTER
-    lower_is_better = metric in lowest if metric else any(f"eval_{name}" in entry for name in lowest for entry in state.get("log_history") or [])
+    # The error of a similarity score is the only score of the benchmark that is better when it is lower, with the loss
+    # that chooses the epoch of a decoder which is trained
+    lowest = registry.LOWER_IS_BETTER | {LOSS}
+    lower_is_better = metric in lowest if metric else any(f"eval_{name}" in entry for name in registry.LOWER_IS_BETTER for entry in state.get("log_history") or [])
 
     model_dir, missing = None, None
     if results.get("model_name") is None:
@@ -108,12 +121,16 @@ def read_run(path):
         method = hyperparameters.get("method")
         if method in WITHOUT_TRAINING:
             missing = f"not trained ({method})"
+        elif hyperparameters.get("architecture") == DECODER and not (method in WITH_ADAPTERS and hyperparameters.get("keep_model") is False):
+            # All the weights of a decoder are only kept when it is asked, and a run of before kept nothing of a decoder
+            missing = "not kept (a decoder)"
         else:
-            missing = "not kept (a decoder)" if hyperparameters.get("architecture") == "decoder" else "not kept (--keep_model false)"
+            missing = "not kept (--keep_model false)"
     else:
         # The run wrote the path from the directory of its results
         model_dir = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(path)), results["model_name"]))
-        if not os.path.isfile(os.path.join(model_dir, "config.json")):
+        # A model, or the small matrices that a decoder trained
+        if not any(os.path.isfile(os.path.join(model_dir, name)) for name in KEPT_FILES):
             model_dir, missing = None, "not here"
 
     return Run(
@@ -156,10 +173,11 @@ def best_run(runs):
     """The run whose kept model is taken among the ones of a task for a model: the best one on the validation set.
 
     The runs on a part of the training set are not taken, nor the tries, which were given a
-    number of examples: their score on the validation set is not the one of the other runs.
-    None when no run kept its model.
+    number of examples: their score on the validation set is not the one of the other runs. The
+    runs of a decoder are not taken either: what they kept is not a model that predicts as the one
+    of an encoder does. None when no run kept such a model.
     """
-    candidates = [run for run in runs if run.model_dir is not None and on_the_whole_corpus(run)]
+    candidates = [run for run in runs if run.model_dir is not None and on_the_whole_corpus(run) and not of_a_decoder(run)]
     if not candidates:
         return None
 

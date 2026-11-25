@@ -235,7 +235,9 @@ def add_arguments(parser, but=()):
              "at least 1. A test set that has fewer examples is used whole.")
     add("--keep_model", type=str2bool, required=False, metavar="{true,false}",
         help="Keep the best model of the run, to predict with it later (default: true). With false, only "
-             "the results of the run are kept: its scores and its predictions on the test set.")
+             "the results of the run are kept: its scores and its predictions on the test set. A decoder that is trained "
+             "keeps its small matrices (lora, qlora, dora: default true), or all its weights, which are as large as the "
+             "model (full_finetuning: default false).")
     add("--devices", type=devices, required=False, metavar="{cpu,N}",
         help="What the run is computed on: cpu, or a number of GPUs (default: 1, the first GPU that is visible, even "
              "when several are). Several GPUs are used by one run with --strategy ddp.")
@@ -359,8 +361,9 @@ def read_arguments(argv=None, origins=None):
 
     require(REQUIRED)
 
-    # The best model of a run is kept unless it is said not to be
-    if args['keep_model'] is None:
+    # The best model of a run is kept unless it is said not to be: what a decoder keeps depends on its method, see below
+    keeps_what_is_said = args['keep_model'] is not None
+    if not keeps_what_is_said:
         decided('keep_model', True, "a run keeps its best model")
 
     # Without gradient accumulation, the weights are updated after each batch
@@ -487,6 +490,17 @@ def read_arguments(argv=None, origins=None):
     else:
         require(REQUIRED_TO_TRAIN)
 
+    # What a decoder keeps of its training, unless it is said otherwise. The small matrices of a method that trains some are
+    # tens of megabytes, and are kept as the model of an encoder is. All the weights of a decoder are as large as the model,
+    # several gigabytes for each run: they are only kept when it is asked. A run that trains nothing has nothing to keep
+    if args['architecture'] == DECODER:
+        if args['method'] in methods.WITHOUT_TRAINING:
+            origins['keep_model'] = "not used: a run that trains nothing has no model of its own"
+        elif not keeps_what_is_said and args['method'] in methods.WITH_ADAPTERS:
+            decided('keep_model', True, "a run keeps the small matrices that it trained")
+        elif not keeps_what_is_said:
+            decided('keep_model', False, "all the weights of a decoder are as large as the model: `--keep_model true` keeps them")
+
     # The small matrices of LoRA: the ones of the methods that train some
     trained_by = ", ".join(f"`{method}`" for method in methods.WITH_ADAPTERS[:-1]) + f" and `{methods.WITH_ADAPTERS[-1]}`"
     for name in methods.ADAPTERS:
@@ -515,8 +529,6 @@ def read_arguments(argv=None, origins=None):
             args['prompt'] = prompt.name
         decided('prompt_file', prompt.file, "the file that has the prompt")
         decided('prompt_digest', prompt.digest, "what the prompt has")
-        # Whatever is given: the weights of a decoder are not the ones of a run
-        origins['keep_model'] = "not used: a run of a decoder keeps no model"
     elif typed('prompt'):
         raise Refused(f"`--prompt {args['prompt']}`: a prompt is what a decoder is asked, and {model.name} is an encoder.")
     else:

@@ -361,11 +361,16 @@ def remove_copies(names, yes):
 # The models that the runs kept
 # ---------------------------------------------------------------------------------------------
 
+def model_of(run):
+    """The model of a run where the kept models are listed: with what the run of a decoder trained of it, `model [lora]`."""
+    return f"{run.model} [{run.hyperparameters.get('method')}]" if runs_reader.of_a_decoder(run) else run.model
+
+
 def described(run):
     part = "" if run.train_ratio == 1.0 else f", {run.train_ratio:g} of the training set"
     if run.limits:
         part += f", max examples: {runs_reader.described_limits(run.limits)}"
-    return f"({run.task}, {run.model}, seed {run.seed}{part})"
+    return f"({run.task}, {model_of(run)}, seed {run.seed}{part})"
 
 
 def list_fine_tuned(task, model):
@@ -381,7 +386,7 @@ def list_fine_tuned(task, model):
     for run in runs:
         validation = "-" if run.validation is None else f"{run.validation:.4f}" + (f" ({run.validation_metric})" if run.validation_metric else "")
         part = ([f"{run.train_ratio:g}"] if parts else []) + ([runs_reader.described_limits(run.limits) or "-"] if tries else [])
-        rows.append([run.task, run.model, str(run.seed)] + part
+        rows.append([run.task, model_of(run), str(run.seed)] + part
                     + [validation, fine_tuned.as_size(fine_tuned.size_of(run.model_dir)), "yes" if run.path in taken else "no", shown(run.model_dir)])
     return table(rows)
 
@@ -398,6 +403,10 @@ def remove_fine_tuned(task, model, everything, yes):
 
     models = f"{len(removed)} model{'s' if len(removed) != 1 else ''}"
     stay = f"{len(kept)} model{'s' if len(kept) != 1 else ''} stay{'s' if len(kept) == 1 else ''}"
+    decoders = sum(runs_reader.of_a_decoder(run) for run in kept)
+    if decoders:
+        # No command chooses among them: they are only removed when everything is
+        stay += f", {decoders} of them the weights that a decoder trained (--all removes them too)"
     if not removed:
         print(f"No model to remove: {stay}.")
     elif yes:
@@ -413,8 +422,8 @@ def publish(args):
 
     if args.model_dir is not None:
         directory = args.model_dir
-        if not os.path.isfile(os.path.join(directory, "config.json")):
-            raise ModelError(f"{directory} is not the directory of a model: it has no config.json")
+        if not any(os.path.isfile(os.path.join(directory, name)) for name in runs_reader.KEPT_FILES):
+            raise ModelError(f"{directory} is not the directory of a model: it has neither config.json nor adapter_config.json")
         what = f"the model of {directory}"
     else:
         try:

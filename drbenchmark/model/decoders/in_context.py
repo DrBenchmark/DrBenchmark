@@ -138,11 +138,13 @@ def answer(task, args=None):
     write_answers(run, task, model, tokenizer, prompt, test, labels, shown, **shots)
 
 
-def write_answers(run, task, model, tokenizer, prompt, test, labels, shown=(), **more):
+def write_answers(run, task, model, tokenizer, prompt, test, labels, shown=(), kept=None, **more):
     """Ask a model for its answer to each example of the test set, read and score its answers, and write the results of the run.
 
     `shown` are the examples that the model reads before each of them, and `more` what the run has
-    of its own in its results: the examples that it showed, or the state of its training.
+    of its own in its results: the examples that it showed, or the state of its training. `kept` is
+    the directory where a run that trained its model wrote what it trained: what describes it is
+    written there, with the scores of the run.
     """
     try:
         answers = answers_of(model, tokenizer, prompt, task, test, labels, shown)
@@ -158,14 +160,19 @@ def write_answers(run, task, model, tokenizer, prompt, test, labels, shown=(), *
             f"{too_long} of the {len(test)} examples have a prompt that the model cannot read whole: it reads {generation.context_of(model)} tokens, "
             "with the ones of its answer. They have no answer.")
 
+    metrics = task.metrics(references, predictions, labels)
+    described = {**prompt.described(), "chat_template": tokenizer.chat_template is not None}
+    if kept is not None:
+        training.describe_decoder(run, model, described, metrics, kept, validation=more.get("validation"), answers={"examples": len(test), "unread": unread})
     training.write_results(
         run,
-        metrics=task.metrics(references, predictions, labels),
+        metrics=metrics,
+        kept=kept,
         identifiers=list(test[task.id_column]),
         real_labels=[in_results(task, reference, labels) for reference in references],
         system_predictions=[in_results(task, prediction, labels) for prediction in predictions],
         loaded=model,
         answers={"texts": answers, "unread": unread, "too_long": too_long},
-        prompt={**prompt.described(), "chat_template": tokenizer.chat_template is not None},
+        prompt=described,
         **more,
     )

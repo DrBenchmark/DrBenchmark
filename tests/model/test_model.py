@@ -2251,6 +2251,90 @@ def test_models_that_are_not_taken_to_predict_are_removed(model_command, kept_mo
     assert model_command("remove", "--fine-tuned", "--yes") == ["No model to remove: 3 models stay."]
 
 
+def with_what_decoders_kept(runs):
+    """Two runs of a decoder that kept the small matrices of `lora`, and one that kept all the weights that it trained: {name: results}."""
+    paths = {}
+    for name, seed, validation, method in (("matrices", 0, 0.9, "lora"), ("better matrices", 1, 0.4, "lora"), ("whole", 0, 0.7, "full_finetuning")):
+        paths[name] = runs.write(seed=seed, validation=validation, metric="loss", model="some/decoder", architecture="decoder", method=method, keep_model=True)
+        directory = runs.model_dir(paths[name])
+        if method == "lora":
+            (directory / "config.json").rename(directory / "adapter_config.json")
+        (directory / ("adapter_model.safetensors" if method == "lora" else "model.safetensors")).write_bytes(b"0" * 500)
+    return paths
+
+
+def test_what_decoders_kept_is_listed_and_stays(model_command, kept_models):
+    """What the run of a decoder kept of its training is listed with the kept models, under what the run did. No command chooses among them: they stay, unless everything is removed."""
+    from drbenchmark.predict import predictor
+
+    runs, paths = kept_models
+    decoders = with_what_decoders_kept(runs)
+    lines = [re.split(r"  +", line) for line in model_command("list", "--fine-tuned", "--model", "some/decoder")]
+    assert lines[0] == ["task", "model", "seed", "validation", "size", "taken to predict", "directory"]
+    assert [line[:6] for line in lines[1:]] == [
+        ["cas-pos", "some/decoder [full_finetuning]", "0", "0.7000 (loss)", "502 bytes", "no"],
+        ["cas-pos", "some/decoder [lora]", "0", "0.9000 (loss)", "502 bytes", "no"],
+        ["cas-pos", "some/decoder [lora]", "1", "0.4000 (loss)", "502 bytes", "no"]]
+
+    # The models of the encoders that the command which predicts does not take are to remove, and what the decoders kept stays
+    assert model_command("remove", "--fine-tuned") == [
+        f"{runs.model_dir(paths['first'])}  1.5 kB  (cas-pos, {MODEL}, seed 0)",
+        f"{runs.model_dir(paths['part'])}  1.5 kB  (cas-pos, {MODEL}, seed 2, 0.25 of the training set)",
+        "2 models to remove, 3.0 kB: 6 models stay, 3 of them the weights that a decoder trained (--all removes them too). "
+        "Nothing was removed: give --yes to remove them.",
+    ]
+    assert model_command("remove", "--fine-tuned", "--model", "some/decoder", "--yes") == [
+        "No model to remove: 3 models stay, 3 of them the weights that a decoder trained (--all removes them too)."]
+    assert all(runs.model_dir(path).is_dir() for path in decoders.values())
+    # The directory of small matrices is published as the one of a model is: what would be sent is shown first
+    matrices = runs.model_dir(decoders["matrices"])
+    assert model_command("publish", "--model-dir", matrices, "--repository", "my-org/my-matrices") == [
+        f"the model of {matrices}: {matrices}, 502 bytes", "    adapter_config.json, adapter_model.safetensors",
+        "To publish in https://huggingface.co/my-org/my-matrices (public). Nothing was published: give --yes to publish it."]
+    # Everything is removed when it is asked
+    removed = model_command("remove", "--fine-tuned", "--model", "some/decoder", "--all", "--yes")
+    assert removed[0] == f"{runs.model_dir(decoders['whole'])}  502 bytes  (cas-pos, some/decoder [full_finetuning], seed 0)"
+    assert removed[-1] == "3 models removed, 1.5 kB: 0 models stay." and not any(runs.model_dir(path).is_dir() for path in decoders.values())
+
+    # Once it is removed, the command that predicts says that the runs kept nothing
+    with pytest.raises(predictor.PredictError) as refused:
+        predictor.chosen_run("cas-pos", "some/decoder")
+    assert str(refused.value) == ("The runs of cas-pos for some/decoder are the ones of a decoder: the command that predicts takes the model of a run "
+                                  "that fine-tuned an encoder.\nThey kept nothing of a training.")
+
+
+def test_command_that_predicts_says_where_what_a_decoder_kept_is(kept_models, repository):
+    """The runs of a decoder are listed with what they kept, and are not taken to predict: the error says where their weights are."""
+    from drbenchmark.predict import predictor
+
+    runs, _ = kept_models
+    decoders = with_what_decoders_kept(runs)
+    with pytest.raises(predictor.PredictError) as refused:
+        predictor.chosen_run("cas-pos", "some/decoder")
+    said = str(refused.value).splitlines()
+    assert said[0] == "The runs of cas-pos for some/decoder are the ones of a decoder: the command that predicts takes the model of a run that fine-tuned an encoder."
+    assert said[1] == ("What they kept of their training is in " + ", ".join(sorted(str(runs.model_dir(path)) for path in decoders.values()))
+                       + ": drbenchmark.json and README.md say there how it is loaded.")
+    lines = [re.split(r"  +", line) for line in predictor.list_runs("cas-pos", "some/decoder").splitlines()[1:4]]
+    assert [line[-1] for line in lines] == ["yes", "yes", "yes"] and [line[3] for line in lines] == ["0.7000 (loss)", "0.9000 (loss)", "0.4000 (loss)"]
+    # The directory of what a decoder kept is not the one of a model that predicts
+    for name, said in (("matrices", "has the small matrices that a decoder trained (adapter_config.json)"), ):
+        with pytest.raises(predictor.PredictError, match="takes the model of a run that fine-tuned an encoder") as refused:
+            predictor.load(model_dir=str(runs.model_dir(decoders[name])))
+        assert said in str(refused.value)
+    whole = runs.model_dir(decoders["whole"])
+    (whole / "drbenchmark.json").write_text(json.dumps({"task": "cas-pos", "architecture": "decoder", "method": "full_finetuning"}))
+    with pytest.raises(predictor.PredictError) as refused:
+        predictor.load(model_dir=str(whole))
+    assert str(refused.value) == (f"{whole} has the weights of a decoder that a run trained (full_finetuning): the command that predicts takes the model of a run "
+                                  "that fine-tuned an encoder. README.md says there how they are loaded.")
+    # A model that has runs as an encoder and as a decoder predicts with the model of its runs as an encoder, whatever the seed that is asked
+    encoder = runs.write(seed=0, validation=0.6, model="some/decoder")
+    assert predictor.chosen_run("cas-pos", "some/decoder")[0].path == str(encoder) == predictor.chosen_run("cas-pos", "some/decoder", seed=0)[0].path
+    with pytest.raises(predictor.PredictError, match="No run of cas-pos for some/decoder has the seed 1: the seeds of its runs are 0."):
+        predictor.chosen_run("cas-pos", "some/decoder", seed=1)
+
+
 def test_only_the_directories_that_the_runs_save_are_removed(model_command, kept_models, repository):
     """Results that give another directory for their model, e.g. the model that was fine-tuned: it is left."""
     runs, paths = kept_models
@@ -2352,7 +2436,7 @@ def test_directory_of_a_kept_model_is_published(model_command, kept_models, api,
     assert len(model_command("publish", "--model-dir", moved, "--repository", "my-org/my-model")) == 3
 
     assert refused(model_command, "publish", "--model-dir", tmp_path, "--repository", "my-org/my-model") == (
-        f"{tmp_path} is not the directory of a model: it has no config.json")
+        f"{tmp_path} is not the directory of a model: it has neither config.json nor adapter_config.json")
 
 
 def test_what_cannot_be_published_is_said(model_command, kept_models, monkeypatch):

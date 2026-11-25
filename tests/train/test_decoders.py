@@ -239,10 +239,21 @@ def test_decoder_is_trained_for_a_task(task_name, method, run_recipe, tiny_decod
     state = result["trainer_state"]
     assert state["epoch"] == 1 and result["validation"] == {"metric": "loss", "score": state["best_metric"]} and state["best_metric"] > 0
     assert [entry["eval_loss"] for entry in state["log_history"] if "eval_loss" in entry][0] == state["best_metric"]
-    # The run keeps no model, and leaves nothing of its training
-    assert result["model_name"] is None and list((run.directory / "models").iterdir()) == []
+    # What the run keeps of its training: the small matrices of `lora`, without the weights of the model, and nothing of all the
+    # weights of a model unless it is asked. Nothing else is left: neither checkpoints, nor the weights of processes
     read = runs.read_run(str(run.run_files[0]))
-    assert (read.model_dir, read.missing, read.validation, read.validation_metric) == (None, "not kept (a decoder)", state["best_metric"], "loss")
+    kept = run.directory / "models" / run.run_files[0].stem
+    if method == "lora":
+        assert result["model_name"] == f"../models/{kept.name}" and hyperparameters["keep_model"] is True
+        assert [path.name for path in (run.directory / "models").iterdir()] == [kept.name]
+        assert {"adapter_config.json", "adapter_model.safetensors", "drbenchmark.json", "README.md", "tokenizer_config.json"} <= {path.name for path in kept.iterdir()}
+        assert not (kept / "config.json").exists() and not (kept / "model.safetensors").exists()
+        assert (read.model_dir, read.missing) == (str(kept), None)
+    else:
+        assert result["model_name"] is None and list((run.directory / "models").iterdir()) == [] and hyperparameters["keep_model"] is False
+        assert (read.model_dir, read.missing) == (None, "not kept (a decoder)")
+    # The loss that chose the epoch of the run is better when it is lower
+    assert (read.validation, read.validation_metric, read.lower_is_better) == (state["best_metric"], "loss", True)
     assert result["hardware"]["processes"] == 1 and result["hardware"]["dtype"] == "float32" and result["hardware"]["device"] in ("cpu", "cuda", "mps")
 
     # The test set is answered with the prompt of the run, and its answers are read as the ones of a run that trains nothing
@@ -281,6 +292,89 @@ def test_training_teaches_a_decoder_to_write_answers(method, learning_rate, run_
     assert result["trainer_state"]["global_step"] == 12 and "Training: 12 examples, 4 epochs, 12 steps" in run.log
 
 
+def answers_of_what_was_kept(run, base):
+    """What a model answers for the test set of a run once it is given what the run kept of its training: the small matrices that it trained, or all its weights."""
+    from transformers import AutoModelForCausalLM, AutoTokenizer
+
+    from drbenchmark.model.decoders import in_context
+
+    result = run.result
+    kept = run.directory / "models" / run.run_files[0].stem
+    task = Task(result["hyperparameters"]["task"])
+    if (kept / "adapter_config.json").is_file():
+        import peft
+
+        model = peft.PeftModel.from_pretrained(AutoModelForCausalLM.from_pretrained(base), kept)
+    else:
+        model = AutoModelForCausalLM.from_pretrained(kept)
+    model.eval()
+    tokenizer = AutoTokenizer.from_pretrained(kept)
+    script = defined(task)
+    labels = script.label_names(synthetic.dataset_of(task.recipe, task.subset))
+    test = synthetic.dataset_of(task.recipe, task.subset)["test"]
+    return in_context.answers_of(model, tokenizer, prompts.find(task.config_path), script, test, labels)
+
+
+@pytest.mark.parametrize("method, learning_rate, options", [("lora", "0.02", ()), ("full_finetuning", "0.005", ("--keep_model", "true"))])
+def test_what_a_decoder_trained_is_kept_and_answers_as_the_run_did(method, learning_rate, options, run_recipe, drawn_decoder):
+    """The small matrices of `lora`, or all the weights when it is asked: given back to the model, they write the answers of the run, which are not the ones of the model before it."""
+    from drbenchmark.predict import predictor
+    from drbenchmark.train import runs
+
+    run = run_recipe("frenchmedmcqa-mcqa", drawn_decoder, *DECODER, "--method", method, "--epochs", "4", "--learning_rate", learning_rate,
+                     "--gradient_accumulation_steps", "1", "--devices", "cpu", *options)
+    result = run.result
+    kept = run.directory / "models" / run.run_files[0].stem
+    assert result["model_name"] == f"../models/{kept.name}" and result["hyperparameters"]["keep_model"] is True
+    files = {path.name for path in kept.iterdir()}
+    if method == "lora":
+        # The matrices alone: the weights of the model are not written again
+        assert {"adapter_config.json", "adapter_model.safetensors"} <= files and not {"config.json", "model.safetensors"} & files
+        assert (kept / "adapter_model.safetensors").stat().st_size < sum(path.stat().st_size for path in drawn_decoder.glob("*.safetensors"))
+    else:
+        assert {"config.json", "model.safetensors"} <= files and "adapter_config.json" not in files
+
+    # What is kept writes the answers of the run, and the model as it was writes other ones
+    untrained = run_recipe("frenchmedmcqa-mcqa", drawn_decoder, *DECODER)
+    assert answers_of_what_was_kept(run, drawn_decoder) == result["answers"]["texts"] != untrained.result["answers"]["texts"]
+
+    # What describes it, for a program: the task, the model, the method, the prompt with its texts, and the scores of the run
+    description = read_json(kept / "drbenchmark.json")
+    prompt = prompts.find(Task("frenchmedmcqa-mcqa").config_path)
+    assert (description["task"], description["architecture"], description["method"], description["seed"]) == ("frenchmedmcqa-mcqa", "decoder", method, 0)
+    assert description["kept"] == ("adapter" if method == "lora" else "model") and description["model"] == str(drawn_decoder)
+    assert description["prompt"] == {**prompt.described(), "chat_template": True} == result["prompt"] and description["prompt"]["user"]
+    assert description["metrics"] == result["metrics"] and description["validation"] == result["validation"]
+    assert description["answers"] == {"examples": N_TEST, "unread": result["answers"]["unread"]}
+    trained_with = {"epochs": 4, "batch_size": 4, "gradient_accumulation_steps": 1, "learning_rate": float(learning_rate), "weight_decay": 0.0, "train_ratio": 1.0}
+    assert description["hyperparameters"] == {**trained_with, **({"lora_r": 16, "lora_alpha": 32, "lora_dropout": 0.05} if method == "lora" else {})}
+    # And for a reader: a model card, which says how it is loaded
+    card = (kept / "README.md").read_text(encoding="utf-8")
+    assert f"library_name: {'peft' if method == 'lora' else 'transformers'}" in card and "pipeline_tag: text-generation" in card
+    assert f"# {drawn_decoder.name} trained on frenchmedmcqa-mcqa ({method})" in card and f"- method: {method}" in card
+    assert ("PeftModel.from_pretrained(AutoModelForCausalLM.from_pretrained(" in card) == (method == "lora")
+    assert f"Answers that could not be read as predictions, which are wrong ones: {result['answers']['unread']} of {N_TEST}." in card
+
+    # What reads the runs finds it, and the command that predicts says that it takes the model of an encoder
+    read = runs.read_run(str(run.run_files[0]))
+    assert (read.model_dir, read.missing, runs.of_a_decoder(read), runs.best_run([read])) == (str(kept), None, True, None)
+    with pytest.raises(predictor.PredictError, match="the command that predicts takes the model of a run that fine-tuned an encoder"):
+        predictor.load(model_dir=str(kept))
+
+
+def test_small_matrices_are_not_kept_when_it_is_asked(run_recipe, tiny_decoder):
+    """`--keep_model false`: the run answers its test set and keeps nothing of its training, as it is asked."""
+    from drbenchmark.train import runs
+
+    run = run_recipe("cas-cls", tiny_decoder, *DECODER, "--method", "lora", "--keep_model", "false")
+    result = run.result
+    assert result["model_name"] is None and list((run.directory / "models").iterdir()) == [] and len(result["answers"]["texts"]) == N_TEST
+    read = runs.read_run(str(run.run_files[0]))
+    assert (read.model_dir, read.missing) == (None, "not kept (--keep_model false)")
+    # It is the run that keeps its matrices: what is kept is not what is computed
+    assert run.run_files[0].name == run_recipe("cas-cls", tiny_decoder, *DECODER, "--method", "lora").run_files[0].name
+
+
 @pytest.mark.parametrize("method, learning_rate", [("lora", "0.02"), ("full_finetuning", "0.005")])
 def test_training_of_a_decoder_is_shared_between_processes(method, learning_rate, run_recipe, drawn_decoder, monkeypatch):
     """`--devices 2 --strategy ddp`: two processes train a decoder together, here on the CPU, and the run answers the test set alone, with the weights that they trained."""
@@ -314,8 +408,14 @@ def test_training_of_a_decoder_is_shared_between_processes(method, learning_rate
     # One process answered the test set: every example once, in the order of the test set
     assert result["predictions"]["identifiers"] == alone.result["predictions"]["identifiers"]
     assert len(result["answers"]["texts"]) == len(result["predictions"]["system_predictions"]) == N_TEST
-    # The run keeps no model, and nothing is left of the training: neither its checkpoints, nor the weights that its processes left to it
-    assert result["model_name"] is None and list((shared.directory / "models").iterdir()) == []
+    # Nothing is left of the training but what the run keeps of it: neither its checkpoints, nor the weights that its processes left to it
+    kept = shared.directory / "models" / shared.run_files[0].stem
+    if method == "lora":
+        assert result["model_name"] == f"../models/{kept.name}" and [path.name for path in (shared.directory / "models").iterdir()] == [kept.name]
+        # The small matrices that are kept are the ones that the processes trained: the model answers with them as the run did
+        assert answers_of_what_was_kept(shared, drawn_decoder) == result["answers"]["texts"]
+    else:
+        assert result["model_name"] is None and list((shared.directory / "models").iterdir()) == []
 
     # The model that answered is the one that the processes trained, and not the one that the run had before it started them: this
     # one, which a run that trains nothing asks, writes other answers
@@ -387,7 +487,12 @@ def test_dora_trains_magnitudes_with_the_small_matrices_of_lora(run_recipe, draw
     printed = dora.log.splitlines()
     assert f"Fine-tuning (dora): the model learns to write the answers of the training set after the prompt `default` of {prompt.file}" in printed
     assert f"Fine-tuned: {N_TEST} examples of the test set, prompt `default` of {prompt.file}" in printed and "Traceback" not in dora.log
-    assert len(result["answers"]["texts"]) == N_TEST and result["model_name"] is None and list((dora.directory / "models").iterdir()) == []
+    assert len(result["answers"]["texts"]) == N_TEST
+    # Its matrices and its magnitudes are kept, as the matrices of `lora` are: the model answers with them as the run did
+    kept = dora.directory / "models" / dora.run_files[0].stem
+    assert result["model_name"] == f"../models/{kept.name}" and (kept / "adapter_config.json").is_file()
+    assert read_json(kept / "adapter_config.json")["use_dora"] is True and read_json(kept / "drbenchmark.json")["method"] == "dora"
+    assert answers_of_what_was_kept(dora, drawn_llama) == result["answers"]["texts"]
     assert result["hardware"] == {"device": "cpu", "gpus": [], "processes": 1, "strategy": None, "dtype": "float32"}
 
 
@@ -400,7 +505,10 @@ def test_training_of_dora_is_shared_between_processes(run_recipe, drawn_llama, m
     assert result["hardware"] == {"device": "cpu", "gpus": [], "processes": 2, "strategy": "ddp", "dtype": "float32"}
     assert (result["hyperparameters"]["method"], state["train_batch_size"], state["global_step"]) == ("dora", 2, 6)
     assert result["validation"] == {"metric": "loss", "score": state["best_metric"]} and state["best_metric"] == min(losses_of(shared))
-    assert result["model_name"] is None and list((shared.directory / "models").iterdir()) == [] and "Traceback" not in shared.log
+    # What is kept is what the processes trained, the matrices with their magnitudes: the model answers with it as the run did
+    kept = shared.directory / "models" / shared.run_files[0].stem
+    assert result["model_name"] == f"../models/{kept.name}" and [path.name for path in (shared.directory / "models").iterdir()] == [kept.name]
+    assert answers_of_what_was_kept(shared, drawn_llama) == result["answers"]["texts"] and "Traceback" not in shared.log
     # The model that answered is the one that the processes trained: the one that a run which trains nothing asks writes other answers
     untrained = run_recipe("frenchmedmcqa-mcqa", drawn_llama, *DECODER)
     assert len(result["answers"]["texts"]) == N_TEST and result["answers"]["texts"] != untrained.result["answers"]["texts"]

@@ -19,7 +19,10 @@ N processes train together, each on its part of a batch, and leave the weights t
 the run, which answers the test set alone, on one GPU (`drbenchmark.train.distributed`). `qlora` is
 trained on one GPU.
 
-A run of a decoder keeps no model.
+A run keeps what it trained where the run of an encoder keeps its model, `models/fine_tuned/<task>/`:
+the small matrices of `lora`, `qlora` and `dora`, without the weights of the model that they are
+added to, unless `--keep_model false` is given; and all the weights of `full_finetuning`, which are
+as large as the model, when `--keep_model true` is given. See `keep`.
 """
 
 import dataclasses
@@ -164,6 +167,18 @@ def batches(padding):
     return batch
 
 
+def keep(run, trainer):
+    """Write what a run trained where a run keeps its model, with its tokenizer: the directory.
+
+    The small matrices of a method that trains some are written alone, with what says which model
+    they are added to: tens of megabytes for a model of several gigabytes. A model whose weights
+    were all trained is written whole. The weights are the ones of the best epoch of the run,
+    which the run has in memory: the processes of a shared training left them to it.
+    """
+    trainer.save_model(run.model_path)
+    return run.model_path
+
+
 def fine_tune(task, args=None):
     """Train a decoder to write the answers of the training set, ask it for its answer to each example of the test set, and write the results of the run.
 
@@ -206,10 +221,12 @@ def fine_tune(task, args=None):
     trainer = training.create_trainer(model, arguments_of_the_training(run, model), learned[0], learned[1], tokenizer, None, data_collator=batches(padding))
     training.train(run, trainer, saved=False)
     run.hardware = {**run.hardware, "dtype": str(trainer.model.dtype).replace("torch.", "")}
+    # Before the model answers the test set: answers that fail do not lose what was trained
+    kept = keep(run, trainer) if args.keep_model else None
 
     trainer.model.eval()
     display.write("")
     display.write(f"Fine-tuned: {len(test)} examples of the test set, prompt `{prompt.name}` of {display.shown_path(prompt.file)}")
     in_context.write_answers(
-        run, task, trainer.model, tokenizer, prompt, test, labels,
+        run, task, trainer.model, tokenizer, prompt, test, labels, kept=kept,
         validation=training.validation_score(trainer), trainer_state=dataclasses.asdict(trainer.state))
