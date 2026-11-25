@@ -324,7 +324,7 @@ def test_run_shows_every_argument_with_where_its_value_comes_from(tmp_path, monk
     monkeypatch.chdir(tmp_path)
     args = {
         "config": str(tmp_path / "recipes" / "cas" / "yaml" / "pos.yaml"), "task": "cas-pos", "model": "Dr-BERT/DrBERT-7GB", "method": "full_finetuning",
-        "seed": 0, "epochs": 10, "learning_rate": 1e-05, "offline": True, "keep_model": False, "shots": None, "strategy": None, "kept_epoch": None,
+        "seed": 0, "epochs": 10, "learning_rate": 1e-05, "offline": True, "keep_model": False, "shots": None, "strategy": None, "kept_epoch": None, "label_of_a_word": None,
         "run_dir": str(tmp_path / "runs" / "cas-pos"), "data_dir": "/somewhere/else/corpora", "something_new": 3,
     }
     origins = {
@@ -352,12 +352,12 @@ def test_run_shows_every_argument_with_where_its_value_comes_from(tmp_path, monk
         # What the run says of itself is not something that it lacks, and the YAML file of the task is in the line of the configuration
         "    without a value: shots, strategy",
     ]
-    assert display.NOT_PARAMETERS == ("config",) and display.ONLY_WITH_A_VALUE == ("kept_epoch",)
+    assert display.NOT_PARAMETERS == ("config",) and display.ONLY_WITH_A_VALUE == ("kept_epoch", "label_of_a_word")
     assert len(set(display.PARAMETERS)) == len(display.PARAMETERS) and set(display.PATHS) <= set(display.PARAMETERS)
 
     # A run that has a value for each of its arguments has no last line
     written = []
-    display.parameters({"task": "cas-pos", "kept_epoch": None}, {"task": "command line"}, write=written.append)
+    display.parameters({"task": "cas-pos", "kept_epoch": None, "label_of_a_word": None}, {"task": "command line"}, write=written.append)
     assert written == ["Parameters: every argument of the run, and where its value comes from", "    task  cas-pos  command line"]
 
 
@@ -390,7 +390,7 @@ def test_run_shows_a_line_for_its_epoch_then_the_scores_of_its_test_set(task, ru
     cells = {name: (value, origin) for name, value, origin in (re.split(r" {2,}", line.strip()) for line in printed[2:last])}
     shown, hyperparameters = set(cells), result["hyperparameters"]
     without = printed[last][len("    without a value: "):].split(", ")
-    assert set(shown) | set(without) == set(hyperparameters) - {"config"} - ({"kept_epoch"} - set(shown)) and not set(shown) & set(without)
+    assert set(shown) | set(without) == set(hyperparameters) - {"config"} - (set(display.ONLY_WITH_A_VALUE) - set(shown)) and not set(shown) & set(without)
     assert all(hyperparameters[name] is None for name in without) and all(hyperparameters[name] is not None for name in shown)
     assert cells["task"] == (task.name, str(task.config_path)) and cells["seed"] == ("0", "command line")
     assert cells["model"] == (str(tiny_bert), "command line") and cells["offline"] == ("true", "command line")
@@ -398,6 +398,8 @@ def test_run_shows_a_line_for_its_epoch_then_the_scores_of_its_test_set(task, ru
     assert cells["devices"] == ("1", "implicit: one GPU, the first one that is visible, or the CPU")
     assert cells["max_position_embeddings"] == ("512", str(REPO / "config.yaml")) and cells["keep_model"] == ("true", "implicit: a run keeps its best model")
     assert cells.get("kept_epoch") == (("lowest rmse", "implicit: the score of a similarity is an error") if task.kind == "regr" else None)
+    # The tokenizer of this model says the word of a sub-token: the run has nothing to say of the label of a word
+    assert "label_of_a_word" not in cells and "label_of_a_word" not in without and hyperparameters["label_of_a_word"] is None
     assert all(origin == "command line" or origin.startswith("implicit: ") or origin.endswith(".yaml") for _, origin in cells.values())
     state = result["trainer_state"]
     evaluation = next(entry for entry in state["log_history"] if "eval_loss" in entry)

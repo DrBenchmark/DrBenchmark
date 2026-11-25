@@ -14,7 +14,7 @@ from helpers import ALL_TASKS, RECIPES, REPO, Task, relative_path, use_stores
 
 from drbenchmark import paths
 from drbenchmark.model import methods
-from drbenchmark.train import arguments as script_arguments, run as run_module
+from drbenchmark.train import arguments as script_arguments, display, run as run_module
 
 MODEL = "Dr-BERT/DrBERT-7GB"
 GLOBAL_CONFIG = yaml.safe_load((REPO / "config.yaml").read_text())
@@ -1200,7 +1200,7 @@ def test_name_of_a_run_does_not_have_the_method_of_the_earlier_runs():
     assert len(others) == 10 and earlier not in others
     assert run_module.UNNAMED_VALUES == {
         "method": "full_finetuning", "architecture": "encoder", "prompt_digest": None, "shots": None, "lora_r": None, "lora_alpha": None, "lora_dropout": None,
-        "kept_epoch": None}
+        "kept_epoch": None, "label_of_a_word": None}
 
 
 def origins_of(task, *options, model=MODEL):
@@ -1262,6 +1262,12 @@ def test_every_argument_of_a_run_says_where_its_value_comes_from(models_file, tm
     # A similarity run says which epoch it keeps
     args, origins = origins_of("clister-regr", "--seed", "1")
     assert origins["kept_epoch"] == "implicit: the score of a similarity is an error" and "kept_epoch" not in origins_of("cas-pos", "--seed", "1")[1]
+    # A run of FlauBERT on a task that labels words says which label it scores for a word
+    args, origins = origins_of("cas-pos", "--seed", "1", model="flaubert/flaubert_base_uncased")
+    assert origins["label_of_a_word"] == "implicit: every sub-token of a word has a label for this model"
+    assert "label_of_a_word" not in origins_of("cas-pos", "--seed", "1")[1] and set(origins) == {name for name, value in args.items() if value is not None}
+    # Every argument of a run has its place among the ones that it shows: none is left for the end of the list
+    assert set(args) - set(display.NOT_PARAMETERS) == set(display.PARAMETERS)
 
     # The file of every task takes the place of the YAML file of a task, and the command line the place of both
     config = tmp_path / "config.yaml"
@@ -1327,6 +1333,40 @@ def test_run_of_a_similarity_says_that_it_keeps_the_epoch_of_its_lowest_error(pa
     for options in ((), ("--shots", "3"), ("--method", "lora")):
         args = parse("clister-regr", "--seed", "1", *options, model="Writer")
         assert args.kept_epoch is None and run_module.create_run_name(args) == run_module.create_run_name(but(args, "kept_epoch"))
+
+
+def test_run_of_flaubert_that_scores_one_label_per_word_is_not_a_run_of_before():
+    """A run of FlauBERT scored the label of each sub-token of a word until it said which one it scores: the runs of before keep their names, and a run of today has another one."""
+    arguments = {"task": "cas-pos", "model": "flaubert/flaubert_base_uncased", "seed": 0, "epochs": 10, "train_ratio": 1.0}
+    earlier = "DrBenchmark-cas-pos-b37685f37703670f"
+    assert run_module.create_run_name(arguments) == run_module.create_run_name({**arguments, "label_of_a_word": None}) == earlier
+    assert run_module.create_run_name({**arguments, "label_of_a_word": "first sub-token"}) == "DrBenchmark-cas-pos-db36fad8387cc8de"
+
+
+def test_run_of_flaubert_says_that_it_scores_one_label_per_word(parse, models_file):
+    """FlauBERT is given its words one by one, and each of their sub-tokens has a label: the run that fine-tunes it for a task that labels words says which one is the label of a word, and is named with it."""
+    for model in ("flaubert/flaubert_base_uncased", "flaubert/flaubert_large_cased", "some/FlauBERT-of-mine"):
+        for task in ("cas-pos", "quaero-ner_emea", "essai-ner_neg"):
+            args = parse(task, "--seed", "1", model=model)
+            assert args.label_of_a_word == "first sub-token"
+            # The name of before is the one of the same arguments, without what the run says of the label of a word
+            earlier = run_module.create_run_name({**vars(args), "label_of_a_word": None})
+            assert run_module.create_run_name(args) != earlier and earlier == run_module.create_run_name(but(args, "label_of_a_word"))
+    # It reads a text as the other models do for the other kinds of tasks: its runs say nothing, and keep their names
+    for task in ("cas-cls", "morfitt-cls", "frenchmedmcqa-mcqa", "clister-regr"):
+        args = parse(task, "--seed", "1", model="flaubert/flaubert_base_uncased")
+        assert args.label_of_a_word is None and run_module.create_run_name(args) == run_module.create_run_name(but(args, "label_of_a_word"))
+    # The tokenizer of another model says which word a sub-token comes from: its runs scored one label per word, and keep their names
+    for model in (MODEL, "almanach/camembert-base", "another/model"):
+        for task in ("cas-pos", "quaero-ner_emea"):
+            args = parse(task, "--seed", "1", model=model)
+            assert args.label_of_a_word is None and run_module.create_run_name(args) == run_module.create_run_name(but(args, "label_of_a_word"))
+    # A decoder writes the labels of the words: no sub-token has one
+    args = parse("cas-pos", "--seed", "1", "--architecture", "decoder", model="flaubert/a_decoder")
+    assert args.label_of_a_word is None and run_module.create_run_name(args) == run_module.create_run_name(but(args, "label_of_a_word"))
+    # The command that scores the runs and the one that reads their arguments ask the same function, which loads nothing that trains
+    from drbenchmark.model import encoders
+    assert encoders.word_by_word("flaubert/flaubert_base_uncased") and encoders.word_by_word("FlaubertTokenizer") and not encoders.word_by_word(MODEL)
 
 
 def test_options_of_a_command_line_are_shown_as_they_are_typed(said, monkeypatch):

@@ -27,6 +27,16 @@ def splits(trainer, **options):
     return tuple(list(split["id"]) for split in trainer.prepare_splits(run, lambda example: example))
 
 
+def test_splits_that_are_scored_may_be_built_by_another_function(trainer):
+    """What a model is scored on is not always built as what it learns: the validation and test sets have their function, and the same examples."""
+    run = types.SimpleNamespace(args=argparse.Namespace(train_ratio=1.0, max_train_samples=None, max_val_samples=2, max_test_samples=None), dataset=synthetic.dataset_of("cas", "pos"))
+    train, validation, test = trainer.prepare_splits(run, lambda example: {"built": "to learn"}, scored=lambda example: {"built": "to score"})
+    assert (list(train["id"]), list(validation["id"]), list(test["id"])) == (SHUFFLED, VALIDATION[:2], TEST)
+    assert (set(train["built"]), set(validation["built"]), set(test["built"])) == ({"to learn"}, {"to score"}, {"to score"})
+    # Without it, the three splits are built by the same function
+    assert [set(split["built"]) for split in trainer.prepare_splits(run, lambda example: {"built": "to learn"})] == [{"to learn"}] * 3
+
+
 def test_every_example_is_used_without_options(trainer):
     """The training set is shuffled, always in the same way: the two other ones are read in their order."""
     assert splits(trainer) == (SHUFFLED, VALIDATION, TEST)

@@ -811,3 +811,73 @@ def test_similarity_runs_of_before_are_not_averaged_with_the_ones_that_keep_thei
     assert completed.returncode == 0, completed.stderr[-3000:]
     assert "of a similarity task" not in completed.stdout
     assert sorted(runs.results()["some/model"]["clister|regr|1.0"]["spearman_correlation_coef"]) == [0.6, 0.8]
+
+
+FLAUBERT = "flaubert/flaubert_base_uncased"
+
+
+def tagging_run(runs, name, model_name="../../../models/flaubert_flaubert_base_uncased", label_of_a_word=None, scores=(0.6, 0.9), task="cas-pos", **hyperparameters):
+    """Write the results of a run of a task that labels words: a run of FlauBERT of before does not say which label it scored for a word."""
+    said = {"label_of_a_word": label_of_a_word} if label_of_a_word is not None else {}
+    run = {
+        "hyperparameters": {
+            "task": task, "model_name": model_name, "fewshot": 1.0, "epochs": 10, "batch_size": 16, "learning_rate": 2e-05,
+            "weight_decay": 0.01, "max_position_embeddings": 512, **said, **hyperparameters,
+        },
+        "metrics": {"overall_f1": scores[0], "overall_accuracy": scores[1]},
+    }
+    directory = runs.repository / "runs" / task
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / f"{name}.json").write_text(json.dumps(run))
+
+
+BEFORE_ONE_LABEL_PER_WORD = (" computed before such a run scored one label per word: the label of each sub-token of a word was scored, and the scores are not "
+                             "the ones of the words. The command that trains computes these runs again, under other names.")
+
+
+def test_flaubert_runs_of_before_are_said_to_have_scored_the_sub_tokens(runs):
+    """The runs of FlauBERT on a task that labels words scored one label per sub-token: they are still averaged, and the tool says what their scores are."""
+    tagging_run(runs, "first", scores=(0.5, 0.8), seed=0)
+    # A run of the first scripts names its model by where it read it, and a later one by its name, wherever it read it
+    tagging_run(runs, "second", scores=(0.7, 0.9), seed=1, model_name="/somewhere/a_copy_of_the_model", model=FLAUBERT)
+    # The runs of another model on this task, the ones of FlauBERT on a task that reads a text, and a decoder, scored what they score
+    tagging_run(runs, "another_model", model_name="../../../models/some_model")
+    tagging_run(runs, "another_model_in_a_directory_of_flaubert", model_name="/models/flaubert/a_copy_of_another_model", model="some/model", seed=1)
+    runs.write_run("classification", model_name="../../../models/flaubert_flaubert_base_uncased")
+    tagging_run(runs, "decoder", model_name="flaubert/a_decoder", architecture="decoder", method="zero_shot", prompt="default", prompt_digest="0123456789abcdef", shots=None)
+    completed = runs.collect_and_average_scores()
+    assert completed.returncode == 0, completed.stderr[-3000:]
+    assert "2 runs of FlauBERT on a task that labels words were" + BEFORE_ONE_LABEL_PER_WORD in completed.stdout
+    assert sorted(runs.results()[FLAUBERT]["cas|pos|1.0"]["overall_f1"]) == [0.5, 0.7]
+
+    # One run of before is said as one run
+    (runs.repository / "runs" / "cas-pos" / "second.json").unlink()
+    completed = runs.collect_and_average_scores()
+    assert completed.returncode == 0 and "1 run of FlauBERT on a task that labels words was" + BEFORE_ONE_LABEL_PER_WORD in completed.stdout
+    # Without a run of before, nothing is said
+    (runs.repository / "runs" / "cas-pos" / "first.json").unlink()
+    completed = runs.collect_and_average_scores()
+    assert completed.returncode == 0 and "FlauBERT" not in completed.stdout
+
+
+def test_flaubert_runs_of_before_are_not_averaged_with_the_ones_that_score_one_label_per_word(runs):
+    """A run that scores one label per word says so: its scores are not the ones of the sub-tokens of a run of before, and they are not averaged together."""
+    tagging_run(runs, "before", scores=(0.5, 0.8), seed=0)
+    tagging_run(runs, "before_too", scores=(0.6, 0.9), seed=1)
+    tagging_run(runs, "now", label_of_a_word="first sub-token", scores=(0.4, 0.7), seed=0)
+    completed = runs.collect_and_average_scores()
+    assert completed.returncode == 1 and not (runs.reports / "results.json").exists()
+    assert (f"{FLAUBERT} | cas-pos | 1.0 of the training set\n"
+            "    label_of_a_word (the sub-token whose label is the one of its word, for FlauBERT on a task that labels words: "
+            "a run that does not say it scored one label per sub-token)\n"
+            "        not set: 2 run(s)\n") in completed.stderr
+    assert "        first sub-token: 1 run(s)\n            runs/cas-pos/now.json\n" in completed.stderr and "--ignore label_of_a_word" in completed.stderr
+
+    # Once the runs of before are moved away, the ones of today are averaged, and nothing is said of them
+    for name in ("before", "before_too"):
+        (runs.repository / "runs" / "cas-pos" / f"{name}.json").unlink()
+    tagging_run(runs, "now_too", label_of_a_word="first sub-token", scores=(0.8, 0.5), seed=1)
+    completed = runs.collect_and_average_scores()
+    assert completed.returncode == 0, completed.stderr[-3000:]
+    assert "FlauBERT" not in completed.stdout
+    assert sorted(runs.results()[FLAUBERT]["cas|pos|1.0"]["overall_accuracy"]) == [0.5, 0.7]

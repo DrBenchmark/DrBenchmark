@@ -26,6 +26,7 @@ import statistics
 from glob import glob
 from collections import Counter, defaultdict
 
+from ...model.encoders import word_by_word
 from ...model.methods import FULL_FINETUNING
 from ...model.store import ENCODER
 from ...model.store import earlier_copy_name, models_to_evaluate, name_in_results
@@ -54,6 +55,8 @@ CORPUS_FINGERPRINT = "corpus_fingerprint"
 MODEL_REVISION = "model_revision"
 # The epoch whose model a run keeps, among its hyper-parameters: only the runs of a similarity task say it, see `earlier_similarity`
 KEPT_EPOCH = "kept_epoch"
+# The sub-token whose label is the one of its word: only the runs of a model that is given its words one by one say it, see `earlier_word_by_word`
+LABEL_OF_A_WORD = "label_of_a_word"
 DESCRIPTIONS = {
     EFFECTIVE_BATCH_SIZE: "batch_size x gradient_accumulation_steps",
     UPDATES_PER_EPOCH: "measured: updates of the weights during the training / epochs",
@@ -61,6 +64,7 @@ DESCRIPTIONS = {
     MODEL_REVISION: "the commit, on the HuggingFace Hub, of the model that the run fine-tuned",
     "prompt_digest": "what the prompt of a decoder has: its texts, and the number of tokens that the model may generate",
     KEPT_EPOCH: "the epoch whose model a run of a similarity task keeps: a run that does not say it kept the one of the highest RMSE of the validation set",
+    LABEL_OF_A_WORD: "the sub-token whose label is the one of its word, for FlauBERT on a task that labels words: a run that does not say it scored one label per sub-token",
 }
 # The name of the first prompt of a task, in the recipes of the benchmark: the runs that were asked it are not named with it
 FIRST_PROMPT = "default"
@@ -151,6 +155,23 @@ def earlier_similarity(hyperparameters):
     kind = registry.kind_of(hyperparameters.get("task") or "")
     return (kind is not None and kind.lower_is_better and hyperparameters.get("architecture", ENCODER) == ENCODER
             and hyperparameters.get(KEPT_EPOCH) is None)
+
+
+def earlier_word_by_word(hyperparameters):
+    """Whether a run fine-tuned FlauBERT for a task that labels words before such a run scored one label per word.
+
+    FlauBERT is given the words of a sentence one by one, and each sub-token of a word learns the
+    label of the word. These runs scored the label of each sub-token, where the runs of the other
+    models score one label per word: their scores are not the ones of the words. A run that scores
+    the label of the first sub-token of each word says so, `label_of_a_word`, and has another name.
+
+    The model is the one that the run named to choose how it gave it the words: `model`, or where
+    the model was read, `model_name`, for a run of the first scripts.
+    """
+    kind = registry.kind_of(hyperparameters.get("task") or "")
+    model = str(hyperparameters.get("model") or hyperparameters.get("model_name") or "")
+    return (kind is registry.TOKEN_CLASSIFICATION and hyperparameters.get("architecture", ENCODER) == ENCODER
+            and word_by_word(model) and hyperparameters.get(LABEL_OF_A_WORD) is None)
 
 
 def configuration(data):
@@ -317,6 +338,8 @@ def main():
     tries = 0
     # The runs of a similarity task that kept the epoch of their highest error: see `earlier_similarity`
     earlier = 0
+    # The runs of FlauBERT that scored one label per sub-token: see `earlier_word_by_word`
+    per_sub_token = 0
     for file_path in tqdm(file_paths):
 
         with open(file_path) as f_json:
@@ -327,6 +350,7 @@ def main():
             tries += 1
             continue
         earlier += earlier_similarity(hyperparameters)
+        per_sub_token += earlier_word_by_word(hyperparameters)
         scores = registry.scores_of(hyperparameters['task'], data["metrics"])
         read.append((file_path, hyperparameters, scores, configuration(data)))
         environments.append(data.get("environment") or {})
@@ -339,6 +363,11 @@ def main():
     if earlier:
         print(f"{earlier} run{'s' if earlier > 1 else ''} of a similarity task {'were' if earlier > 1 else 'was'} computed before such a run kept the epoch of its lowest RMSE "
               "on the validation set: the model of the epoch whose RMSE is the highest was kept, and the scores are the ones of this model. "
+              "The command that trains computes these runs again, under other names.")
+
+    if per_sub_token:
+        print(f"{per_sub_token} run{'s' if per_sub_token > 1 else ''} of FlauBERT on a task that labels words {'were' if per_sub_token > 1 else 'was'} computed before such a run "
+              "scored one label per word: the label of each sub-token of a word was scored, and the scores are not the ones of the words. "
               "The command that trains computes these runs again, under other names.")
 
     for differences_between_the_runs in (different_versions(environments), different_hardware(hardware)):

@@ -354,14 +354,30 @@ def test_flaubert_sequence_classification(run_recipe, tiny_flaubert):
 
 
 @pytest.mark.parametrize("task_name", ["cas-pos", "quaero-ner_emea"])
-def test_flaubert_token_classification(task_name, run_recipe, tiny_flaubert):
+def test_flaubert_token_classification(task_name, run_recipe, tiny_flaubert, tiny_bert, synthetic_data):
+    """FlauBERT is given the words of a sentence one by one, and each sub-token of a word learns its label: a run scores one label per word.
+
+    Until it did, a run compared the label of each sub-token with the labels of the words: the scores refused
+    lists that have not the same length, and the run wrote no results after its training.
+    """
+    task = Task(task_name)
     run = run_recipe(task_name, tiny_flaubert)
-    if run.returncode != 0 and "inconsistent numbers of samples" in run.log:
-        pytest.xfail(
-            "Known bug: with FlauBERT, the scripts predict one label per sub-token but "
-            "compare them with one reference label per word, which seqeval rejects."
-        )
-    assert_score(run.result["metrics"]["overall_f1"])
+    result = run.result
+    assert_score(result["metrics"]["overall_f1"])
+    # One label for each word of each sentence of the test set, whose words all have several sub-tokens for the tiny tokenizer
+    sentences = [example["tokens"] for example in synthetic.test_set(synthetic_data, task.recipe, task.subset)]
+    predictions = result["predictions"]
+    assert all(len(word) > 1 for words in sentences for word in words)
+    assert [len(labels) for labels in predictions["system_predictions"]] == [len(words) for words in sentences]
+    assert [len(labels) for labels in predictions["real_labels"]] == [len(words) for words in sentences]
+    assert {label for labels in predictions["system_predictions"] for label in labels} <= set(expected_labels(task))
+    # The run says which label it scores for a word: it is not a run of before, which scored the one of each sub-token
+    assert result["hyperparameters"]["label_of_a_word"] == "first sub-token"
+    shown = [line.split()[1:] for line in run.log.splitlines() if line.startswith("    label_of_a_word ")]
+    assert shown == [["first", "sub-token", "implicit:", "every", "sub-token", "of", "a", "word", "has", "a", "label", "for", "this", "model"]]
+    # A model whose tokenizer says the word of a sub-token has nothing to say: its runs are the ones of before
+    other = run_recipe(task_name, tiny_bert)
+    assert other.result["hyperparameters"].get("label_of_a_word") is None and "label_of_a_word" not in other.log
 
 
 GRADIENT_ACCUMULATION_TASKS = [task for task in ALL_TASKS if "gradient_accumulation_steps" in task.config]

@@ -69,7 +69,7 @@ def configuration(files, options=(), write=write):
 PARAMETERS = (
     "task", "dataset", "subset", "model", "model_name", "hub_model_name", "architecture", "method", "shots", "prompt", "prompt_file", "prompt_digest",
     "seed", "epochs", "batch_size", "gradient_accumulation_steps", "learning_rate", "weight_decay", "lora_r", "lora_alpha", "lora_dropout",
-    "max_position_embeddings", "train_ratio", "max_train_samples", "max_val_samples", "max_test_samples", "kept_epoch",
+    "max_position_embeddings", "train_ratio", "max_train_samples", "max_val_samples", "max_test_samples", "kept_epoch", "label_of_a_word",
     "offline", "keep_model", "devices", "strategy", "data_dir", "run_dir", "output_dir",
 )
 # The ones whose value is a path, which is shown from the current directory when it is in it
@@ -77,7 +77,7 @@ PATHS = ("model_name", "prompt_file", "data_dir", "run_dir", "output_dir")
 # The YAML file of the task is the first of the files that a run reads: the line of its configuration has it
 NOT_PARAMETERS = ("config",)
 # What a run says of itself, and nobody gives to it: it is only shown for the runs that say it
-ONLY_WITH_A_VALUE = ("kept_epoch",)
+ONLY_WITH_A_VALUE = ("kept_epoch", "label_of_a_word")
 
 
 def parameters(args, origins, write=write):

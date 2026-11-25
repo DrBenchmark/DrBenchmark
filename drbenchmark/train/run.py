@@ -35,10 +35,13 @@ EARLIER_NAMES = {"train_ratio": "fewshot"}
 # model was an encoder, had no prompt, was shown no example, and no small matrix was added to its layers.
 # `kept_epoch` is the epoch whose model a run keeps, for the runs that say it: a similarity task, whose runs kept the
 # epoch of the highest error of the validation set until they said that they keep the one of the lowest. These runs
-# are other runs than the ones of before, under other names: see `arguments.read_arguments`
+# are other runs than the ones of before, under other names: see `arguments.read_arguments`.
+# `label_of_a_word` is the sub-token whose label is the one of its word, for the runs that say it: the ones of a model
+# that is given its words one by one, FlauBERT, on a task that labels words. They scored one label per sub-token
+# until they said that they score the one of the first sub-token of each word: other runs too, under other names
 UNNAMED_VALUES = {
     "method": "full_finetuning", "architecture": "encoder", "prompt_digest": None, "shots": None, "lora_r": None, "lora_alpha": None, "lora_dropout": None,
-    "kept_epoch": None}
+    "kept_epoch": None, "label_of_a_word": None}
 
 # What follows the name of a run in the name of the directory of its checkpoints, which is removed at its end
 CHECKPOINTS = ".checkpoints"

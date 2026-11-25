@@ -921,15 +921,67 @@ def test_prediction_is_the_one_of_the_run_with_the_tokenizer_of_drbert(task_name
 
 
 @pytest.mark.e2e
-def test_prediction_is_the_one_of_the_run_with_the_tokenizer_of_flaubert(run_recipe, tiny_flaubert, synthetic_data, predict):
-    """The classification of a sentence: the tagging tasks do not write results with FlauBERT, a known defect."""
-    task = Task("cas-cls")
-    run = run_recipe(task.name, tiny_flaubert)
+@pytest.mark.parametrize("task_name, options", [("cas-cls", ()), ("cas-pos", ()), ("quaero-ner_emea", ()), ("cas-pos", ("--max_position_embeddings", "9"))],
+                         ids=["cas-cls", "cas-pos", "quaero-ner_emea", "cas-pos, cut"])
+def test_prediction_is_the_one_of_the_run_with_the_tokenizer_of_flaubert(task_name, options, run_recipe, tiny_flaubert, synthetic_data, predict):
+    """The class of a sentence, and the labels of its words: one for each word, the one of its first sub-token, in a run as in the command that predicts."""
+    task = Task(task_name)
+    run = run_recipe(task.name, tiny_flaubert, *options)
     result = run.result
     model = predict.load(model_dir=str(run.model_dir))
     assert "flaubert" in model.description["model"]
-    predictions = model.predict(list(the_test_set(task, synthetic_data)))
+    examples = list(the_test_set(task, synthetic_data))
+    predictions = model.predict(examples)
     assert predictions == named(task, result["predictions"]["system_predictions"], model.labels)
+    if options:
+        # Seven sub-tokens are read between the two that the tokenizer adds: the words that begin after them have no label
+        assert model.predictor.max_length == 9
+        read = [sum(1 for start in starts_of_the_words(example["tokens"]) if start < 7) for example in examples]
+        assert all(0 < number < len(example["tokens"]) for number, example in zip(read, examples))
+        assert all(prediction[number:] == ["O"] * (len(prediction) - number) for number, prediction in zip(read, predictions))
+        assert all("O" not in prediction[:number] for number, prediction in zip(read, predictions))
+
+
+@pytest.mark.e2e
+@pytest.mark.parametrize("task_name", ["cas-pos", "quaero-ner_emea"])
+def test_validation_set_of_flaubert_is_scored_on_the_labels_of_its_words(task_name, run_recipe, tiny_flaubert, synthetic_data, predict):
+    """The scores that choose the epoch which a run keeps are the ones of one label per word, as the scores of its test set.
+
+    Each sub-token of a word learns its label with FlauBERT, and the tiny tokenizer gives a sub-token to each letter: the
+    scores of the labels of the letters are other numbers.
+    """
+    from datasets import load_from_disk
+
+    task = Task(task_name)
+    run = run_recipe(task.name, tiny_flaubert)
+    result = run.result
+    # The model of the one epoch of the run is the one that it kept: what it gives for the validation set is what was scored
+    model = predict.load(model_dir=str(run.model_dir))
+    validation = load_from_disk(str(synthetic.corpus_dir(synthetic_data, task.recipe, task.subset) / "dataset"))["validation"]
+    examples = list(validation)
+    predictions = model.predict(examples)
+    references = [model.task.reference(example, model.labels, validation.features) for example in examples]
+    assert [len(prediction) for prediction in predictions] == [len(example["tokens"]) for example in examples]
+    scores = model.task.metrics(references, predictions, model.labels)
+    # The validation set is scored at the end of the epoch, then once the best model is read again: the same model here
+    scored = [log for log in result["trainer_state"]["log_history"] if "eval_accuracy" in log]
+    assert scored and all(log["eval_accuracy"] == pytest.approx(scores["overall_accuracy"]) and log["eval_f1"] == pytest.approx(scores["overall_f1"]) for log in scored)
+    # The score that chose the epoch is one of them: the F1 of the entities, or the accuracy of the labels for the script that names it
+    chosen_by = result["validation"]["metric"]
+    assert chosen_by in ("f1", "accuracy") and result["validation"]["score"] == pytest.approx(scores[f"overall_{chosen_by}"])
+    # The labels of the sub-tokens, each with the label of its word, are not scored as the labels of the words
+    letters = [[label for label, word in zip(labels, example["tokens"]) for _ in word] for labels, example in zip(predictions, examples)]
+    of_letters = [[label for label, word in zip(labels, example["tokens"]) for _ in word] for labels, example in zip(references, examples)]
+    assert model.task.metrics(of_letters, letters, model.labels)["overall_accuracy"] != pytest.approx(scores["overall_accuracy"])
+
+
+def starts_of_the_words(words):
+    """The number of sub-tokens that are before each word of a sentence, for the tiny tokenizer of FlauBERT: it splits a word into its letters."""
+    starts, before = [], 0
+    for word in words:
+        starts.append(before)
+        before += len(word)
+    return starts
 
 
 @pytest.mark.e2e

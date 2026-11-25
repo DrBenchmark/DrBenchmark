@@ -12,9 +12,20 @@ its weights are fine-tuned. One module for each kind of task:
 Each module has the class of `transformers` that loads a model of its kind, `MODEL_CLASS`, and
 three functions that are given the task: `encode`, what the model reads for an example, `decode`,
 the prediction for what the model gives, and `fine_tune`, the run that the script of a task does.
+
+This module does not load the libraries that train: what reads the arguments of a run asks it
+which models are given the words of a sentence one by one.
 """
 
 import importlib
+
+
+def word_by_word(model_name):
+    """Whether the words of a sentence are tokenized one by one.
+
+    The tokenizer of FlauBERT does not say which word a sub-token comes from.
+    """
+    return "flaubert" in model_name.lower()
 
 
 def of(task):

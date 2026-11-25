@@ -15,7 +15,7 @@ import argparse
 from . import display
 from .. import dependencies, paths
 from ..metrics import registry as scores_registry
-from ..model import methods
+from ..model import encoders, methods
 from ..model.decoders import prompts
 from ..model.store import DECODER, TRUSTED_CODE, ModelsFileError, architecture_in_the_file, resolve
 from .run import ALREADY_COMPUTED, EARLIER_NAMES, get_run_path, report_status
@@ -530,6 +530,13 @@ def read_arguments(argv=None, origins=None):
     kind = scores_registry.kind_of(args['task'] or "")
     lowest = args['architecture'] != DECODER and kind is not None and kind.lower_is_better
     decided('kept_epoch', f"lowest {kind.checkpoint}" if lowest else None, "the score of a similarity is an error")
+
+    # The label of a word is the one that the model gives to its first sub-token. FlauBERT is given the words of a sentence
+    # one by one, and each sub-token of a word learns the label of the word: a run that fine-tunes it for a task that labels
+    # words says that it scores one label per word, as the runs of the other models. The runs that were computed before
+    # scored one label per sub-token: they do not say it, are other runs, and have other names
+    one_by_one = args['architecture'] != DECODER and kind is scores_registry.TOKEN_CLASSIFICATION and encoders.word_by_word(args['model'])
+    decided('label_of_a_word', "first sub-token" if one_by_one else None, "every sub-token of a word has a label for this model")
 
     # What the run is computed on: one GPU, unless it is said otherwise
     try:

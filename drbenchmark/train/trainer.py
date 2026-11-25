@@ -130,8 +130,11 @@ def at_most(split, number, option, name):
     return split.select(range(min(len(split), number)))
 
 
-def prepare_splits(run, function, **map_kwargs):
+def prepare_splits(run, function, scored=None, **map_kwargs):
     """Apply `function` to the three splits and select the examples that are used.
+
+    `scored` is the function of the validation and test sets, when what a model is scored on is
+    not built as what it learns: `function` is applied to the three splits without it.
 
     The training set is shuffled, always in the same way, then cut according to
     `--train_ratio` and `--max_train_samples`: its first examples are kept. The validation
@@ -151,11 +154,11 @@ def prepare_splits(run, function, **map_kwargs):
     if args.max_train_samples:
         train = at_most(train, args.max_train_samples, "max_train_samples", "training")
 
-    validation = dataset["validation"].map(function, **map_kwargs)
+    validation = dataset["validation"].map(scored or function, **map_kwargs)
     if args.max_val_samples:
         validation = at_most(validation, args.max_val_samples, "max_val_samples", "validation")
 
-    test = dataset["test"].map(function, **map_kwargs)
+    test = dataset["test"].map(scored or function, **map_kwargs)
     if args.max_test_samples:
         test = at_most(test, args.max_test_samples, "max_test_samples", "test")
 

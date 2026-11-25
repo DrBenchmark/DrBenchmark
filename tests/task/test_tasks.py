@@ -261,6 +261,47 @@ def test_labels_of_the_sub_tokens(token_classification):
     assert token_classification.align_labels([3, 5, 7], word_ids, True) == [-100, 3, 3, 5, 7, 7, -100]
 
 
+def test_label_of_a_word_is_the_one_of_its_first_sub_token(token_classification):
+    """What a model is scored on, and what the command that predicts shows: one label per word, whatever the number of its sub-tokens and whatever they learnt."""
+    # Two tokens that the tokenizer adds, and three words: the second one has one sub-token, the other ones two
+    word_ids = [None, 0, 0, 1, 2, 2, None]
+    logits = [[0, 0, 9], [9, 0, 0], [0, 9, 0], [0, 9, 0], [9, 0, 0], [0, 0, 9], [0, 0, 9]]
+    names = ["B-DISO", "I-DISO", "O"]
+    assert token_classification.decode(None, logits, {"word_ids": word_ids, "words": 3}, names) == ["B-DISO", "I-DISO", "B-DISO"]
+    # A word that the model did not read, after the place where the sentence is cut, is outside of everything
+    assert token_classification.decode(None, logits[:4], {"word_ids": word_ids[:4], "words": 4}, names) == ["B-DISO", "I-DISO", "O", "O"]
+    # The labels that are scored are at the same places: the first sub-token of each word, for FlauBERT as for the other models
+    scored = token_classification.align_labels([0, 1, 0], word_ids, False)
+    assert scored == [-100, 0, -100, 1, 0, -100, -100]
+    assert [names[row.index(9)] for row, label in zip(logits, scored) if label != -100] == ["B-DISO", "I-DISO", "B-DISO"]
+    # The models that are given their words one by one are named once, where nothing that trains is loaded
+    from drbenchmark.model import encoders
+    assert token_classification.word_by_word is encoders.word_by_word
+
+
+def test_flaubert_learns_the_label_of_every_sub_token_and_is_scored_on_the_one_of_the_first(token_classification, tiny_flaubert, bert_tokenizer, tiny_bert):
+    """What a model learns is not what it is scored on: each sub-token of a word learns its label with FlauBERT, as in the first scripts, and one label per word is scored."""
+    from transformers import AutoTokenizer
+
+    tokenizer = AutoTokenizer.from_pretrained(tiny_flaubert)
+    examples = {"tokens": [["le", "patient"], ["toux"]], "ner_tags": [[3, 5], [7]]}
+    learnt, scored = token_classification.labelling(tokenizer, "ner_tags", 512, "flaubert/flaubert_base_cased")
+    # The tiny tokenizer splits a word into its letters
+    assert learnt(examples)["labels"] == [[-100, 3, 3, 5, 5, 5, 5, 5, 5, 5, -100], [-100, 7, 7, 7, 7, -100]]
+    assert scored(examples)["labels"] == [[-100, 3, -100, 5, -100, -100, -100, -100, -100, -100, -100], [-100, 7, -100, -100, -100, -100]]
+    # The model reads the same sub-tokens to learn and to be scored
+    assert learnt(examples)["input_ids"] == scored(examples)["input_ids"] and [len(ids) for ids in scored(examples)["input_ids"]] == [11, 6]
+    # A sentence that is cut: the labels of the sub-tokens that are read
+    cut_learnt, cut_scored = token_classification.labelling(tokenizer, "ner_tags", 6, "flaubert/flaubert_base_cased")
+    assert cut_learnt(examples)["labels"][0] == [-100, 3, 3, 5, 5, -100] and cut_scored(examples)["labels"][0] == [-100, 3, -100, 5, -100, -100]
+
+    # The tokenizer of another model says the word of a sub-token: a word gives its label to its first sub-token, to learn and to be scored
+    learnt, scored = token_classification.labelling(bert_tokenizer, "ner_tags", 512, str(tiny_bert))
+    examples = {"tokens": [["douleur", "thoracique"], ["toux"]], "ner_tags": [[3, 5], [7]]}
+    assert learnt(examples)["labels"] == scored(examples)["labels"] == [[-100, 3, 5, -100, -100], [-100, 7, -100]]
+    assert dict(learnt(examples)) == dict(scored(examples))
+
+
 def test_class_of_a_question_is_the_set_of_its_right_answers():
     """FrenchMedMCQA: a question has several right answers among five, and the model one class for each set of answers."""
     task = task_of("frenchmedmcqa-mcqa")

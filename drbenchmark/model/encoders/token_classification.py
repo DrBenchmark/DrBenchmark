@@ -12,6 +12,7 @@ import numpy as np
 from transformers import DataCollatorForTokenClassification
 from transformers import AutoTokenizer, AutoModelForTokenClassification
 
+from . import word_by_word
 from ...metrics import seqeval
 from ...task import base
 from ...train import display, trainer as training
@@ -22,14 +23,6 @@ MODEL_CLASS = AutoModelForTokenClassification
 # The label of a word that is not in an entity. It is also the one of the words that a model
 # does not read: the ones that are cut from a sentence which is too long.
 OUTSIDE = "O"
-
-
-def word_by_word(model_name):
-    """Whether the words of a sentence are tokenized one by one.
-
-    The tokenizer of FlauBERT does not say which word a sub-token comes from.
-    """
-    return "flaubert" in model_name.lower()
 
 
 def reads_the_space_before_a_word(tokenizer):
@@ -122,6 +115,32 @@ def align_labels(tags, word_ids, label_all_tokens):
     return label_ids
 
 
+def labelling(tokenizer, tag_column, max_length, model_name):
+    """The two functions that give the sentences of a dataset to a model, with the labels of their sub-tokens: the one of what it learns, and the one of what it is scored on.
+
+    A word gives its label to its first sub-token, and a model whose words are tokenized one by
+    one learns it for every sub-token of the word. What a model is scored on is the same for every
+    model: one label per word, at its first sub-token, on the validation set, which chooses the
+    epoch that a run keeps, and on the test set. Scored on the labels of all its sub-tokens, such a
+    model had one label too many, against the labels of the words, for each sub-token after the
+    first one of a word.
+    """
+    every_sub_token_learns = word_by_word(model_name)
+
+    def labelled(examples, every_sub_token=every_sub_token_learns):
+        tokenized_inputs, word_ids = tokenize(tokenizer, examples["tokens"], max_length, model_name)
+        tokenized_inputs["labels"] = [
+            align_labels(tags, sentence_word_ids, every_sub_token)
+            for tags, sentence_word_ids in zip(examples[tag_column], word_ids)
+        ]
+        return tokenized_inputs
+
+    def scored(examples):
+        return labelled(examples, every_sub_token=False)
+
+    return labelled, scored
+
+
 def encode(task, example, tokenizer, max_length, model_name):
     """What the model reads for an example: the sub-tokens of the words of its sentence, and the word of each of them."""
     words = list(example["tokens"])
@@ -163,21 +182,13 @@ def fine_tune(task, args=None):
     model = AutoModelForTokenClassification.from_pretrained(args.model_name, num_labels=len(label_list), **training.code_options(args))
     base.name_outputs(model, label_list)
 
-    # Every sub-token of a word learns its label when the words are tokenized one by one
-    label_all_tokens = word_by_word(model_name)
-    if label_all_tokens and not args.max_position_embeddings:
+    if word_by_word(model_name) and not args.max_position_embeddings:
         args.max_position_embeddings = tokenizer.model_max_length
 
-    def tokenize_and_align_labels(examples):
-        tokenized_inputs, word_ids = tokenize(tokenizer, examples["tokens"], args.max_position_embeddings, model_name)
-        tokenized_inputs["labels"] = [
-            align_labels(tags, sentence_word_ids, label_all_tokens)
-            for tags, sentence_word_ids in zip(examples[tag_column], word_ids)
-        ]
-        return tokenized_inputs
-
+    # What the model learns, and what it is scored on: the labels of the words, whatever it learns
+    tokenize_and_align_labels, with_the_labels_of_the_words = labelling(tokenizer, tag_column, args.max_position_embeddings, model_name)
     train_tokenized_datasets, validation_tokenized_datasets, test_tokenized_datasets = training.prepare_splits(
-        run, tokenize_and_align_labels, batched=True, keep_in_memory=True,
+        run, tokenize_and_align_labels, scored=with_the_labels_of_the_words, batched=True, keep_in_memory=True,
     )
     if "label" in dataset["train"].column_names:
         # A column of labels for another task (PxCorpus) would be taken for the tags of the tokens
