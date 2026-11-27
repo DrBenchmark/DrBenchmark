@@ -9,7 +9,7 @@
 import numpy as np
 from transformers import AutoTokenizer, AutoModelForSequenceClassification
 
-from ...metrics import classification, registry
+from ...metrics import classification
 from ...task import base
 from ...train import trainer as training
 
@@ -67,10 +67,9 @@ def fine_tune(task, args=None):
     for split in (dataset_train, dataset_val, dataset_test):
         split.set_format("torch")
 
-    # The score of the kind of the task: the weighted F1 of a classification, and the accuracy of the questions that are answered
-    # as classes are, which is their exact match ratio
-    kind = registry.kind_of(args.task or "") or registry.CLASSIFICATION
-    training_args = training.training_arguments(run, kind.checkpoint)
+    # The score that the task names, among the ones that its validation computes: the weighted F1 of a classification, and the
+    # Hamming score of the questions that are answered as classes are
+    training_args = training.training_arguments(run, task.metric_for_best_model)
 
     trainer = training.create_trainer(model, training_args, dataset_train, dataset_val, tokenizer, task.validation(labels_list))
 

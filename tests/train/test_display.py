@@ -397,7 +397,8 @@ def test_run_shows_a_line_for_its_epoch_then_the_scores_of_its_test_set(task, ru
     assert cells["method"] == ("full_finetuning", "implicit: the first method of an encoder")
     assert cells["devices"] == ("1", "implicit: one GPU, the first one that is visible, or the CPU")
     assert cells["max_position_embeddings"] == ("512", str(REPO / "config.yaml")) and cells["keep_model"] == ("true", "implicit: a run keeps its best model")
-    kept = {"regr": "highest edrm", "cls": None if task.name in ("morfitt-cls", "deft2021-cls") else "highest weighted_f1"}.get(task.kind)
+    kept = {"regr": "highest edrm", "cls": None if task.name in ("morfitt-cls", "deft2021-cls") else "highest weighted_f1",
+            "mcqa": "highest hamming_score" if task.name in ("frenchmedmcqa-mcqa", "mediqal-mcqa_mcqm") else None}.get(task.kind)
     assert cells.get("kept_epoch") == ((kept, "implicit: the score of the validation set that chooses the model of the task") if kept else None)
     # The tokenizer of this model says the word of a sub-token: the run has nothing to say of the label of a word
     assert "label_of_a_word" not in cells and "label_of_a_word" not in without and hyperparameters["label_of_a_word"] is None
@@ -437,7 +438,7 @@ def test_run_shows_a_line_for_its_epoch_then_the_scores_of_its_test_set(task, ru
 @pytest.mark.e2e
 @pytest.mark.parametrize("task_name", ["frenchmedmcqa-mcqa", "frbmedqa-mcqa", "mediqal-mcqa_mcqm"])
 def test_scores_of_the_questions_are_computed_on_the_validation_set(task_name, run_recipe, tiny_bert):
-    """A task of questions shows the scores that its run has on the test set, at each epoch: the model that is kept is still chosen by the accuracy."""
+    """A task of questions shows the scores that its run has on the test set, at each epoch: the model that is kept is chosen by the first one, the Hamming score."""
     run = run_recipe(task_name, tiny_bert, "--epochs", "3")
     result, printed = run.result, run.log.splitlines()
     header = " epoch  train loss    loss  hamming score  exact match"
@@ -450,11 +451,18 @@ def test_scores_of_the_questions_are_computed_on_the_validation_set(task_name, r
     # The scores of the questions come first in what an evaluation logs, and the ones of the classes are still there
     assert all(list(entry)[:3] == ["eval_loss", "eval_hamming_score", "eval_exact_match"] for entry in evaluations)
     assert all({"eval_accuracy", "eval_weighted_f1", "eval_precision", "eval_recall"} <= set(entry) for entry in evaluations)
-    # The exact match ratio is the accuracy of the classes, which chooses the model: nothing changes in what is kept
+    # The exact match ratio is the accuracy of the classes, which chose the model before: the Hamming score, which is at least as high, chooses it
     assert all(entry["eval_exact_match"] == pytest.approx(entry["eval_accuracy"]) for entry in evaluations)
     assert all(0.0 <= entry["eval_exact_match"] <= entry["eval_hamming_score"] <= 1.0 for entry in evaluations)
-    assert result["validation"]["metric"] == "accuracy"
-    assert result["validation"]["score"] == pytest.approx(max(entry["eval_accuracy"] for entry in evaluations))
+    assert result["validation"]["metric"] == "hamming_score"
+    assert result["validation"]["score"] == pytest.approx(max(entry["eval_hamming_score"] for entry in evaluations))
+    best = [entry["eval_hamming_score"] for entry in evaluations].index(max(entry["eval_hamming_score"] for entry in evaluations)) + 1
+    assert f"* The model of epoch {best} is kept: hamming score {result['validation']['score']:.4f} on the validation set." in printed
+    # A question that has one right answer is right or wrong: the two scores are one number, and the run says nothing of the epoch that it keeps
+    several = task_name in ("frenchmedmcqa-mcqa", "mediqal-mcqa_mcqm")
+    assert result["hyperparameters"]["kept_epoch"] == ("highest hamming_score" if several else None)
+    if not several:
+        assert all(entry["eval_hamming_score"] == entry["eval_exact_match"] for entry in evaluations)
     # The scores are written once, with the ones of the test set: computing them logs nothing
     assert "Hamming Score" not in run.log and "Exact Match Ratio" not in run.log
 

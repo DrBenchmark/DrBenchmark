@@ -495,11 +495,14 @@ def test_classification_keeps_the_checkpoint_with_the_highest_weighted_f1(task, 
     assert result["hyperparameters"]["kept_epoch"] == "highest weighted_f1"
 
 
-@pytest.mark.parametrize("task, metric", [("morfitt-cls", "f1_weighted"), ("deft2021-cls", "f1_weighted"), ("frenchmedmcqa-mcqa", "accuracy"), ("frbmedqa-mcqa", "accuracy")])
-def test_tasks_that_are_not_a_classification_keep_the_epoch_that_they_kept(task, metric, run_recipe, tiny_bert):
-    """Several labels for an example, and the questions that are answered as classes are: their runs choose their epoch as they did, and say nothing of it."""
-    result = run_recipe(task, tiny_bert).result
-    assert result["validation"]["metric"] == metric and result["hyperparameters"]["kept_epoch"] is None
+@pytest.mark.parametrize("task, metric, said", [
+    ("morfitt-cls", "f1_weighted", None), ("deft2021-cls", "f1_weighted", None),
+    ("frenchmedmcqa-mcqa", "hamming_score", "highest hamming_score"), ("mediqal-mcqa_mcqu", "hamming_score", None), ("frbmedqa-mcqa", "hamming_score", None),
+])
+def test_tasks_that_are_not_a_classification_choose_their_epoch_on_their_own_score(task, metric, said, run_recipe, tiny_bert):
+    """Several labels for an example: the weighted F1 of the labels, as before. The questions that are answered as classes are: their Hamming score, and not the weighted F1 of their classes."""
+    result = run_recipe(task, tiny_bert, "--epochs", "2").result
+    assert result["validation"]["metric"] == metric and result["hyperparameters"]["kept_epoch"] == said
     assert result["validation"]["score"] == pytest.approx(max(log[f"eval_{metric}"] for log in result["trainer_state"]["log_history"] if f"eval_{metric}" in log))
 
 

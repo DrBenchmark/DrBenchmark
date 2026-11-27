@@ -1427,8 +1427,8 @@ def test_run_of_a_similarity_says_that_it_keeps_the_epoch_of_its_highest_score(p
         # The name of before is the one of the same arguments, without what the run says of its epoch
         earlier = run_module.create_run_name({**vars(args), "kept_epoch": None})
         assert run_module.create_run_name(args) != earlier and earlier == run_module.create_run_name(but(args, "kept_epoch"))
-    # The other kinds of tasks keep the epoch of their highest score, as they did: their runs say nothing, and keep their names
-    for task in ("cas-pos", "morfitt-cls", "frenchmedmcqa-mcqa", "quaero-ner_emea"):
+    # The tasks that keep the epoch that they kept: their runs say nothing, and keep their names
+    for task in ("cas-pos", "morfitt-cls", "frbmedqa-mcqa", "quaero-ner_emea"):
         args = parse(task, "--seed", "1")
         assert args.kept_epoch is None and run_module.create_run_name(args) == run_module.create_run_name(but(args, "kept_epoch"))
     # A decoder is not fine-tuned on this error: it is asked as it is, or trained on its loss, whose lowest value the library takes
@@ -1448,14 +1448,34 @@ def test_run_of_a_classification_says_that_it_keeps_the_epoch_of_its_highest_wei
         # The name of before is the one of the same arguments, without what the run says of its epoch
         earlier = run_module.create_run_name({**vars(args), "kept_epoch": None})
         assert run_module.create_run_name(args) != earlier and earlier == run_module.create_run_name(but(args, "kept_epoch"))
-    # The tasks that give several labels to an example always kept the epoch of the highest weighted F1 of their labels, and the
-    # questions the one of their highest accuracy, which is their exact match ratio: their runs say nothing, and keep their names
-    for task in ("morfitt-cls", "deft2021-cls", "frenchmedmcqa-mcqa", "mediqal-mcqa_mcqu", "mediqal-mcqa_mcqm", "medexpqa-mcqa", "frbmedqa-mcqa"):
+    # The tasks that give several labels to an example always kept the epoch of the highest weighted F1 of their labels: their runs
+    # say nothing, and keep their names
+    for task in ("morfitt-cls", "deft2021-cls"):
         args = parse(task, "--seed", "1")
         assert args.kept_epoch is None and run_module.create_run_name(args) == run_module.create_run_name(but(args, "kept_epoch"))
     # A decoder is not fine-tuned for its classes: it is asked as it is, or trained on its loss
     for options in ((), ("--shots", "3"), ("--method", "lora")):
         args = parse("cas-cls", "--seed", "1", *options, model="Writer")
+        assert args.kept_epoch is None and run_module.create_run_name(args) == run_module.create_run_name(but(args, "kept_epoch"))
+
+
+def test_run_of_questions_says_that_it_keeps_the_epoch_of_its_highest_hamming_score(parse, models_file):
+    """The checkpoint of the questions is chosen on the Hamming score of their validation set, after it was on their accuracy: the runs whose epoch may be another one say so, and are named with it."""
+    arguments = {"task": "frenchmedmcqa-mcqa", "seed": 0, "epochs": 10, "train_ratio": 1.0}
+    assert run_module.create_run_name(arguments) != run_module.create_run_name({**arguments, "kept_epoch": "highest hamming_score"})
+    # Several right answers: a question that is half right counts for the Hamming score, and not for the accuracy
+    for task in ("frenchmedmcqa-mcqa", "mediqal-mcqa_mcqm"):
+        args = parse(task, "--seed", "1")
+        assert args.kept_epoch == "highest hamming_score"
+        earlier = run_module.create_run_name({**vars(args), "kept_epoch": None})
+        assert run_module.create_run_name(args) != earlier and earlier == run_module.create_run_name(but(args, "kept_epoch"))
+    # One right answer: the two scores are the same number, and the run keeps the epoch that it kept, under the name that it had
+    for task in ("mediqal-mcqa_mcqu", "medexpqa-mcqa", "frbmedqa-mcqa"):
+        args = parse(task, "--seed", "1")
+        assert args.kept_epoch is None and run_module.create_run_name(args) == run_module.create_run_name(but(args, "kept_epoch"))
+    # A decoder is asked its answers, or trained on its loss
+    for options in ((), ("--shots", "3"), ("--method", "lora")):
+        args = parse("frenchmedmcqa-mcqa", "--seed", "1", *options, model="Writer")
         assert args.kept_epoch is None and run_module.create_run_name(args) == run_module.create_run_name(but(args, "kept_epoch"))
 
 

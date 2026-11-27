@@ -9,7 +9,7 @@
 import itertools
 
 from . import base, sequence_classification
-from ..metrics import multiple_choice
+from ..metrics import multiple_choice, registry
 
 # The letters of the answers of a question that gives five
 LETTERS = ("a", "b", "c", "d", "e")
@@ -44,8 +44,8 @@ def validation_of_questions(task, labels):
 
     The scores of the questions, the ones of `task.metrics`, come before the ones of the classes
     that a classification computes: the Hamming score and the exact match ratio are what the
-    run computes on the test set. The model that is kept is still chosen by the accuracy of the
-    classes, which is the exact match ratio.
+    run computes on the test set. The model that is kept is chosen by the Hamming score: it was by
+    the accuracy of the classes, which is the exact match ratio.
     """
     from ..model.encoders import sequence_classification as encoder
 
@@ -74,6 +74,7 @@ class Task(sequence_classification.Task):
 
     kind = "multiple-choice question answering"
     decoder = "multiple_choice"
+    metric_for_best_model = registry.MULTIPLE_CHOICE.checkpoint
 
     def __init__(self, dataset, build_text, inputs, labels, label_column="correct_answers", letters=LETTERS, id_column="id"):
         super().__init__(dataset, build_text, inputs, label_column, id_column)

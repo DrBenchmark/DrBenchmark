@@ -7,7 +7,7 @@
 """The multi-class classification tasks: one label per example."""
 
 from . import base
-from ..metrics import classification
+from ..metrics import classification, registry
 from ..train import display
 
 
@@ -25,6 +25,8 @@ class Task(base.Task):
     kind = "classification"
     encoder = "sequence_classification"
     decoder = "sequence_classification"
+    #: The score of the validation set that chooses the checkpoint of a run: one of the scores that `validation` computes
+    metric_for_best_model = registry.CLASSIFICATION.checkpoint
 
     def __init__(self, dataset, build_text, inputs, label_column="label", id_column="id"):
         self.dataset = dataset

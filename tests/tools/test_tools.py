@@ -738,8 +738,8 @@ def test_classification_runs_that_did_not_keep_the_same_epoch_are_not_averaged(r
     completed = runs.collect_and_average_scores()
     assert completed.returncode == 1
     assert ("some/model | cas-cls | 1.0 of the training set\n"
-            "    kept_epoch (the epoch whose model a run keeps, for a similarity and for a classification: a run that does not say it kept the one of the highest RMSE "
-            "of the validation set for a similarity, and of the highest accuracy for a classification)\n"
+            "    kept_epoch (the epoch whose model a run keeps, for a similarity, a classification and questions: a run that does not say it kept the one of the highest RMSE "
+            "of the validation set for a similarity, and of the highest accuracy for the other ones)\n"
             "        not set: 2 run(s)\n") in completed.stderr
     assert "        highest weighted_f1: 1 run(s)\n            runs/cas-cls/now.json\n" in completed.stderr and "--ignore kept_epoch" in completed.stderr
     # The runs of a task that has several labels always kept this epoch, and say nothing: the ones of before and of today are the same runs
@@ -866,8 +866,8 @@ def test_similarity_runs_of_before_are_not_averaged_with_the_ones_that_keep_thei
     completed = runs.collect_and_average_scores()
     assert completed.returncode == 1 and not (runs.reports / "results.json").exists()
     assert ("some/model | clister-regr | 1.0 of the training set\n"
-            "    kept_epoch (the epoch whose model a run keeps, for a similarity and for a classification: a run that does not say it kept the one of the highest RMSE "
-            "of the validation set for a similarity, and of the highest accuracy for a classification)\n"
+            "    kept_epoch (the epoch whose model a run keeps, for a similarity, a classification and questions: a run that does not say it kept the one of the highest RMSE "
+            "of the validation set for a similarity, and of the highest accuracy for the other ones)\n"
             "        not set: 2 run(s)\n") in completed.stderr
     assert "        highest edrm: 1 run(s)\n            runs/clister-regr/now.json\n" in completed.stderr and "--ignore kept_epoch" in completed.stderr
     assert "        lowest rmse: 1 run(s)\n            runs/clister-regr/between.json\n" in completed.stderr

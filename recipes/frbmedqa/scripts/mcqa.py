@@ -14,7 +14,7 @@ if __name__ == '__main__':
     # A run whose results exist stops here, before the libraries that train are loaded: it takes seconds
     arguments.stop_if_already_computed()
 
-from drbenchmark.metrics import multiple_choice  # noqa: E402
+from drbenchmark.metrics import multiple_choice, registry  # noqa: E402
 from drbenchmark.task import base, sequence_classification  # noqa: E402
 from drbenchmark.task.multiple_choice import validation_of_questions  # noqa: E402
 
@@ -43,6 +43,8 @@ class CandidateTask(sequence_classification.Task):
     """
 
     kind = "multiple-choice question answering"
+    # The score of the questions that chooses the checkpoint of a run: `validation` computes it
+    metric_for_best_model = registry.MULTIPLE_CHOICE.checkpoint
 
     def metrics(self, references, predictions, labels, identifiers=None):
         # An answer is one number, whatever its digits

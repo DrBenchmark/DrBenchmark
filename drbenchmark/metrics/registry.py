@@ -71,11 +71,18 @@ CLASSIFICATION = Kind(
 MULTI_LABEL_CLASSIFICATION = dataclasses.replace(CLASSIFICATION, words=(), checkpoint="f1_weighted", kept_epoch=None)
 # The tasks of the benchmark whose examples have several labels
 SEVERAL_LABELS = ("morfitt-cls", "deft2021-cls")
+# The tasks of the benchmark whose questions have one right answer. Their Hamming score is their exact match ratio, the
+# accuracy that chose their checkpoint: their runs keep the epoch that they kept, say nothing of it, and keep their names
+ONE_ANSWER = ("mediqal-mcqa_mcqu", "medexpqa-mcqa", "frbmedqa-mcqa")
+# The model that a run keeps is the one of the epoch whose Hamming score, the first score of the table, is the highest on
+# the validation set. It was chosen on the accuracy of the classes that a question is answered with, which is its exact match
+# ratio: a run says which epoch it keeps, and the runs of these two choices are other runs, under other names
 MULTIPLE_CHOICE = Kind(
     words=("mcqa",),
     scores=(Score("hamming_score", ("hamming_score",), "hamming"), Score("exact_match", ("exact_match",), "exact_match")),
     table=("hamming_score", "exact_match"),
-    checkpoint="accuracy",
+    checkpoint="hamming_score",
+    kept_epoch="highest hamming_score",
     validation=("hamming_score", "exact_match"),
 )
 # The model that a run keeps is the one of the epoch whose EDRM, the first score of the table, is the highest on the
@@ -112,10 +119,12 @@ def kept_epoch_of(task):
 
     The task is named as the benchmark names it, `cas-cls`. A task of one's own whose examples have
     several labels, which its name does not say, is taken for a classification: its runs say that they
-    keep the epoch of their highest weighted F1, which is what they do.
+    keep the epoch of their highest weighted F1, which is what they do. And the runs of questions of
+    one's own say that they keep the epoch of their highest Hamming score, whatever the number of
+    their right answers.
     """
     kind = MULTI_LABEL_CLASSIFICATION if task in SEVERAL_LABELS else kind_of(task)
-    return None if kind is None else kind.kept_epoch
+    return None if kind is None or task in ONE_ANSWER else kind.kept_epoch
 
 
 def scores_of(task, metrics):

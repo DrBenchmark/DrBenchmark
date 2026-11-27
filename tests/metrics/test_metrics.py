@@ -328,20 +328,33 @@ def test_score_that_chooses_the_checkpoint():
             assert 'metric_for_best_model="f1"' not in (task.scripts_dir / task.script).read_text() and 'metric_for_best_model="accuracy"' not in (task.scripts_dir / task.script).read_text()
     # The weighted F1 of a classification, the score of its table: of its labels for a task that has several, whose validation names it in its own way
     assert (registry.CLASSIFICATION.checkpoint, registry.MULTI_LABEL_CLASSIFICATION.checkpoint) == ("weighted_f1", "f1_weighted")
-    assert registry.CLASSIFICATION.checkpoint in registry.CLASSIFICATION.table and registry.MULTIPLE_CHOICE.checkpoint == "accuracy"
+    assert registry.CLASSIFICATION.checkpoint in registry.CLASSIFICATION.table
+    # The Hamming score of the questions, the first score of their table: the task says it to what fine-tunes an encoder for it
+    assert registry.MULTIPLE_CHOICE.checkpoint == "hamming_score" == registry.MULTIPLE_CHOICE.table[0] and registry.MULTIPLE_CHOICE.checkpoint in registry.MULTIPLE_CHOICE.validation
+    assert (classes.Task.metric_for_best_model, questions.Task.metric_for_best_model) == ("weighted_f1", "hamming_score")
     assert registry.MULTI_LABEL_CLASSIFICATION.scores == registry.CLASSIFICATION.scores
     # The EDRM of a similarity, the score of its table: the runs of this kind say that they keep the epoch of the highest one, which the other kinds always kept
     assert (registry.SIMILARITY.checkpoint, registry.SIMILARITY.kept_epoch) == ("edrm", "highest edrm") and registry.SIMILARITY.checkpoint in registry.SIMILARITY.table
     # A classification chose its checkpoint on the accuracy: its runs say that they keep the epoch of the highest weighted F1. The tasks that have
     # several labels always kept it, and the other kinds the epoch of their own score: they say nothing
-    assert [kind.kept_epoch for kind in registry.KINDS] == [None, "highest weighted_f1", None, "highest edrm"] and registry.MULTI_LABEL_CLASSIFICATION.kept_epoch is None
-    assert registry.SEVERAL_LABELS == ("morfitt-cls", "deft2021-cls")
+    assert [kind.kept_epoch for kind in registry.KINDS] == [None, "highest weighted_f1", "highest hamming_score", "highest edrm"]
+    assert registry.MULTI_LABEL_CLASSIFICATION.kept_epoch is None and registry.SEVERAL_LABELS == ("morfitt-cls", "deft2021-cls")
+    # The questions chose their checkpoint on their accuracy, their exact match ratio: the ones that have one right answer have no other Hamming score, and keep the epoch that they kept
+    assert registry.ONE_ANSWER == ("mediqal-mcqa_mcqu", "medexpqa-mcqa", "frbmedqa-mcqa")
     said = {task.name: registry.kept_epoch_of(task.name) for task in ALL_TASKS}
     assert {name for name, epoch in said.items() if epoch == "highest weighted_f1"} == {
         "cas-cls", "essai-cls", "diamed-cls", "frenchmedmcqa-cls", "deft2020-cls", "pxcorpus-cls", "parhaf-cls"}
     assert {name for name, epoch in said.items() if epoch == "highest edrm"} == {"clister-regr", "deft2020-regr"}
-    assert set(said.values()) == {None, "highest weighted_f1", "highest edrm"} and said["morfitt-cls"] is None and said["frenchmedmcqa-mcqa"] is None
+    assert {name for name, epoch in said.items() if epoch == "highest hamming_score"} == {"frenchmedmcqa-mcqa", "mediqal-mcqa_mcqm"}
+    assert set(said.values()) == {None, "highest weighted_f1", "highest edrm", "highest hamming_score"} and said["morfitt-cls"] is None and said["medexpqa-mcqa"] is None
     assert registry.kept_epoch_of("mine-cls") == "highest weighted_f1" and registry.kept_epoch_of("mine-something") is None
+    assert registry.kept_epoch_of("mine-mcqa") == "highest hamming_score"
+    # One right answer: the letters of the classes of these tasks are the answers themselves, and the Hamming score of a question is 1 or 0 as its exact match is
+    from drbenchmark.metrics import multiple_choice
+
+    answers = (["a", "c", "e", "b"], ["a", "d", "e", "c"])
+    assert multiple_choice.scores(*answers) == {"hamming_score": 0.5, "exact_match": 0.5}
+    assert multiple_choice.scores(["ab", "c"], ["a", "c"]) == {"hamming_score": 0.75, "exact_match": 0.5}
     # An error is better when it is lower: no kind chooses its checkpoint with one, and the results of the runs that did still name it
     assert registry.LOWER_IS_BETTER == {"rmse"} and not any(kind.checkpoint in registry.LOWER_IS_BETTER for kind in registry.KINDS)
 

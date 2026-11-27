@@ -582,7 +582,8 @@ def read_arguments(argv=None, origins=None):
     # says which one for the tasks whose runs did not always keep this one. A similarity: the epoch of its highest EDRM, the
     # score of the task, after the RMSE chose it, of which the runs kept the epoch of the highest value and do not say it, then
     # the one of the lowest. A classification: the epoch of its highest weighted F1, the score of its table, after the accuracy
-    # chose it. The runs of before are other runs, under other names. A decoder that is trained keeps the epoch of its lowest
+    # chose it, and questions that have several right answers: the epoch of their highest Hamming score, after the same
+    # accuracy. The runs of before are other runs, under other names. A decoder that is trained keeps the epoch of its lowest
     # loss, whatever its task
     said = scores_registry.kept_epoch_of(args['task'] or "") if args['architecture'] != DECODER else None
     decided('kept_epoch', said, "the score of the validation set that chooses the model of the task")
