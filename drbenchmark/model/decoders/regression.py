@@ -33,6 +33,11 @@ def read(task, answer, labels, example=None):
     return None
 
 
+def classes(reference):
+    """What a pair counts for when the examples that a run shows are balanced: the whole number that its score is the closest to, from 0 to 5."""
+    return [int(reference + 0.5)]
+
+
 def same(prediction, reference):
     """Whether a score that is read is the one of an example: the scores of a corpus have 32 bits, and are written with fewer digits."""
     return prediction is not None and abs(prediction - reference) < CLOSE

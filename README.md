@@ -118,7 +118,7 @@ On **Jean-Zay**: find your account identifier with the command `idr_compuse`, re
 |:--------|:------------------------|:------------------------------------------------------------------------------------------------------------------|
 | Encoder | `full_finetuning`       | A head is added to the model for the task, and all its weights are fine-tuned                                     |
 | Decoder | `zero_shot`             | The model is asked the prompt of the task for each example, and its answer is read                                |
-| Decoder | `one_shot`, `few_shot`  | The same, after examples of the training set with their answers (`--shots`)                                       |
+| Decoder | `one_shot`, `few_shot`  | The same, after examples of the training set with their answers (`--shots`), chosen as `--shot_selection` says    |
 | Decoder | `full_finetuning`       | All the weights of the model are trained to write the answers of the training set                                 |
 | Decoder | `lora`, `qlora`, `dora` | Small matrices that are added to its layers are trained: on its weights, on weights of 4 bits, or with magnitudes |
 
@@ -127,6 +127,9 @@ On **Jean-Zay**: find your account identifier with the command `idr_compuse`, re
 python -m drbenchmark.train.cli --tasks frenchmedmcqa-mcqa --models mistralai/Mistral-7B-Instruct-v0.3 --architecture decoder
 # Five examples of the training set before each question, drawn with each of four seeds
 python -m drbenchmark.train.cli --tasks frenchmedmcqa-mcqa --models mistralai/Mistral-7B-Instruct-v0.3 --architecture decoder --shots 5 --nb-run 4
+# The five examples that balance the classes, or the five closest ones to each question for an encoder
+python -m drbenchmark.train.cli --tasks frenchmedmcqa-mcqa --models mistralai/Mistral-7B-Instruct-v0.3 --architecture decoder --shots 5 --shot_selection balanced
+python -m drbenchmark.train.cli --tasks frenchmedmcqa-mcqa --models mistralai/Mistral-7B-Instruct-v0.3 --architecture decoder --shots 5 --shot_selection semantic --shot_encoder DrBERT-FS
 # The model is first trained to write the answers of the training set, with LoRA
 python -m drbenchmark.train.cli --tasks frenchmedmcqa-mcqa --models mistralai/Mistral-7B-Instruct-v0.3 --architecture decoder --method lora
 ```

@@ -27,6 +27,8 @@ from .sequence_classification import plain
 REFERENCE = "{% for word, label in words %}\n{{ word }} {{ label }}\n{% endfor %}"
 # The label of a word that is outside of everything, and of a word whose label is not read
 OUTSIDE = "O"
+# What begins the label of the first word of an entity, and the one of its next words: `B-DISO`, `I-DISO`, `B_scope_neg`
+BEGINNING = re.compile(r"^[BI][-_]")
 # The tokens that a model may need to write a word and its label: an answer is as long as its sentence
 TOKENS_OF_A_WORD = 12
 # What may be written between a word and its label, besides spaces. Not a colon: a label may have one, as `B-DET:ART`
@@ -38,6 +40,17 @@ ITEM = re.compile(r"^\s*(?:\d+[.)]|[-*•])\s+(?=\S+\s+\S)")
 def values(task, example, reference):
     """What the template of an answer is given besides the example: `words`, each word of the sentence with its label."""
     return {"words": list(zip(example["tokens"], reference))}
+
+
+def classes(reference):
+    """What a sentence counts for when the examples that a run shows are balanced: the kinds of its entities, or of its words for a task that labels each of them.
+
+    The kind of a label is what follows what begins and continues an entity: `DISO` for `B-DISO`
+    and `I-DISO`, `scope_neg` for `B_scope_neg`. The words that are outside of everything count for
+    nothing, unless the whole sentence is: it then has this for its class.
+    """
+    kinds = {BEGINNING.sub("", label) for label in reference if label != OUTSIDE}
+    return sorted(kinds) or [OUTSIDE]
 
 
 def max_new_tokens(task, prompt, example):

@@ -14,14 +14,16 @@ written when a run shows examples to the model, or teaches it its answers.
 
 A module may also say what the other kinds do not need: `values`, what the template of an answer
 is given besides the example; `same`, whether a prediction is what should be predicted; `in_results`,
-how a prediction is written in the results of a run; and `max_new_tokens`, the number of tokens
-that an answer may have for an example. The functions of this module give what a module says, or
-what a kind does without it.
+how a prediction is written in the results of a run; `max_new_tokens`, the number of tokens that
+an answer may have for an example; and `classes`, what an example counts for when the examples
+that a run shows are balanced. The functions of this module give what a module says, or what a
+kind does without it.
 
-What the kinds share is in four modules:
+What the kinds share is in five modules:
 
 - `prompts`: the prompts of a task, which are written in a file of its recipe
 - `generation`: the model as it is loaded, the text that it is given for a prompt, and what it generates
+- `shots`: the examples of the training set that a run shows to its model, and how it chooses them
 - `in_context`: the run of a method that trains nothing: `zero_shot`, `one_shot` and `few_shot`
 - `fine_tuning`: the run of a method that trains the model first: `full_finetuning`, `lora`, `qlora` and `dora`
 """

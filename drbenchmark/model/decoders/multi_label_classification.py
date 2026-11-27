@@ -38,6 +38,11 @@ def read(task, answer, labels, example=None):
     return None
 
 
+def classes(reference):
+    """What an example counts for when the examples that a run shows are balanced: each of its classes."""
+    return list(reference)
+
+
 def in_results(prediction, labels):
     """The classes of an example as the results of a run have them: 0 or 1 for each class of the task, as the run of an encoder writes them."""
     return [float(label in prediction) for label in labels]

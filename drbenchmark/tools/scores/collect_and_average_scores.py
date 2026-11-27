@@ -65,6 +65,8 @@ DESCRIPTIONS = {
     "prompt_digest": "what the prompt of a decoder has: its texts, and the number of tokens that the model may generate",
     KEPT_EPOCH: "the epoch whose model a run of a similarity task keeps: a run that does not say it kept the one of the highest RMSE of the validation set",
     "half_precision": "the fine-tuning of an encoder with numbers of 16 bits where 32 are not needed: a run that does not say it was computed in single precision",
+    "shot_selection": "how the examples that a decoder is shown are chosen: a run that does not say it drew them with its seed",
+    "shot_encoder": "the encoder that says which examples are the closest to an example, for the runs that show these ones",
     LABEL_OF_A_WORD: "the sub-token whose label is the one of its word, for FlauBERT on a task that labels words: a run that does not say it scored one label per sub-token",
 }
 # The name of the first prompt of a task, in the recipes of the benchmark: the runs that were asked it are not named with it
@@ -114,15 +116,18 @@ def name_of_the_runs(hyperparameters, model):
     """The name under which runs are gathered, in the scores and in the tables: their model, and for a decoder what they did with it.
 
     An encoder is fine-tuned in one way: its runs have its name. A decoder is asked as it is, after
-    examples, or once it is trained: `model [zero_shot]`, `model [few_shot 5]`, `model [lora]`. Its
-    prompt is named when it is not the first one of the tasks: `model [zero_shot, prompt short]`.
-    Each of them is a column of the tables.
+    examples, or once it is trained: `model [zero_shot]`, `model [few_shot 5]`, `model [lora]`. How
+    its examples are chosen is named when they are not drawn with the seed of the run, `model
+    [few_shot 5, balanced]`, and its prompt when it is not the first one of the tasks: `model
+    [zero_shot, prompt short]`. Each of them is a column of the tables.
     """
     if hyperparameters.get("architecture", ENCODER) == ENCODER:
         return model
     what = str(hyperparameters.get("method"))
     if hyperparameters.get("shots") not in (None, 1):
         what += f" {hyperparameters['shots']}"
+    if hyperparameters.get("shot_selection") is not None:
+        what += f", {hyperparameters['shot_selection']}"
     if hyperparameters.get("prompt") not in (None, FIRST_PROMPT):
         what += f", prompt {hyperparameters['prompt']}"
     return f"{model} [{what}]"

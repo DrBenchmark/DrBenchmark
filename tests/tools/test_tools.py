@@ -692,6 +692,12 @@ def test_runs_of_a_decoder_are_gathered_by_what_they_did_with_it(runs):
     runs.write_run("five", scores=(0.5, 0.5), **decoder("few_shot", shots=5))
     runs.write_run("three", scores=(0.4, 0.4), **decoder("few_shot", shots=3))
     runs.write_run("short", scores=(0.6, 0.6), **decoder("zero_shot", shots=None, prompt="short", prompt_digest="fedcba9876543210"))
+    # How the examples are chosen, when they are not drawn with the seed of the run: a run that says that it draws them is one of the runs that say nothing
+    runs.write_run("five_again", scores=(0.45, 0.45), seed=1, **decoder("few_shot", shots=5, shot_selection=None, shot_encoder=None))
+    runs.write_run("balanced", scores=(0.55, 0.55), **decoder("few_shot", shots=5, shot_selection="balanced", shot_encoder=None))
+    runs.write_run("semantic", scores=(0.65, 0.65), **decoder("few_shot", shots=5, shot_selection="semantic", shot_encoder="Dr-BERT/DrBERT-7GB"))
+    runs.write_run("closest", scores=(0.35, 0.35), **decoder("one_shot", shots=1, shot_selection="semantic", shot_encoder="Dr-BERT/DrBERT-7GB"))
+    runs.write_run("balanced_short", scores=(0.15, 0.15), **decoder("few_shot", shots=5, shot_selection="balanced", prompt="short", prompt_digest="fedcba9876543210"))
     lora = {"epochs": 3, "batch_size": 4, "learning_rate": 2e-4, "weight_decay": 0.0, "train_ratio": 1.0, "lora_r": 16, "lora_alpha": 32, "lora_dropout": 0.05}
     runs.write_run("lora", scores=(0.7, 0.7), **decoder("lora", shots=None, **lora))
     # The same matrices, trained with magnitudes: another way to train the model, with the same values
@@ -703,10 +709,20 @@ def test_runs_of_a_decoder_are_gathered_by_what_they_did_with_it(runs):
     gathered = {name: sorted(scores["morfitt|cls|1.0"]["macro_f1"]) for name, scores in runs.results().items()}
     assert gathered == {
         "some/model": [0.8, 0.9],
-        "some/writer [zero_shot]": [0.1, 0.3], "some/writer [one_shot]": [0.2], "some/writer [few_shot 5]": [0.5], "some/writer [few_shot 3]": [0.4],
+        "some/writer [zero_shot]": [0.1, 0.3], "some/writer [one_shot]": [0.2], "some/writer [few_shot 5]": [0.45, 0.5], "some/writer [few_shot 3]": [0.4],
         "some/writer [zero_shot, prompt short]": [0.6], "some/writer [lora]": [0.7], "some/writer [dora]": [0.75],
+        "some/writer [few_shot 5, balanced]": [0.55], "some/writer [few_shot 5, semantic]": [0.65], "some/writer [one_shot, semantic]": [0.35],
+        "some/writer [few_shot 5, balanced, prompt short]": [0.15],
     }
     assert read_json(runs.reports / "overall_averaged_metrics.json")["some/writer [zero_shot]"]["morfitt|cls|1.0"]["macro_f1"] == pytest.approx(0.2)
+
+    # The closest examples for another encoder are not the same ones: the two runs are not averaged
+    runs.write_run("semantic_again", scores=(0.6, 0.6), seed=1, **decoder("few_shot", shots=5, shot_selection="semantic", shot_encoder="almanach/camembert-base"))
+    completed = runs.collect_and_average_scores()
+    assert completed.returncode == 1
+    assert ("some/writer [few_shot 5, semantic] | morfitt-cls | 1.0 of the training set\n    shot_encoder (the encoder that says which examples are the closest to an example, "
+            "for the runs that show these ones)\n        Dr-BERT/DrBERT-7GB: 1 run(s)\n") in completed.stderr
+    assert "        almanach/camembert-base: 1 run(s)\n" in completed.stderr and "--ignore shot_encoder" in completed.stderr
 
 
 def test_tries_are_left_out_of_the_scores(runs):

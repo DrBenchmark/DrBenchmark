@@ -9,7 +9,8 @@ of the model, an encoder or a decoder, and the method of the run say what is don
   test set, and its answer is read as a prediction. `drbenchmark.model.decoders` does it.
 - `one_shot` and `few_shot`, for a decoder: the same, after examples of the training set with their
   answers, which the model is shown before each example of the test set. One example, or the number
-  that the run gives (`--shots`).
+  that the run gives (`--shots`), chosen as the run says (`--shot_selection`): with its seed, so
+  that the classes are balanced, or the closest ones to each example for an encoder.
 - `full_finetuning`, `lora`, `qlora` and `dora`, for a decoder: the model first learns to write the
   answer of each example of the training set after its prompt. All its weights are trained, or small
   matrices that are added to its layers (LoRA), on the weights as they are or loaded in 4 bits
@@ -36,6 +37,14 @@ METHODS = {ENCODER: (FULL_FINETUNING,), DECODER: (ZERO_SHOT, ONE_SHOT, FEW_SHOT,
 WITHOUT_TRAINING = (ZERO_SHOT, ONE_SHOT, FEW_SHOT)
 # The examples of the training set that a `few_shot` run shows to its model, when it does not say how many
 FEW_SHOTS = 5
+# How a run chooses the examples that it shows, in the training set. `random`: with its seed, the same ones before every
+# example of the test set. `balanced`: so that each class has as many examples as the other ones, the same ones before
+# every example too. `semantic`: for each example of the test set, the ones that are the closest to it for an encoder.
+# The first one is the choice of a run that names none
+RANDOM, BALANCED, SEMANTIC = "random", "balanced", "semantic"
+SELECTIONS = (RANDOM, BALANCED, SEMANTIC)
+# The encoder that says which examples are the closest, when a `semantic` run names none: a model of `models.yaml`
+SHOT_ENCODER = "Dr-BERT/DrBERT-7GB"
 # The methods that train small matrices which are added to the layers of a model, and what says how: their rank, what
 # they are multiplied by (`lora_alpha / lora_r`), and the proportion of their inputs that a training drops
 WITH_ADAPTERS = (LORA, QLORA, DORA)
@@ -142,6 +151,48 @@ def shots_of(method, shots=None, typed=True):
         shown = f"`{ONE_SHOT}` shows one, and `{FEW_SHOT}` several" if method == ZERO_SHOT else f"a decoder is shown some by `{ONE_SHOT}` and `{FEW_SHOT}`"
         raise NoMethod(f"`--shots {shots}`: a `{method}` run shows no example of the training set to its model: {shown}.")
     return None
+
+
+def selection_of(method, shots, selection=None, typed=True):
+    """How a run chooses the examples that it shows to its model: None for a run that shows none, and for one that draws them with its seed.
+
+    `selection` is what the run gives, `--shot_selection`, and `shots` the number of examples that
+    it shows. The run that names no choice draws its examples with its seed, as every run did before
+    there was a choice: it has no value for it, and the name that it had. `NoMethod` for a choice
+    that is none, for a run that shows no example, and for one example that should be balanced.
+
+    `typed` is whether the run itself gives this choice, on its command line. The one that a YAML file
+    gives to every run is the one of the runs that can use it.
+    """
+    if selection is not None and selection not in SELECTIONS:
+        raise NoMethod(f"`{selection}` is not a way to choose the examples that a run shows: {', '.join(SELECTIONS[:-1])} or {SELECTIONS[-1]}.")
+    if selection is None:
+        return None
+    if not shots:
+        if typed:
+            raise NoMethod(f"`--shot_selection {selection}`: a `{method}` run shows no example of the training set to its model. "
+                           f"`{ONE_SHOT}` shows one, and `{FEW_SHOT}` several.")
+        return None
+    if selection == BALANCED and shots < 2:
+        if typed:
+            raise NoMethod(f"`--shot_selection {selection}`: a `{method}` run shows one example, which balances nothing. `{FEW_SHOT}` shows several.")
+        return None
+    return None if selection == RANDOM else selection
+
+
+def encoder_of_shots(selection, encoder=None, typed=True):
+    """What names the encoder that says which examples are the closest to another one: None for a run that does not choose its examples in this way.
+
+    `selection` is how the run chooses its examples, as `selection_of` gives it, and `encoder` what
+    the run gives, `--shot_encoder`: `SHOT_ENCODER` when a `semantic` run gives none. `NoMethod` for an
+    encoder that the run does not use, when its own command line gives it (`typed`).
+    """
+    if selection != SEMANTIC:
+        if encoder is not None and typed:
+            raise NoMethod(f"`--shot_encoder {encoder}`: an encoder says which examples are the closest to an example, for `--shot_selection {SEMANTIC}`. "
+                           "This run does not choose its examples in this way.")
+        return None
+    return encoder or SHOT_ENCODER
 
 
 def run(task):

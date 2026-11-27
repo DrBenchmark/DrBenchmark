@@ -946,6 +946,82 @@ def test_decoder_is_shown_examples_of_the_training_set(parse, models_file, tmp_p
         script_arguments.read_arguments([f"--config={config}", "--seed", "1"])
 
 
+def test_examples_that_a_decoder_is_shown_are_chosen_as_the_run_says(parse, models_file, tmp_path):
+    """`--shot_selection`: with the seed of the run, so that the classes are balanced, or the closest ones for an encoder. The run that draws them is the run that it was."""
+    def few(*options):
+        return parse("cas-cls", "--seed", "1", "--shots", "3", *options, model="Writer")
+
+    drawn = few()
+    assert (drawn.shot_selection, drawn.shot_encoder) == (None, None)
+    # The run that says how its examples are drawn is the run that says nothing: the name of no run changes
+    assert vars(few("--shot_selection", "random")) == vars(drawn)
+    balanced = few("--shot_selection", "balanced")
+    assert (balanced.shot_selection, balanced.shot_encoder) == ("balanced", None) and but(balanced, "shot_selection") == but(drawn, "shot_selection")
+    semantic = few("--shot_selection", "semantic")
+    assert (semantic.shot_selection, semantic.shot_encoder) == ("semantic", "Dr-BERT/DrBERT-7GB")
+    assert but(semantic, "shot_selection", "shot_encoder") == but(drawn, "shot_selection", "shot_encoder")
+    # The encoder is named as the model of a run is: by its short name of the file of the models, whatever its case, or by its own name
+    assert vars(few("--shot_selection", "semantic", "--shot_encoder", "reader")) == vars(semantic)
+    other = few("--shot_selection", "semantic", "--shot_encoder", "almanach/camembert-base")
+    assert other.shot_encoder == "almanach/camembert-base"
+    # Each choice is another run, and so is another encoder
+    assert len({run_module.create_run_name(args) for args in (drawn, balanced, semantic, other)}) == 4
+    # One example is the closest one for an encoder, and balances nothing
+    one = parse("cas-cls", "--seed", "1", "--method", "one_shot", "--shot_selection", "semantic", model="Writer")
+    assert (one.shots, one.shot_selection, one.shot_encoder) == (1, "semantic", MODEL)
+
+    for options, said in (
+        (("--shots", "3", "--shot_selection", "nearest"), "`nearest` is not a way to choose the examples that a run shows: random, balanced or semantic."),
+        (("--shot_selection", "balanced"),
+         "`--shot_selection balanced`: a `zero_shot` run shows no example of the training set to its model. `one_shot` shows one, and `few_shot` several."),
+        (("--shot_selection", "random"),
+         "`--shot_selection random`: a `zero_shot` run shows no example of the training set to its model. `one_shot` shows one, and `few_shot` several."),
+        (("--method", "lora", "--shot_selection", "semantic"),
+         "`--shot_selection semantic`: a `lora` run shows no example of the training set to its model. `one_shot` shows one, and `few_shot` several."),
+        (("--method", "one_shot", "--shot_selection", "balanced"),
+         "`--shot_selection balanced`: a `one_shot` run shows one example, which balances nothing. `few_shot` shows several."),
+        (("--shots", "3", "--shot_encoder", "reader"),
+         "`--shot_encoder reader`: an encoder says which examples are the closest to an example, for `--shot_selection semantic`. This run does not choose its examples in this way."),
+        (("--shots", "3", "--shot_selection", "balanced", "--shot_encoder", "reader"),
+         "`--shot_encoder reader`: an encoder says which examples are the closest to an example, for `--shot_selection semantic`. This run does not choose its examples in this way."),
+        (("--shots", "3", "--shot_selection", "semantic", "--shot_encoder", "writer"),
+         "`shot_encoder`: writer/model is a decoder, in the part `decoders:` of models.yaml. The examples that are the closest to an example are the ones of an encoder."),
+    ):
+        with pytest.raises(script_arguments.Refused) as error:
+            parse("cas-cls", "--seed", "1", *options, model="Writer")
+        assert str(error.value) == said
+    # An encoder is shown no example
+    with pytest.raises(script_arguments.Refused) as error:
+        parse("cas-cls", "--seed", "1", "--shot_selection", "balanced")
+    assert str(error.value) == "`--shot_selection balanced`: a `full_finetuning` run shows no example of the training set to its model. `one_shot` shows one, and `few_shot` several."
+
+    # What a YAML file gives to every run is for the runs that can use it: the ones that show several examples, or one for an encoder
+    config = tmp_path / "yaml" / "cls.yaml"
+    config.parent.mkdir()
+    (tmp_path / "prompts").mkdir()
+    (tmp_path / "prompts" / "cls.yaml").write_text("only:\n  user: '{{ text }}'\n")
+
+    def read(lines, *options):
+        config.write_text("task: mine-cls\ndataset: Some/Dataset\nmodel_name: writer/model\n" + lines)
+        args = script_arguments.read_arguments([f"--config={config}", "--seed", "1", *options])
+        return [args[name] for name in ("method", "shots", "shot_selection", "shot_encoder")]
+
+    assert read("shots: 4\nshot_selection: balanced\n") == ["few_shot", 4, "balanced", None]
+    assert read("shots: 4\nshot_selection: random\n") == ["few_shot", 4, None, None]
+    assert read("shots: 4\nshot_selection: semantic\n") == ["few_shot", 4, "semantic", MODEL]
+    assert read("shots: 4\nshot_selection: semantic\nshot_encoder: Reader\n") == ["few_shot", 4, "semantic", MODEL]
+    assert read("shots: 4\nshot_selection: balanced\nshot_encoder: Reader\n") == ["few_shot", 4, "balanced", None]
+    assert read("shot_selection: balanced\nshot_encoder: Reader\n") == ["zero_shot", None, None, None]
+    assert read("shot_selection: balanced\n", "--method", "one_shot") == ["one_shot", 1, None, None]
+    assert read("shot_selection: semantic\n", "--method", "one_shot") == ["one_shot", 1, "semantic", MODEL]
+    assert read("shot_selection: semantic\n", "--method", "lora")[2:] == [None, None]
+    # The command line takes the place of the file
+    assert read("shots: 4\nshot_selection: balanced\n", "--shot_selection", "random") == ["few_shot", 4, None, None]
+    # What is no way to choose examples is refused wherever it is written
+    with pytest.raises(script_arguments.Refused, match="^`nearest` is not a way to choose the examples that a run shows: "):
+        read("shot_selection: nearest\n")
+
+
 def test_decoder_that_is_trained_has_the_values_of_its_method(parse, models_file, tmp_path, monkeypatch):
     """The YAML file of a task has the hyper-parameters of the fine-tuning of an encoder: a decoder has the ones of its method, unless the command line or `config.yaml` gives others."""
     encoder = parse("cas-cls", "--seed", "1")
@@ -1192,6 +1268,13 @@ def test_name_of_a_run_does_not_have_the_method_of_the_earlier_runs():
     assert run_module.create_run_name({**arguments, "method": "full_finetuning", "architecture": "encoder", "prompt": None, "prompt_digest": None}) == earlier
     assert run_module.create_run_name({**arguments, "method": "full_finetuning", "architecture": "encoder", "prompt_digest": None, "shots": None}) == earlier
     assert run_module.create_run_name({**arguments, "method": "full_finetuning", "architecture": "encoder", "lora_r": None, "lora_alpha": None, "lora_dropout": None}) == earlier
+    # A run that draws its examples with its seed, as every run did before there was another way to choose them, has the name that it had
+    shown = {**arguments, "method": "few_shot", "architecture": "decoder", "shots": 5}
+    assert run_module.create_run_name({**shown, "shot_selection": None, "shot_encoder": None}) == run_module.create_run_name(shown)
+    chosen = {run_module.create_run_name({**shown, **how}) for how in (
+        {}, {"shot_selection": "balanced"}, {"shot_selection": "semantic", "shot_encoder": "Dr-BERT/DrBERT-7GB"},
+        {"shot_selection": "semantic", "shot_encoder": "almanach/camembert-base"})}
+    assert len(chosen) == 4
     # Another method is another run, and so are another architecture and another prompt
     others = {run_module.create_run_name({**arguments, "method": method}) for method in ("lora", "zero_shot", None)}
     others |= {run_module.create_run_name({**arguments, "architecture": "decoder"}), run_module.create_run_name({**arguments, "prompt_digest": "0123456789abcdef"})}
@@ -1200,7 +1283,7 @@ def test_name_of_a_run_does_not_have_the_method_of_the_earlier_runs():
     assert len(others) == 10 and earlier not in others
     assert run_module.UNNAMED_VALUES == {
         "method": "full_finetuning", "architecture": "encoder", "prompt_digest": None, "shots": None, "lora_r": None, "lora_alpha": None, "lora_dropout": None,
-        "kept_epoch": None, "label_of_a_word": None, "half_precision": None}
+        "kept_epoch": None, "label_of_a_word": None, "half_precision": None, "shot_selection": None, "shot_encoder": None}
 
 
 def origins_of(task, *options, model=MODEL):
@@ -1301,7 +1384,7 @@ def test_run_that_starts_shows_every_argument(parse, stores, capsys):
     printed = capsys.readouterr().out.splitlines()
     assert printed[0].startswith("Configuration: ") and printed[1] == "Parameters: every argument of the run, and where its value comes from"
     shown = {line.split()[0]: line for line in printed[2:-1]}
-    assert shown["seed"].split()[1:] == ["1", "command", "line"] and shown["task"].split()[1] == "cas-pos" and printed[-1].startswith("    without a value: shots, prompt, ")
+    assert shown["seed"].split()[1:] == ["1", "command", "line"] and shown["task"].split()[1] == "cas-pos" and printed[-1].startswith("    without a value: shots, shot_selection, shot_encoder, prompt, ")
     assert set(shown) == {name for name, value in vars(args).items() if value is not None} - {"config"}
 
     # A run that is given no seed draws one, which is not a value of the command line

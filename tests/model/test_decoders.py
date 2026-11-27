@@ -869,6 +869,293 @@ def test_run_stops_on_examples_that_it_cannot_show(recipe, tmp_path):
     assert str(error.value).startswith(f"{other}, prompt `mine`: 'answer' is undefined. The template is given `text`, `labels`, `reference`: ")
 
 
+# ---------------------------------------------------------------------------------------------
+# How the examples that a run shows are chosen: with its seed, so that they balance the classes, or the closest ones for an encoder
+# ---------------------------------------------------------------------------------------------
+
+def test_examples_that_balance_the_classes_are_taken_in_the_order_of_the_seed():
+    """Each class has as many examples as the other ones, as far as their number allows: the first ones of each class, in the order that the seed gives."""
+    from drbenchmark.model.decoders import shots
+
+    # Ten examples in the order of a seed: six of a class, three of another one and one of a third one. The names of the classes are not in the order they come in
+    order = [7, 2, 9, 4, 0, 5, 1, 8, 3, 6]
+    classes_of = {7: ["c"], 2: ["c"], 9: ["a"], 4: ["c"], 0: ["c"], 5: ["b"], 1: ["a"], 8: ["c"], 3: ["a"], 6: ["c"]}
+    assert shots.balanced(order, classes_of, 3) == [7, 9, 5]
+    # A fourth example is one of the class whose next example comes first: the third class has no other one
+    assert shots.balanced(order, classes_of, 4) == [7, 2, 9, 5]
+    assert shots.balanced(order, classes_of, 6) == [7, 2, 9, 4, 5, 1]
+    # The class that has given all its examples leaves the other ones to the classes that still have some
+    assert shots.balanced(order, classes_of, 9) == [7, 2, 9, 4, 0, 5, 1, 8, 3] and shots.balanced(order, classes_of, 10) == order == shots.balanced(order, classes_of, 12)
+    assert shots.balanced(order, classes_of, 0) == []
+    # The examples of a run that shows fewer of them are among the ones of a run that shows more
+    for number in range(10):
+        assert set(shots.balanced(order, classes_of, number)) < set(shots.balanced(order, classes_of, number + 1))
+
+    # Two classes that have as many examples: the one whose next example comes first in the order, whatever their names
+    assert shots.balanced([0, 1, 2, 3], [["z"], ["y"], ["z"], ["x"]], 3) == [0, 1, 3] and shots.balanced([0, 1, 2, 3], [["x"], ["z"], ["x"], ["y"]], 2) == [0, 1]
+    # An example that has several classes counts for each of them
+    several = [["a", "b"], ["a"], ["b"], ["c"], ["a"]]
+    assert shots.balanced([0, 1, 2, 3, 4], several, 2) == [0, 3]
+    assert shots.balanced([0, 1, 2, 3, 4], several, 3) == [0, 1, 3] and shots.balanced([0, 1, 2, 3, 4], several, 4) == [0, 1, 2, 3]
+    # In another order, other examples: the first ones of each class
+    assert shots.balanced([4, 3, 2, 1, 0], several, 3) == [4, 3, 2]
+
+
+def test_classes_that_the_examples_of_a_run_are_balanced_with():
+    """What an example counts for, for each kind of task: its class, its classes, the kinds of its entities, or the whole number that its score is the closest to."""
+    from drbenchmark.model.decoders import shots
+
+    one = classes.Task(dataset="Some/Dataset", build_text=None, inputs={"text": "text"})
+    assert shots.classes_of(one, "negation") == ["negation"]
+    # The letters of the right answers of a question are one class: `ac` is not `a`
+    assert shots.classes_of(QUESTION, "ac") == ["ac"] and shots.classes_of(QUESTION, "a") == ["a"]
+    assert shots.classes_of(ABSTRACT, ["virology", "microbiology"]) == ["virology", "microbiology"]
+    # An example that has no class has this for its class
+    assert shots.classes_of(ABSTRACT, []) == [shots.NO_CLASS] and shots.NO_CLASS is None
+    assert [shots.classes_of(PAIR, score) for score in (0.2, 2.4, 2.5, 3.6, 4.5, 5.0)] == [[0], [2], [3], [4], [5], [5]]
+    # The kinds of the entities of a sentence, whatever begins and continues one: the words that are outside of everything count for nothing
+    assert shots.classes_of(WORDS, ["O", "B-DISO", "I-DISO", "O", "B-CHEM", "B-DISO"]) == ["CHEM", "DISO"]
+    assert shots.classes_of(WORDS, ["B_cue_neg", "B_scope_neg", "I_scope_neg", "O"]) == ["cue_neg", "scope_neg"]
+    assert shots.classes_of(WORDS, ["B-NOM", "B-VER:pres", "B-NOM", "B-DET:ART"]) == ["DET:ART", "NOM", "VER:pres"]
+    # A label that begins with these letters and is not the beginning of an entity is a kind of its own
+    assert shots.classes_of(WORDS, ["BODY", "I", "B"]) == ["B", "BODY", "I"]
+    # Unless the whole sentence is outside of everything
+    assert shots.classes_of(WORDS, ["O", "O"]) == ["O"]
+    assert token_classification.classes(["O"]) == ["O"] and regression.classes(1.49) == [1] and multi_label_classification.classes(("a", "b")) == ["a", "b"]
+
+
+def test_examples_that_a_run_shows_balance_the_classes_when_it_is_asked():
+    """`balanced`: the examples of the training set are taken in the order of the seed, so that each class has as many of them as the other ones."""
+    from datasets import ClassLabel, Value
+
+    from drbenchmark.model.decoders import in_context, shots
+
+    names = ["negation", "neutral", "speculation"]
+
+    def label(number):
+        return 2 if number % 10 == 3 else 1 if number % 4 == 0 else 0
+
+    task = classes.Task(dataset="Some/Dataset", build_text=None, inputs={"text": "text"})
+    train = training_set([{"id": f"example-{number}", "text": f"Phrase {number}.", "label": label(number)} for number in range(40)],
+                         id=Value("string"), text=Value("string"), label=ClassLabel(names=names))
+    assert [sum(label(number) == of_class for number in range(40)) for of_class in range(3)] == [26, 10, 4]
+    # The seed alone draws five sentences of the class that most examples have, and one of each other class
+    drawn = in_context.shown_examples(task, train, 6, 0)
+    assert drawn == [26, 29, 5, 33, 36, 0] == in_context.shown_examples(task, train, 6, 0, "random", names) == shots.ranked(task, train, 0)[:6]
+    assert [label(number) for number in drawn] == [0, 0, 0, 2, 1, 1]
+    # Two of each class, in the order of the seed: the first ones of each class in this order
+    balanced = in_context.shown_examples(task, train, 6, 0, "balanced", names)
+    assert balanced == [26, 29, 33, 36, 0, 23] and [label(number) for number in balanced] == [0, 0, 2, 1, 1, 2]
+    assert in_context.shown_examples(task, train, 3, 0, "balanced", names) == [26, 33, 36]
+    # A class that has four examples gives its four, and the other classes as many
+    twelve = in_context.shown_examples(task, train, 12, 0, "balanced", names)
+    assert sorted(label(number) for number in twelve) == [0] * 4 + [1] * 4 + [2] * 4
+    fifteen = in_context.shown_examples(task, train, 15, 0, "balanced", names)
+    assert sorted(label(number) for number in fifteen) == [0] * 6 + [1] * 5 + [2] * 4 and set(twelve) < set(fifteen)
+    # Another seed balances with other examples
+    assert in_context.shown_examples(task, train, 6, 1, "balanced", names) != balanced
+    assert sorted(label(number) for number in in_context.shown_examples(task, train, 6, 1, "balanced", names)) == [0, 0, 1, 1, 2, 2]
+
+
+def test_examples_of_every_kind_balance_what_their_kind_counts(recipe, tmp_path):
+    """The examples that are shown with their answers are the ones that balance the classes: the labels of an abstract, the kinds of entities of a sentence, the scores of a pair."""
+    from datasets import ClassLabel, Sequence, Value
+
+    from drbenchmark.model.decoders import in_context
+
+    other = tmp_path / "other.yaml"
+    other.write_text("mine:\n  user: 'Une question ?'\n", encoding="utf-8")
+    prompt = prompts.find(recipe, str(other))
+
+    def shown(task, train, number, labels):
+        return [example["identifier"] for example in in_context.shown_to_the_model(task, prompt, train, number, 0, labels, "balanced")]
+
+    def in_the_order_of_the_seed(task, train, identifiers):
+        order = [train[number]["id"] for number in in_context.shown_examples(task, train, len(train), 0)]
+        return sorted(identifiers, key=order.index)
+
+    # Eight sentences without an entity, then one of each kind: the seed alone would mostly draw sentences without any
+    sentences = training_set(
+        [{"id": f"s{number}", "tokens": ["Pas", "de", "fièvre"], "ner_tags": [0, 0, 0]} for number in range(8)]
+        + [{"id": "disease", "tokens": ["Une", "toux", "sèche"], "ner_tags": [0, 1, 2]}, {"id": "article", "tokens": ["Le", "patient"], "ner_tags": [3, 0]}],
+        id=Value("string"), tokens=Sequence(Value("string")), ner_tags=Sequence(ClassLabel(names=TAGS)))
+    three = shown(WORDS, sentences, 3, TAGS)
+    assert {"disease", "article"} < set(three) and len(set(three) - {"disease", "article"}) == 1 and three == in_the_order_of_the_seed(WORDS, sentences, three)
+    # The pairs of each score, to the nearest whole number
+    pairs = training_set([{"id": f"p{number}", "text_1": "a", "text_2": "b", "label": score} for number, score in enumerate([0.2, 0.4, 0.1, 0.3, 4.6, 0.0, 2.8, 0.45])],
+                         id=Value("string"), text_1=Value("string"), text_2=Value("string"), label=Value("float32"))
+    three = shown(PAIR, pairs, 3, None)
+    assert {"p4", "p6"} < set(three) and three == in_the_order_of_the_seed(PAIR, pairs, three)
+    # An abstract that has two labels counts for each of them
+    abstracts = training_set(
+        [{"id": "both", "abstract": "a", "specialities": [0, 1]}, {"id": "first", "abstract": "b", "specialities": [0]}, {"id": "second", "abstract": "c", "specialities": [1]},
+         {"id": "third", "abstract": "d", "specialities": [2]}, {"id": "again", "abstract": "e", "specialities": [0]}],
+        id=Value("string"), abstract=Value("string"), specialities=Sequence(ClassLabel(names=SPECIALITIES)))
+    assert "third" in shown(ABSTRACT, abstracts, 2, SPECIALITIES)
+    assert len(shown(ABSTRACT, abstracts, 5, SPECIALITIES)) == 5
+    with pytest.raises(SystemExit) as error:
+        shown(ABSTRACT, abstracts, 6, SPECIALITIES)
+    assert str(error.value) == "`--shots 6`: the training set of the task has 5 examples."
+
+
+def test_closest_vectors_are_given_with_the_closest_one_last():
+    """For each vector, the ones that are the closest to it among others: by their numbers, from the least close to the closest."""
+    import torch
+
+    from drbenchmark.model.decoders import shots
+
+    known = torch.nn.functional.normalize(torch.tensor([[1.0, 0.0], [0.0, 1.0], [1.0, 1.0], [-1.0, 0.0], [1.0, 0.2]]), dim=-1)
+    asked = torch.nn.functional.normalize(torch.tensor([[1.0, 0.0], [0.0, 1.0], [-1.0, -0.1]]), dim=-1)
+    assert shots.closest(asked, known, 1) == [[0], [1], [3]]
+    assert shots.closest(asked, known, 3) == [[2, 4, 0], [4, 2, 1], [2, 1, 3]]
+    assert shots.closest(asked, known, 5)[0] == [3, 1, 2, 4, 0]
+    # Two vectors that are as close as each other are given in their order, the first one closer to what is asked
+    twice = torch.nn.functional.normalize(torch.tensor([[0.0, 1.0], [1.0, 0.0], [1.0, 0.0], [1.0, 0.0]]), dim=-1)
+    assert shots.closest(asked[:1], twice, 2) == [[2, 1]] and shots.closest(asked[:1], twice, 3) == [[3, 2, 1]]
+    assert shots.closest(asked[:0], known, 2) == []
+    # More vectors than are looked at together: each one has its own
+    many = torch.nn.functional.normalize(torch.tensor([[1.0, 0.0], [0.0, 1.0]] * (shots.EXAMPLES // 2 + 3)), dim=-1)
+    found = shots.closest(many, known, 1)
+    assert len(found) == shots.EXAMPLES + 6 and found[:2] == [[0], [1]] and found[-2:] == [[0], [1]] and set(map(tuple, found)) == {(0,), (1,)}
+
+
+def test_text_that_an_encoder_reads_of_an_example():
+    """The columns that the task gives to read, each on a line: the words of a sentence with a space between them."""
+    from drbenchmark.model.decoders import shots
+
+    assert shots.text_of(WORDS, {"id": "1", "tokens": ["Pas", "de", "fièvre", "."], "ner_tags": [0, 0, 1, 0]}) == "Pas de fièvre ."
+    assert shots.text_of(PAIR, {"id": "1", "text_1": "Une phrase.", "text_2": "Une autre.", "label": 3.5}) == "Une phrase.\nUne autre."
+    both = classes.Task(dataset="Some/Dataset", build_text=None, inputs={"question": "text", "tokens": "words", "answer_a": "text"})
+    assert shots.text_of(both, {"question": "Quel signe ?", "tokens": ["la", "toux"], "answer_a": None, "label": 1}) == "Quel signe ?\nla toux\n"
+
+
+@pytest.mark.parametrize("built", ["tiny_bert", "tiny_drbert"])
+def test_vector_of_a_text_is_the_average_of_the_ones_of_its_tokens(built, request):
+    """One vector of length 1 for each text, whatever the texts that it is read with: the tokens that fill a batch count for nothing, and a text that is too long is cut."""
+    import torch
+    from transformers import AutoModel, AutoTokenizer
+
+    from drbenchmark.model.decoders import shots
+
+    directory = request.getfixturevalue(built)
+    tokenizer, encoder = AutoTokenizer.from_pretrained(directory), AutoModel.from_pretrained(directory)
+    encoder.eval()
+    texts = ["le patient présente une douleur thoracique aiguë depuis trois jours", "sans fièvre", "le patient", "sans fièvre"]
+    vectors = shots.vectors_of(texts, tokenizer, encoder)
+    assert vectors.shape == (4, encoder.config.hidden_size) and torch.allclose(vectors.norm(dim=-1), torch.ones(4), atol=1e-5)
+    # The same text has the same vector, alone or with longer texts, and wherever it is among them
+    assert torch.allclose(vectors[1], vectors[3], atol=1e-5)
+    alone = shots.vectors_of(texts[2:3], tokenizer, encoder)
+    assert torch.allclose(alone[0], vectors[2], atol=1e-5) and not torch.allclose(vectors[0], vectors[1], atol=1e-3)
+    # What the encoder gives to the tokens of the text, averaged: neither the vector of its first token, nor a sum
+    with torch.no_grad():
+        hidden = encoder(**tokenizer(texts[2], return_tensors="pt")).last_hidden_state[0]
+    assert torch.allclose(vectors[2], torch.nn.functional.normalize(hidden.mean(dim=0), dim=-1), atol=1e-5)
+    assert not torch.allclose(vectors[2], torch.nn.functional.normalize(hidden[0], dim=-1), atol=1e-3)
+    # A text that has more tokens than the encoder reads is read up to this number
+    positions = encoder.config.max_position_embeddings
+    read = shots.tokens_read(tokenizer, encoder)
+    assert read == {"tiny_bert": 512, "tiny_drbert": 512}[built] and (positions, read) in ((512, 512), (514, 512))
+    # The positions of an encoder that was built after RoBERTa begin after the token that fills a batch: it reads two tokens fewer than it has positions
+    from types import SimpleNamespace as Made
+
+    def read_by(positions, after=None, of_the_tokenizer=10 ** 30):
+        embeddings = Made() if after is None else Made(padding_idx=after)
+        return shots.tokens_read(Made(model_max_length=of_the_tokenizer), Made(config=Made(max_position_embeddings=positions), embeddings=embeddings))
+
+    assert (read_by(130), read_by(130, after=1), read_by(512, after=1), read_by(514, after=1), read_by(8192)) == (130, 128, 510, 512, 512)
+    assert read_by(514, after=1, of_the_tokenizer=64) == 64 and shots.tokens_read(Made(model_max_length=10 ** 30), Made(config=Made())) == 512
+    long = " ".join(["le patient présente une douleur"] * 300)
+    assert len(tokenizer(long)["input_ids"]) > 1000
+    cut = shots.vectors_of([long, "sans fièvre"], tokenizer, encoder)
+    assert cut.shape[0] == 2 and torch.allclose(cut[1], vectors[1], atol=1e-5)
+    assert shots.vectors_of([], tokenizer, encoder).shape[0] == 0
+
+
+def test_closest_examples_of_the_training_set_for_an_encoder(tiny_bert, recipe, tmp_path):
+    """`semantic`: each example of the test set is shown the examples of the training set that an encoder finds the closest to it, the closest one last."""
+    from types import SimpleNamespace as Arguments
+
+    from datasets import ClassLabel, Sequence, Value
+
+    from drbenchmark.model.decoders import in_context, shots
+
+    def sentences(texts, prefix):
+        return training_set([{"id": f"{prefix}{number}", "tokens": text.split(), "label": number % 2} for number, text in enumerate(texts)],
+                            id=Value("string"), tokens=Sequence(Value("string")), label=ClassLabel(names=["negation", "neutral"]))
+
+    task = classes.Task(dataset="Some/Dataset", build_text=None, inputs={"tokens": "words"})
+    known = ["le patient présente une douleur thoracique", "sans fièvre ni toux", "traitement par aspirine et repos", "examen clinique normal", "depuis trois jours",
+             "dyspnée modérée"]
+    train = sentences(known, "train-")
+    # Each sentence of the test set is one of the training set: the closest one is this one, whatever the weights of the encoder
+    test = sentences([known[3], known[0], known[5], known[3]], "test-")
+    args = Arguments(shot_encoder=str(tiny_bert), offline=True, devices="cpu")
+    closest, encoder = shots.closest_examples(task, train, test, 2, args)
+    assert [of_one[-1] for of_one in closest] == [3, 0, 5, 3] and all(len(set(of_one)) == 2 for of_one in closest)
+    # The same sentence is shown the same examples
+    assert closest[0] == closest[3]
+    assert encoder == {"name": str(tiny_bert), "revision": None}
+    assert [of_one[-1] for of_one in shots.closest_examples(task, train, test, 1, args)[0]] == [3, 0, 5, 3]
+    everything = shots.closest_examples(task, train, test, 6, args)[0]
+    assert all(sorted(of_one) == list(range(6)) for of_one in everything) and [of_one[-2:] for of_one in everything] == [of_one for of_one in closest]
+
+    # What the model is shown before each example: the examples with their answers, as the prompt writes them
+    other = tmp_path / "other.yaml"
+    other.write_text("mine:\n  user: '{{ tokens | join(\" \") }}'\n", encoding="utf-8")
+    prompt = prompts.find(recipe, str(other))
+    of_each, described = in_context.shown_to_each(task, prompt, train, test, 2, ["negation", "neutral"], args)
+    assert described == encoder and [[example["identifier"] for example in of_one] for of_one in of_each] == [[f"train-{number}" for number in of_one] for of_one in closest]
+    assert of_each[1][-1] == {"identifier": "train-0", "asked": known[0], "answer": "negation"} and of_each[2][-1]["answer"] == "neutral"
+    with pytest.raises(SystemExit) as error:
+        in_context.shown_to_each(task, prompt, train, test, 7, ["negation", "neutral"], args)
+    assert str(error.value) == "`--shots 7`: the training set of the task has 6 examples."
+
+    # A text that the training set has several times is shown once, by the first example that has it: the closest examples are other texts
+    twice = sentences([known[1], known[3], known[0], known[3], known[2], known[3]], "train-")
+    closest, _ = shots.closest_examples(task, twice, test, 2, args)
+    assert [closest[number][-1] for number in (0, 1, 3)] == [1, 2, 1] and all(set(of_one) <= {0, 1, 2, 4} and len(set(of_one)) == 2 for of_one in closest)
+    assert all(sorted(of_one) == [0, 1, 2, 4] for of_one in shots.closest_examples(task, twice, test, 4, args)[0])
+    with pytest.raises(SystemExit) as error:
+        shots.closest_examples(task, twice, test, 5, args)
+    assert str(error.value) == "`--shots 5`: the training set of the task has 4 examples whose texts differ, and a `semantic` run shows a text once."
+
+
+def test_encoder_that_cannot_be_read_stops_the_run(tmp_path, monkeypatch):
+    """The encoder that chooses the examples is read as the model of a run is: a copy that is not saved stops the run, which says how to save it."""
+    from types import SimpleNamespace as Arguments
+
+    from drbenchmark import paths
+    from drbenchmark.model.decoders import shots
+
+    monkeypatch.setattr(paths, "PRETRAINED_DIR", str(tmp_path / "pretrained"))
+    with pytest.raises(SystemExit) as error:
+        shots.load(Arguments(shot_encoder="some/encoder", offline=True, devices="cpu"))
+    said = str(error.value)
+    assert said.startswith("The encoder that chooses the examples of the run, `shot_encoder`, cannot be read.\n\n") and "python -m drbenchmark.model.cli download some/encoder" in said
+
+
+def test_each_example_is_asked_after_its_own_examples(generation, tokenizers, recipe):
+    """A run that chooses the examples of each example of the test set shows each of them its own: the last one right before what it is asked."""
+    from drbenchmark.model.decoders import in_context
+
+    task = classes.Task(dataset="Some/Dataset", build_text=None, inputs={"text": "text", "tokens": "words"})
+    examples = [{"id": "1", "text": "Le patient tousse.", "tokens": ["Le", "patient", "tousse", "."], "label": 1},
+                {"id": "2", "text": "Pas de fièvre.", "tokens": ["Pas", "de", "fièvre", "."], "label": 0}]
+    first = {"identifier": "7", "asked": "Phrase : Aucune douleur .", "answer": "negation"}
+    second = {"identifier": "3", "asked": "Phrase : Il dort .", "answer": "neutral"}
+    tokenizer = tokenizers["text"]
+    model = Writer([tokenizer.convert_tokens_to_ids("B")], n_positions=4096)
+    assert in_context.answers_of(model, tokenizer, prompts.find(recipe, "second"), task, examples, ["negation", "neutral"], of_each=[[first, second], [second]]) == ["B", "B"]
+    assert [tokenizer.decode(read, skip_special_tokens=True, clean_up_tokenization_spaces=False) for read, _ in model.given] == [
+        "Phrase : Aucune douleur .\nClasse : negation\n\nPhrase : Il dort .\nClasse : neutral\n\nPhrase : Le patient tousse .\nClasse :",
+        "Phrase : Il dort .\nClasse : neutral\n\nPhrase : Pas de fièvre .\nClasse :"]
+    # What is shown before every example is not shown when each example has its own
+    model = Writer([tokenizer.convert_tokens_to_ids("B")], n_positions=4096)
+    in_context.answers_of(model, tokenizer, prompts.find(recipe, "second"), task, examples[:1], ["negation", "neutral"], [first], of_each=[[second]])
+    assert tokenizer.decode(model.given[0][0], skip_special_tokens=True, clean_up_tokenization_spaces=False) == "Phrase : Il dort .\nClasse : neutral\n\nPhrase : Le patient tousse .\nClasse :"
+
+
 def test_model_reads_the_examples_before_what_it_is_asked(generation, tokenizers, recipe):
     """Each example of the test set is asked after the same examples of the training set, with their answers."""
     from drbenchmark.model.decoders import in_context
@@ -988,7 +1275,7 @@ def test_device_of_a_run(generation, monkeypatch):
 
 def test_prompts_are_read_without_the_libraries_that_train():
     """The arguments of a run read its prompt, before the libraries are loaded: neither the prompts nor what reads an answer load them."""
-    modules = ", ".join(f"drbenchmark.model.decoders.{name}" for name in ("prompts", *KINDS))
+    modules = ", ".join(f"drbenchmark.model.decoders.{name}" for name in ("prompts", "shots", *KINDS))
     code = f"import sys, drbenchmark.model.decoders, {modules}; print(sorted(set(sys.modules) & {{'torch', 'transformers', 'datasets', 'tqdm', 'numpy', 'jinja2'}}))"
     completed = subprocess.run([sys.executable, "-c", code], cwd=REPO, capture_output=True, text=True, timeout=120)
     assert completed.returncode == 0, completed.stderr[-3000:]

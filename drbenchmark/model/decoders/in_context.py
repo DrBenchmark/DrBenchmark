@@ -2,8 +2,10 @@
 
 - `zero_shot`: the model is given the prompt of the run for an example, and nothing else.
 - `one_shot`, `few_shot`: the model is first shown examples of the training set, each with its
-  answer. One example, or the number that the run gives: the same ones before every example of the
-  test set. They are chosen with the seed of the run: another seed shows other examples.
+  answer. One example, or the number that the run gives. They are chosen as the run says, see
+  `shots`: with its seed, the same ones before every example of the test set, and another seed
+  shows other examples; so that they balance the classes; or, for each example of the test set,
+  the ones that are the closest to it for an encoder.
 
 The run reads one prompt, writes what the model is given for each example, reads the prediction
 that each answer gives, and computes the scores of its task: the ones that a fine-tuned model has,
@@ -12,13 +14,13 @@ many there are. The results of the run have its prompt, the examples that it sho
 answer as the model wrote it.
 """
 
-import hashlib
 import logging
 import sys
 
 from tqdm.auto import tqdm
 
-from . import generation, in_results, max_new_tokens, of, prompts, same, values
+from . import generation, in_results, max_new_tokens, of, prompts, same, shots, values
+from .. import methods
 from ...train import display, trainer as training
 
 # Where no progress bar is drawn, in the log of a job, the number of the example is written every so many examples
@@ -27,16 +29,15 @@ EXAMPLES = 500
 NAMES = {None: "Zero-shot", 1: "One-shot"}
 
 
-def shown_examples(task, train, number, seed):
-    """The examples of the training set that a run shows to its model, in the order it shows them: their numbers in the training set.
+def shown_examples(task, train, number, seed, selection=None, labels=None):
+    """The examples of the training set that a run shows before every example of its test set, in the order it shows them: their numbers in the training set.
 
     The ones whose identifier, hashed with the seed, comes first. The choice does not depend on
     what draws random numbers, on its version or on the machine, and the examples of a run that
-    shows fewer of them are the first ones of a run that shows more, with the same seed.
+    shows fewer of them are the first ones of a run that shows more, with the same seed. A run
+    that balances the classes takes them in the same order: see `shots.chosen`.
     """
-    identifiers = list(train[task.id_column])
-    ranked = sorted(range(len(identifiers)), key=lambda index: (hashlib.sha256(f"{seed}|{identifiers[index]}".encode()).hexdigest(), index))
-    return ranked[:number]
+    return shots.chosen(task, train, number, seed, selection, labels)
 
 
 def answer_of(task, prompt, written, example, labels, features):
@@ -54,35 +55,62 @@ def answer_of(task, prompt, written, example, labels, features):
     return answer
 
 
-def shown_to_the_model(task, prompt, train, number, seed, labels):
-    """What a run shows to its model before each example of the test set: [{identifier, asked, answer}], for examples of the training set.
+def as_shown(task, prompt, train, labels):
+    """What gives an example of the training set as a run shows it to its model, from its number in the training set: {identifier, asked, answer}.
 
     `asked` is what the prompt asks for the example, and `answer` its answer as the prompt writes it,
-    or as the kind of the task does. The run stops when the training set does not have this number of
-    examples, and when the answer of an example is not read as what it should be: the model would be
-    shown answers that the run does not read in its own.
+    or as the kind of the task does. The run stops when the answer of an example is not read as what
+    it should be: the model would be shown answers that the run does not read in its own.
     """
-    if number > len(train):
-        sys.exit(f"`--shots {number}`: the training set of the task has {len(train)} examples.")
     asked, written = prompts.compiled(prompt), prompts.compiled(prompt, "reference", of(task).REFERENCE)
-    shown = []
-    for index in shown_examples(task, train, number, seed):
+
+    def shown(index):
         example = train[index]
         answer = answer_of(task, prompt, written, example, labels, train.features)
-        shown.append({"identifier": example[task.id_column], "asked": prompts.rendered(prompt, asked, prompts.values_of(task, example, labels)), "answer": answer})
+        return {"identifier": example[task.id_column], "asked": prompts.rendered(prompt, asked, prompts.values_of(task, example, labels)), "answer": answer}
     return shown
 
 
-def answers_of(model, tokenizer, prompt, task, examples, labels, shown=()):
+def shown_to_the_model(task, prompt, train, number, seed, labels, selection=None):
+    """What a run shows to its model before every example of the test set: [{identifier, asked, answer}], for examples of the training set.
+
+    The ones that its seed draws, or the ones that balance the classes with `selection`: see
+    `as_shown` for what each of them is. The run stops when the training set does not have this
+    number of examples.
+    """
+    if number > len(train):
+        sys.exit(f"`--shots {number}`: the training set of the task has {len(train)} examples.")
+    shown = as_shown(task, prompt, train, labels)
+    return [shown(index) for index in shown_examples(task, train, number, seed, selection, labels)]
+
+
+def shown_to_each(task, prompt, train, test, number, labels, args):
+    """What a `semantic` run shows to its model before each example of the test set, and what describes its encoder.
+
+    For each example of the test set, [{identifier, asked, answer}]: the examples of the training set
+    that are the closest to it for the encoder of the run, the closest one last. See `shots.closest_examples`,
+    which stops the run when the training set does not have this number of examples.
+    """
+    if number > len(train):
+        sys.exit(f"`--shots {number}`: the training set of the task has {len(train)} examples.")
+    closest, encoder = shots.closest_examples(task, train, test, number, args)
+    shown = as_shown(task, prompt, train, labels)
+    # An example of the training set is often among the closest ones of several examples: it is written once
+    written = {index: shown(index) for index in sorted({index for of_an_example in closest for index in of_an_example})}
+    return [[written[index] for index in of_an_example] for of_an_example in closest], encoder
+
+
+def answers_of(model, tokenizer, prompt, task, examples, labels, shown=(), of_each=None):
     """What the model answers for each example: its text, None for an example whose prompt the model cannot read whole.
 
-    `shown` are the examples that the model reads before each of them, as `shown_to_the_model` gives them.
+    `shown` are the examples that the model reads before each of them, as `shown_to_the_model` gives
+    them: or `of_each` has the ones of each example, as `shown_to_each` gives them.
     """
     template = prompts.compiled(prompt)
-    before = [(example["asked"], example["answer"]) for example in shown]
     bar = tqdm(total=len(examples), desc="Test set", unit=" examples", disable=None)
     answers = []
     for number, example in enumerate(examples, start=1):
+        before = [(one["asked"], one["answer"]) for one in (shown if of_each is None else of_each[number - 1])]
         asked = prompts.rendered(prompt, template, prompts.values_of(task, example, labels))
         text, add_special_tokens = generation.text_of(tokenizer, asked, prompt.system, prompt.answer, before)
         answers.append(generation.answer_to(model, tokenizer, text, add_special_tokens, max_new_tokens(task, prompt, example)))
@@ -109,8 +137,8 @@ def answer(task, args=None):
     """Ask a decoder for its answer to each example of the test set, with the prompt of the run, and write the results of the run.
 
     The model is first shown the examples of the training set that the method of the run shows:
-    none, one, or the number of the run. `args` are the arguments of the run, when what starts it
-    read them: the ones of the command line otherwise.
+    none, one, or the number of the run, chosen as the run says. `args` are the arguments of the
+    run, when what starts it read them: the ones of the command line otherwise.
     """
     run = training.start(task.dataset, task=task, args=args)
     args, dataset = run.args, run.dataset
@@ -124,30 +152,40 @@ def answer(task, args=None):
     test = dataset["test"]
     if args.max_test_samples:
         test = training.at_most(test, args.max_test_samples, "max_test_samples", "test")
+    # The examples that the model is shown, as the results of the run have them: the same ones before every example of the test
+    # set, with their answers as the model reads them, or the ones of each example, by their identifiers, with the encoder that chose them
+    selection, shown, of_each, written = getattr(args, "shot_selection", None), [], None, {}
+    examples = f"{args.shots} example{'s' if args.shots and args.shots > 1 else ''} of the training set"
+    after = ""
     try:
-        shown = shown_to_the_model(task, prompt, dataset["train"], args.shots, args.seed, labels) if args.shots else []
+        if args.shots and selection == methods.SEMANTIC:
+            # The encoder reads the two sets before the model of the run is loaded: it leaves the memory of the device to it
+            of_each, encoder = shown_to_each(task, prompt, dataset["train"], test, args.shots, labels, args)
+            written = {"shots": {"encoder": encoder, "identifiers": [[example["identifier"] for example in of_one] for of_one in of_each]}}
+            after = f"each after the {examples} that {'are' if args.shots > 1 else 'is'} the closest to it for {args.shot_encoder}, "
+        elif args.shots:
+            shown = shown_to_the_model(task, prompt, dataset["train"], args.shots, args.seed, labels, selection)
+            written = {"shots": {"identifiers": [example["identifier"] for example in shown], "answers": [example["answer"] for example in shown]}}
+            after = f"each after {examples}{' that balance its classes' if selection == methods.BALANCED else ''}, "
     except prompts.PromptError as error:
         sys.exit(str(error))
 
     tokenizer, model, run.hardware = generation.load(args)
     # Which examples are shown is in the results of the run: an identifier may be as long as a line
-    after = f"each after {len(shown)} example{'s' if len(shown) > 1 else ''} of the training set, " if shown else ""
     display.write(f"{NAMES.get(args.shots, 'Few-shot')}: {len(test)} examples of the test set, {after}prompt `{prompt.name}` of {display.shown_path(prompt.file)}")
-    # The examples that the model was shown, with their answers as it read them
-    shots = {"shots": {"identifiers": [example["identifier"] for example in shown], "answers": [example["answer"] for example in shown]}} if shown else {}
-    write_answers(run, task, model, tokenizer, prompt, test, labels, shown, **shots)
+    write_answers(run, task, model, tokenizer, prompt, test, labels, shown, of_each=of_each, **written)
 
 
-def write_answers(run, task, model, tokenizer, prompt, test, labels, shown=(), kept=None, **more):
+def write_answers(run, task, model, tokenizer, prompt, test, labels, shown=(), kept=None, of_each=None, **more):
     """Ask a model for its answer to each example of the test set, read and score its answers, and write the results of the run.
 
-    `shown` are the examples that the model reads before each of them, and `more` what the run has
-    of its own in its results: the examples that it showed, or the state of its training. `kept` is
-    the directory where a run that trained its model wrote what it trained: what describes it is
-    written there, with the scores of the run.
+    `shown` are the examples that the model reads before each of them, or `of_each` the ones of each
+    example, and `more` what the run has of its own in its results: the examples that it showed, or
+    the state of its training. `kept` is the directory where a run that trained its model wrote what
+    it trained: what describes it is written there, with the scores of the run.
     """
     try:
-        answers = answers_of(model, tokenizer, prompt, task, test, labels, shown)
+        answers = answers_of(model, tokenizer, prompt, task, test, labels, shown, of_each)
     except prompts.PromptError as error:
         sys.exit(str(error))
 

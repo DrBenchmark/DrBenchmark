@@ -212,7 +212,15 @@ def add_arguments(parser, but=()):
     add("--shots", type=int, required=False,
         help="For a decoder that is not trained, the number of examples of the training set that the model is shown, with their answers, "
              "before each example of the test set: 0 is zero_shot, 1 one_shot, and 2 or more few_shot (5 with --method few_shot alone). "
-             "The examples are drawn with the seed of the run.")
+             "The examples are drawn with the seed of the run, unless --shot_selection chooses them otherwise.")
+    add("--shot_selection", type=str, required=False,
+        help="For a decoder that is shown examples, how they are chosen in the training set. random: with the seed of the run, the same "
+             "ones before every example of the test set (default). balanced: the same ones too, chosen so that each class has as many "
+             "examples as the other ones. semantic: for each example of the test set, the ones that are the closest to it for an "
+             "encoder (--shot_encoder).")
+    add("--shot_encoder", type=str, required=False,
+        help="With --shot_selection semantic, the encoder that says which examples are the closest to an example: its short name of "
+             f"models.yaml, its name on the HuggingFace Hub, or the path of its directory (default: {methods.SHOT_ENCODER}).")
     add("--lora_r", type=int, required=False,
         help="With --method lora, qlora or dora, the rank of the small matrices that are trained: at least 1 (default: 16).")
     add("--lora_alpha", type=float, required=False,
@@ -471,6 +479,26 @@ def read_arguments(argv=None, origins=None):
         args['shots'] = methods.shots_of(args['method'], given, typed('shots'))
         if args['shots'] != given:
             decided('shots', args['shots'], f"what `{args['method']}` shows of the training set")
+        # How the examples that a run shows are chosen. The run that draws them with its seed, as every run did before there
+        # was a choice, has no value for it, and the name that it had: the other ones are other runs
+        if methods.selection_of(args['method'], args['shots'], args['shot_selection'], typed('shot_selection')) is None:
+            decided('shot_selection', None)
+        # The encoder of the examples that are the closest to an example: the run is named with the name of the model, as with the one of its own
+        encoder = methods.encoder_of_shots(args['shot_selection'], args['shot_encoder'], typed('shot_encoder'))
+        if encoder is None:
+            decided('shot_encoder', None)
+        else:
+            try:
+                encoder = resolve(encoder, args["offline"]).name
+            except ModelsFileError as error:
+                sys.exit(str(error))
+            if architecture_in_the_file(encoder) == DECODER:
+                raise Refused(f"`shot_encoder`: {encoder} is a decoder, in the part `decoders:` of models.yaml. The examples that are the closest "
+                              "to an example are the ones of an encoder.")
+            if args['shot_encoder'] is None:
+                decided('shot_encoder', encoder, f"the encoder of a `{methods.SEMANTIC}` run that names none")
+            else:
+                args['shot_encoder'] = encoder
     except methods.NoMethod as error:
         raise Refused(str(error))
     if args['method'] in methods.WITHOUT_TRAINING:

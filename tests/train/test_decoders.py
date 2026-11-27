@@ -200,6 +200,100 @@ def test_decoder_is_shown_examples_of_the_training_set(task_name, options, metho
     assert f"{title}: {N_TEST} examples of the test set, {examples}, prompt `default` of {prompts.find(task.config_path).file}" in run.log.splitlines()
 
 
+@pytest.mark.parametrize("task_name", ["cas-cls", "quaero-ner_emea", "clister-regr", "morfitt-cls", "frenchmedmcqa-mcqa"])
+def test_examples_that_a_run_shows_balance_the_classes(task_name, run_recipe, tiny_decoder, synthetic_data):
+    """`--shot_selection balanced`: another run than the one that draws its examples, which shows the ones that balance what its kind of task counts."""
+    from datasets import load_from_disk
+
+    from drbenchmark.model.decoders import in_context, shots
+
+    task = Task(task_name)
+    run = run_recipe(task_name, tiny_decoder, *DECODER, "--shots", "4", "--shot_selection", "balanced")
+    result = run.result
+    hyperparameters = result["hyperparameters"]
+    assert (hyperparameters["method"], hyperparameters["shots"], hyperparameters["shot_selection"], hyperparameters["shot_encoder"]) == ("few_shot", 4, "balanced", None)
+    script = defined(task)
+    train = load_from_disk(str(synthetic.corpus_dir(synthetic_data, task.recipe, task.subset) / "dataset"))["train"]
+    labels = script.label_names(synthetic.dataset_of(task.recipe, task.subset))
+    shown = in_context.shown_to_the_model(script, prompts.find(task.config_path), train, 4, 0, labels, "balanced")
+    assert len(shown) == 4 and result["shots"] == {"identifiers": [example["identifier"] for example in shown], "answers": [example["answer"] for example in shown]}
+    # The run that draws its examples is another run, which says nothing of how it chooses them: it has the name that it had
+    drawn = run_recipe(task_name, tiny_decoder, *DECODER, "--shots", "4")
+    assert (drawn.result["hyperparameters"]["shot_selection"], drawn.result["hyperparameters"]["shot_encoder"]) == (None, None)
+    named = run_recipe(task_name, tiny_decoder, *DECODER, "--shots", "4", "--shot_selection", "random")
+    assert run.run_files[0].name != drawn.run_files[0].name == named.run_files[0].name and named.result["shots"] == drawn.result["shots"]
+    said = f"Few-shot: {N_TEST} examples of the test set, each after 4 examples of the training set"
+    file = prompts.find(task.config_path).file
+    assert f"{said} that balance its classes, prompt `default` of {file}" in run.log.splitlines() and f"{said}, prompt `default` of {file}" in drawn.log.splitlines()
+
+    # No class has two examples more than another one that still had some to give
+    references = {example[script.id_column]: script.reference(example, labels, train.features) for example in train}
+    counts = {}
+    for identifier in result["shots"]["identifiers"]:
+        for name in shots.classes_of(script, references[identifier]):
+            counts[name] = counts.get(name, 0) + 1
+    of_the_training_set = {name for reference in references.values() for name in shots.classes_of(script, reference)}
+    if task_name in ("cas-cls", "frenchmedmcqa-mcqa", "clister-regr"):
+        # One class for each example: the four examples are the ones of as many classes as the training set has, up to four
+        assert len(counts) == min(4, len(of_the_training_set)) and max(counts.values()) - min(counts.values()) <= 1
+    else:
+        assert len(counts) >= min(4, len(of_the_training_set)) - 1
+
+
+def test_examples_that_a_run_shows_are_the_closest_ones_for_an_encoder(run_recipe, tiny_decoder, tiny_bert, synthetic_data):
+    """`--shot_selection semantic`: each example of the test set is shown the examples of the training set that an encoder finds the closest to it."""
+    from types import SimpleNamespace as Arguments
+
+    from datasets import load_from_disk
+
+    from drbenchmark.model.decoders import in_context
+
+    task = Task("cas-cls")
+    # On the CPU, as the examples that this test looks for: the numbers of the GPU of a Mac are not the same to their last digit
+    options = (*DECODER, "--shots", "2", "--shot_selection", "semantic", "--shot_encoder", str(tiny_bert), "--devices", "cpu")
+    run = run_recipe("cas-cls", tiny_decoder, *options)
+    result = run.result
+    hyperparameters = result["hyperparameters"]
+    assert (hyperparameters["method"], hyperparameters["shots"], hyperparameters["shot_selection"]) == ("few_shot", 2, "semantic")
+    encoder = hyperparameters["shot_encoder"]
+    assert os.path.samefile(encoder, tiny_bert)
+
+    script = defined(task)
+    dataset = load_from_disk(str(synthetic.corpus_dir(synthetic_data, task.recipe, task.subset) / "dataset"))
+    labels = script.label_names(synthetic.dataset_of(task.recipe, task.subset))
+    of_each, described = in_context.shown_to_each(
+        script, prompts.find(task.config_path), dataset["train"], dataset["test"], 2, labels, Arguments(shot_encoder=encoder, offline=True, devices="cpu"))
+    # The examples of each example of the test set, by their identifiers, and the encoder that chose them: their answers are the ones of the training set
+    assert result["shots"] == {"encoder": {"name": encoder, "revision": None}, "identifiers": [[example["identifier"] for example in of_one] for of_one in of_each]}
+    assert described == {"name": encoder, "revision": None} and len(result["shots"]["identifiers"]) == N_TEST
+    identifiers = set(dataset["train"][script.id_column])
+    assert all(len(of_one) == 2 and len(set(of_one)) == 2 and set(of_one) <= identifiers for of_one in result["shots"]["identifiers"])
+    assert (f"Few-shot: {N_TEST} examples of the test set, each after the 2 examples of the training set that are the closest to it for {encoder}, "
+            f"prompt `default` of {prompts.find(task.config_path).file}") in run.log.splitlines()
+    # Another run than the ones that show the same examples to every example of the test set, with the same test set and the same prompt
+    drawn = run_recipe("cas-cls", tiny_decoder, *DECODER, "--shots", "2", "--devices", "cpu")
+    assert run.run_files[0].name != drawn.run_files[0].name and result["predictions"]["identifiers"] == drawn.result["predictions"]["identifiers"]
+    assert result["prompt"] == drawn.result["prompt"] and len(result["answers"]["texts"]) == N_TEST
+
+    # One example: the closest one
+    one = run_recipe("cas-cls", tiny_decoder, *DECODER, "--method", "one_shot", "--shot_selection", "semantic", "--shot_encoder", str(tiny_bert), "--devices", "cpu")
+    assert one.result["shots"]["identifiers"] == [of_one[-1:] for of_one in result["shots"]["identifiers"]]
+    assert any(line.startswith(f"One-shot: {N_TEST} examples of the test set, each after the 1 example of the training set that is the closest to it for ") for line in one.log.splitlines())
+
+
+def test_encoder_that_is_not_saved_stops_the_run_before_its_model_is_loaded(run_recipe, tiny_decoder):
+    """The encoder that chooses the examples is read as the model of the run is: without a copy, in offline mode, the run stops and says how to save it."""
+    run = run_recipe("cas-cls", tiny_decoder, *DECODER, "--shots", "2", "--shot_selection", "semantic", "--shot_encoder", "some/encoder-that-is-not-saved")
+    assert run.returncode == 1 and run.run_files == [] and "Traceback" not in run.log
+    assert "The encoder that chooses the examples of the run, `shot_encoder`, cannot be read." in run.log.splitlines()
+    assert "python -m drbenchmark.model.cli download some/encoder-that-is-not-saved" in run.log
+    # What no run can do is refused before anything is read
+    refused = run_recipe("cas-cls", tiny_decoder, *DECODER, "--shot_selection", "balanced")
+    assert refused.returncode != 0 and refused.run_files == [] and "Traceback" not in refused.log
+    assert refused.log.strip().splitlines()[-1] == (
+        "`--shot_selection balanced`: a `zero_shot` run shows no example of the training set to its model. `one_shot` shows one, and `few_shot` several.")
+
+
 def test_another_seed_shows_other_examples(run_recipe, tiny_decoder, synthetic_data):
     """The runs of a task with several seeds show different examples to the model: their scores say what the choice of the examples changes."""
     first = run_recipe("frenchmedmcqa-mcqa", tiny_decoder, *DECODER, "--shots", "3").result
