@@ -20,7 +20,7 @@ if __name__ == '__main__':
 from drbenchmark.task import token_classification  # noqa: E402
 
 # What is specific to the task: the code that the recipes share does the rest
-TASK = token_classification.Task(dataset="DrBenchmark/E3C", metric_for_best_model="accuracy")
+TASK = token_classification.Task(dataset="DrBenchmark/E3C", metric_for_best_model="overall_accuracy")
 
 if __name__ == '__main__':
     TASK.train()

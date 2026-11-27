@@ -126,7 +126,7 @@ def test_tutorial_says_what_the_repository_has():
     assert f"with {sizes[1]} titles to train on" in text and f"{sizes[2]} examples of the test set" in text
     # The table of the epochs says the number of examples of the validation set, which its scores are computed on
     validation = re.search(r"^\| `medline` \|\s*\d+ \|\s*(\d+) \|\s*\d+ \|$", (RECIPES / "quaero" / "README.md").read_text(encoding="utf-8"), re.M)[1]
-    assert f"\n{' ' * 20}validation set ({validation} examples)\n epoch  train loss    loss  precision" in text
+    assert f"\n{' ' * 20}validation set ({validation} examples)\n epoch  train loss    loss  overall precision  overall recall  overall f1  overall accuracy  macro f1\n" in text
 
 
 def test_tutorial_shows_where_the_values_of_its_run_come_from():
@@ -234,11 +234,11 @@ def test_commands_of_the_tutorial_print_what_it_shows(tiny_bert, synthetic_data,
                 # Where the values of the run come from, as the run writes it: the line is the one of the command of the tutorial
                 assert shown_of_the_run[0] == CONFIGURATION and CONFIGURATION in printed
                 assert [shape(line) for line in shown_of_the_run][1:5] == [
-                    "Training: N examples, N epochs, N steps", "validation set (N examples)", "epoch train loss loss precision recall fN accuracy macro fN",
+                    "Training: N examples, N epochs, N steps", "validation set (N examples)", "epoch train loss loss overall precision overall recall overall fN overall accuracy macro fN",
                     "N N N N N N N N *"]
                 assert len([line for line in shown_of_the_run if shape(line) == "N N N N N N N N *"]) == 5
                 assert [shape(line) for line in shown_of_the_run][-5:] == [
-                    "* The model of epoch N is kept: accuracy N on the validation set.", "Test set: N examples", "overall fN N", "overall accuracy N",
+                    "* The model of epoch N is kept: overall accuracy N on the validation set.", "Test set: N examples", "overall fN N", "overall accuracy N",
                     "Results: runs/quaero-ner_medline/RUN.json"]
         elif command[2] == PREDICT and "--list" not in command:
             # The model that is taken, then the sentence with its entities: the words are the same, not the entities

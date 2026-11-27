@@ -303,9 +303,29 @@ def test_table_of_the_benchmark_has_the_scores_of_the_registry():
 
 
 def test_score_that_chooses_the_checkpoint():
+    from helpers import load_module
+
+    from drbenchmark.metrics import seqeval
     from drbenchmark.task import token_classification
 
-    assert token_classification.Task(dataset="DrBenchmark/Corpus").metric_for_best_model == registry.TOKEN_CLASSIFICATION.checkpoint == "f1"
+    assert token_classification.Task(dataset="DrBenchmark/Corpus").metric_for_best_model == registry.TOKEN_CLASSIFICATION.checkpoint == "overall_f1"
+    # The scores of all the entities, which a training computes on its validation set under the names of the test set: the script of a task names one of them
+    assert seqeval.OVERALL == ("overall_precision", "overall_recall", "overall_f1", "overall_accuracy") and registry.TOKEN_CLASSIFICATION.checkpoint in registry.TOKEN_CLASSIFICATION.table
+    named = {name: token_classification.Task(dataset="DrBenchmark/Corpus", metric_for_best_model=name).metric_for_best_model for name in (*seqeval.OVERALL, "macro_f1")}
+    assert named == {name: name for name in (*seqeval.OVERALL, "macro_f1")}
+    # They were named without `overall_`: a script that names its checkpoint in this way still chooses it with the same score
+    earlier = {name: token_classification.Task(dataset="DrBenchmark/Corpus", metric_for_best_model=name).metric_for_best_model for name in ("f1", "accuracy", "precision", "recall")}
+    assert earlier == {"f1": "overall_f1", "accuracy": "overall_accuracy", "precision": "overall_precision", "recall": "overall_recall"} == token_classification.EARLIER_NAMES
+    # The scripts of the benchmark name the score of today: half of the tasks that label words choose their checkpoint on each of the two
+    chosen = {task.name: load_module("checkpoint_of_" + task.name.replace("-", "_"), task.scripts_dir / task.script).TASK.metric_for_best_model
+              for task in ALL_TASKS if task.kind in ("ner", "pos")}
+    assert sorted(name for name, metric in chosen.items() if metric == "overall_accuracy") == [
+        "deft2019-ner", "deft2021-ner", "e3c-ner_clinical", "e3c-ner_temporal", "mantragsc-ner_emea", "mantragsc-ner_medline", "mantragsc-ner_patents",
+        "quaero-ner_emea", "quaero-ner_medline"]
+    assert set(chosen.values()) == {"overall_f1", "overall_accuracy"} and len(chosen) == 18
+    for task in ALL_TASKS:
+        if task.kind in ("ner", "pos"):
+            assert 'metric_for_best_model="f1"' not in (task.scripts_dir / task.script).read_text() and 'metric_for_best_model="accuracy"' not in (task.scripts_dir / task.script).read_text()
     # The weighted F1 of a classification, the score of its table: of its labels for a task that has several, whose validation names it in its own way
     assert (registry.CLASSIFICATION.checkpoint, registry.MULTI_LABEL_CLASSIFICATION.checkpoint) == ("weighted_f1", "f1_weighted")
     assert registry.CLASSIFICATION.checkpoint in registry.CLASSIFICATION.table and registry.MULTIPLE_CHOICE.checkpoint == "accuracy"

@@ -597,7 +597,7 @@ def test_kept_model_is_described(run_recipe, tiny_bert):
             name: hyperparameters[name]
             for name in ("epochs", "batch_size", "gradient_accumulation_steps", "learning_rate", "weight_decay", "train_ratio")
         },
-        "validation": {"metric": "accuracy", "score": result["trainer_state"]["best_metric"]},
+        "validation": {"metric": "overall_accuracy", "score": result["trainer_state"]["best_metric"]},
         "metrics": result["metrics"],
         "environment": result["environment"],
         "hardware": result["hardware"],
@@ -614,7 +614,7 @@ def test_kept_model_is_described(run_recipe, tiny_bert):
     ]
     assert text.startswith("\n# tiny-bert fine-tuned on quaero-ner_emea\n")
     for expected in (
-        "token classification, on the dataset `DrBenchmark/QUAERO` (subset `emea`)", "with the seed 0", "the best `accuracy`",
+        "token classification, on the dataset `DrBenchmark/QUAERO` (subset `emea`)", "with the seed 0", "the best `overall_accuracy`",
         f"| overall_f1 | {result['metrics']['overall_f1']:.4f} |", "- learning_rate: ", "- at most 512 sub-word tokens per example",
         "The model reads `tokens` (the words of a sentence).", "`recipes/quaero/scripts/ner.py`",
         'python -m drbenchmark.predict.cli --model-dir <this directory> "..."',

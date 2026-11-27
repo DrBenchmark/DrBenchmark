@@ -53,7 +53,7 @@ TOKEN_CLASSIFICATION = Kind(
     words=("ner", "pos"),
     scores=(Score("overall_f1", ("overall_f1",), "f1"), Score("overall_accuracy", ("overall_accuracy",), "accuracy")),
     table=("overall_f1",),
-    checkpoint="f1",
+    checkpoint="overall_f1",
 )
 # The model that a run keeps is the one of the epoch whose weighted F1, the score of the table, is the highest on the
 # validation set. It was chosen on the accuracy of this set before: a run says which epoch it keeps, and the runs of these

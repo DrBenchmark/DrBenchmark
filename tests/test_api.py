@@ -146,7 +146,7 @@ def test_model_is_trained_and_predicts(repository, tiny_bert, capfd):
     """`train` does a run as the command does, in the same files, and `predict` predicts with the model that it kept."""
     run = train("cas-pos", tiny_bert, epochs=1, offline=True, quiet=True)
     assert (run.task, run.model, run.seed) == ("cas-pos", str(tiny_bert), 0)
-    assert 0.0 <= run.metrics["overall_accuracy"] <= 1.0 and run.validation_metric == "f1"
+    assert 0.0 <= run.metrics["overall_accuracy"] <= 1.0 and run.validation_metric == "overall_f1"
     assert run.path == str(next((repository / "runs" / "cas-pos").glob("*.json")))
     assert run.model_dir == str(repository / "models" / "fine_tuned" / "cas-pos" / os.path.basename(run.path)[:-len(".json")])
     assert read_json(run.path)["hyperparameters"]["epochs"] == 1

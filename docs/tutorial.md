@@ -42,14 +42,14 @@ Configuration: recipes/quaero/yaml/ner.yaml, then config.yaml, then the command 
 Training: 833 examples, 5 epochs, 265 steps
 
                     validation set (832 examples)
- epoch  train loss    loss  precision  recall      f1  accuracy  macro f1
-     1      0.8822  0.6114     0.5017  0.5131  0.5074    0.8210    0.3029  *
-     2      0.4207  0.5852     0.5702  0.5167  0.5421    0.8358    0.3739  *
-     3      0.2199  0.6400     0.5377  0.5581  0.5477    0.8364    0.4244  *
-     4      0.1007  0.6976     0.5424  0.5665  0.5542    0.8396    0.4365  *
-     5      0.0440  0.7527     0.5379  0.5754  0.5560    0.8426    0.4415  *
+ epoch  train loss    loss  overall precision  overall recall  overall f1  overall accuracy  macro f1
+     1      0.8822  0.6114             0.5017          0.5131      0.5074            0.8210    0.3029  *
+     2      0.4207  0.5852             0.5702          0.5167      0.5421            0.8358    0.3739  *
+     3      0.2199  0.6400             0.5377          0.5581      0.5477            0.8364    0.4244  *
+     4      0.1007  0.6976             0.5424          0.5665      0.5542            0.8396    0.4365  *
+     5      0.0440  0.7527             0.5379          0.5754      0.5560            0.8426    0.4415  *
 
-* The model of epoch 5 is kept: accuracy 0.8426 on the validation set.
+* The model of epoch 5 is kept: overall accuracy 0.8426 on the validation set.
 ...
 Test set: 833 examples
     overall f1        0.5664
@@ -173,9 +173,9 @@ python -m drbenchmark.predict.cli --list
 ```
 
 ```plain
-task                model               seed  validation         test                        kept model
-quaero-ner_medline  Dr-BERT/DrBERT-7GB  0     0.8426 (accuracy)  f1 0.5664, accuracy 0.8424  yes, taken
-quaero-ner_medline  Dr-BERT/DrBERT-7GB  1     0.8419 (accuracy)  f1 0.5623, accuracy 0.8410  yes
+task                model               seed  validation                 test                        kept model
+quaero-ner_medline  Dr-BERT/DrBERT-7GB  0     0.8426 (overall_accuracy)  f1 0.5664, accuracy 0.8424  yes, taken
+quaero-ner_medline  Dr-BERT/DrBERT-7GB  1     0.8419 (overall_accuracy)  f1 0.5623, accuracy 0.8410  yes
 
 validation: score, on the validation set, of the checkpoint that the run kept. For a task and a model, the model that is taken is the one of the run with the best one, among the runs on the whole training set.
 ```
@@ -187,7 +187,7 @@ python -m drbenchmark.predict.cli --task quaero-ner_medline --model Dr-BERT/DrBE
 ```
 
 ```plain
-Model: Dr-BERT/DrBERT-7GB fine-tuned on quaero-ner_medline, seed 0 (validation accuracy: 0.8426, the best of the 2 runs that kept their model)
+Model: Dr-BERT/DrBERT-7GB fine-tuned on quaero-ner_medline, seed 0 (validation overall_accuracy: 0.8426, the best of the 2 runs that kept their model)
 Une [femme de 44 ans]/LIVB était hospitalisée pour une [toux sèche]/DISO .
 ```
 

@@ -9,6 +9,10 @@
 from . import base
 from ..metrics import registry, seqeval
 
+# The names that the scores of the validation set had before they had the ones of the test set, `f1` for `overall_f1`: the
+# script of a task that names its checkpoint with one of them still chooses it with this score
+EARLIER_NAMES = {name[len("overall_"):]: name for name in seqeval.OVERALL}
+
 
 class Task(base.Task):
     """A task that gives a label to each word of a sentence.
@@ -17,7 +21,8 @@ class Task(base.Task):
         dataset: name of the corpus: the one of its dataset on the HuggingFace Hub.
         tag_column: column with the tags of the tokens.
         metric_for_best_model: metric computed on the validation set to choose the best
-            checkpoint: "f1", "accuracy", "precision", "recall" or "macro_f1".
+            checkpoint: "overall_f1", "overall_accuracy", "overall_precision", "overall_recall"
+            or "macro_f1". The first four were named without `overall_`: these names are still read.
     """
 
     kind = "token classification"
@@ -30,7 +35,7 @@ class Task(base.Task):
         self.dataset = dataset
         self.tag_column = tag_column
         self.reference_column = tag_column
-        self.metric_for_best_model = metric_for_best_model
+        self.metric_for_best_model = EARLIER_NAMES.get(metric_for_best_model, metric_for_best_model)
 
     def label_names(self, dataset):
         """Names of the labels of the words: the outputs of the model, in their order."""

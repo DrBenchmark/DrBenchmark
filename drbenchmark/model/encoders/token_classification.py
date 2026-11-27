@@ -212,7 +212,8 @@ def fine_tune(task, args=None):
 
         results = seqeval.scores(true_labels, true_predictions)
 
-        return {"precision": results["overall_precision"], "recall": results["overall_recall"], "f1": results["overall_f1"], "accuracy": results["overall_accuracy"], "macro_f1": seqeval.macro_f1(results)}
+        # The scores of all the entities, under the names that they have for the test set, then the average of the F1 of their types
+        return {**{name: results[name] for name in seqeval.OVERALL}, "macro_f1": seqeval.macro_f1(results)}
 
     trainer = training.create_trainer(
         model,

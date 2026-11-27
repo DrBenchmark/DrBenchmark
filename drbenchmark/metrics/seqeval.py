@@ -8,6 +8,10 @@ used to call: the results of the runs do not change.
 
 from seqeval.metrics import accuracy_score, classification_report
 
+# The scores of all the entities together, and of all the labels: a training computes them on its validation set under
+# these names too, and the script of a task chooses its checkpoint with one of them
+OVERALL = ("overall_precision", "overall_recall", "overall_f1", "overall_accuracy")
+
 
 def scores(references, predictions, zero_division=0.0):
     """The scores of sentences: `references` and `predictions` have the labels of the words of each sentence."""

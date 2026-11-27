@@ -978,11 +978,13 @@ def test_validation_set_of_flaubert_is_scored_on_the_labels_of_its_words(task_na
     assert [len(prediction) for prediction in predictions] == [len(example["tokens"]) for example in examples]
     scores = model.task.metrics(references, predictions, model.labels)
     # The validation set is scored at the end of the epoch, then once the best model is read again: the same model here
-    scored = [log for log in result["trainer_state"]["log_history"] if "eval_accuracy" in log]
-    assert scored and all(log["eval_accuracy"] == pytest.approx(scores["overall_accuracy"]) and log["eval_f1"] == pytest.approx(scores["overall_f1"]) for log in scored)
+    scored = [log for log in result["trainer_state"]["log_history"] if "eval_overall_accuracy" in log]
+    # They have the names of the scores of the test set, which they are for the validation set: the names without `overall_` are the ones of before
+    assert scored and all(log[f"eval_{name}"] == pytest.approx(scores[name]) for log in scored for name in ("overall_precision", "overall_recall", "overall_f1", "overall_accuracy"))
+    assert not any(f"eval_{name}" in log for log in scored for name in ("f1", "accuracy", "precision", "recall")) and all("eval_macro_f1" in log for log in scored)
     # The score that chose the epoch is one of them: the F1 of the entities, or the accuracy of the labels for the script that names it
     chosen_by = result["validation"]["metric"]
-    assert chosen_by in ("f1", "accuracy") and result["validation"]["score"] == pytest.approx(scores[f"overall_{chosen_by}"])
+    assert chosen_by in ("overall_f1", "overall_accuracy") and result["validation"]["score"] == pytest.approx(scores[chosen_by])
     # The labels of the sub-tokens, each with the label of its word, are not scored as the labels of the words
     letters = [[label for label, word in zip(labels, example["tokens"]) for _ in word] for labels, example in zip(predictions, examples)]
     of_letters = [[label for label, word in zip(labels, example["tokens"]) for _ in word] for labels, example in zip(references, examples)]
@@ -1152,7 +1154,7 @@ def test_list_of_the_models_that_were_trained(trained_repository, tiny_bert, tmp
         runs = runs_of(trained_repository, task_name)
         for row in task_rows:
             seed = int(row[2])
-            metric = "weighted_f1" if task_name == "cas-cls" else "f1"
+            metric = "weighted_f1" if task_name == "cas-cls" else "overall_f1"
             assert row[3] == f"{runs[seed]['validation']['score']:.4f} ({metric})"
             assert row[5] == ("yes, taken" if seed == taken_run(trained_repository, task_name)[0] else "yes")
     assert rows[2][4] == "f1 {overall_f1:.4f}, accuracy {overall_accuracy:.4f}".format(**runs_of(trained_repository, "cas-pos")[0]["metrics"])
@@ -1170,14 +1172,14 @@ def test_sentence_is_labelled_by_the_model_that_a_run_kept(trained_repository, t
     assert all(word.rsplit("/", 1)[1] in [tag[2:] for tag in synthetic.POS_TAGS] for word in words)
 
     seed, run = taken_run(trained_repository, "cas-pos")
-    assert (f"Model: tiny-bert fine-tuned on cas-pos, seed {seed} (validation f1: {run['validation']['score']:.4f}, "
+    assert (f"Model: tiny-bert fine-tuned on cas-pos, seed {seed} (validation overall_f1: {run['validation']['score']:.4f}, "
             "the best of the 2 runs that kept their model)") in completed.stderr
 
     # The model of the other run
     other = run_predict(trained_repository, "--task", "cas-pos", "--model", tiny_bert, "--seed", 1 - seed, "le patient présente une douleur thoracique.")
     assert other.returncode == 0, other.stderr[-3000:]
     score = runs_of(trained_repository, "cas-pos")[1 - seed]["validation"]["score"]
-    assert f"Model: tiny-bert fine-tuned on cas-pos, seed {1 - seed} (validation f1: {score:.4f})" in other.stderr
+    assert f"Model: tiny-bert fine-tuned on cas-pos, seed {1 - seed} (validation overall_f1: {score:.4f})" in other.stderr
 
     # Several sentences
     several = run_predict(trained_repository, "--task", "cas-pos", "--model", tiny_bert, "le patient", "une douleur")
