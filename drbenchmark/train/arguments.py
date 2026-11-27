@@ -243,6 +243,10 @@ def add_arguments(parser, but=()):
     add("--main_metric", type=str, required=False,
         help="The main score of the task, among the scores of its test set: the run shows it first. Written in the YAML file of the task or in "
              "config.yaml, it is also the score of the task in the tables (default: the score of the table of the benchmark for the kind of the task).")
+    add("--test", type=str, nargs="+", required=False, metavar="TASK",
+        help="Tasks whose test set the model of the run is also evaluated on, once it is trained: tasks of the kind of the one of the run, "
+             "whose corpus is another one. Each evaluation has its results, with the runs of the task that is tested, which say what the "
+             "model was trained on. The run is the same one, under the same name.")
     add("--offline", type=str2bool, required=False, metavar="{true,false}",
         help="Do not use the network: the corpus and the model have to be saved already")
     add("--max_train_samples", type=int, required=False,
@@ -284,9 +288,12 @@ def typed_options(argv=None):
     values = renamed(vars(parser.parse_args(argv)))
 
     def typed(value):
-        return str(value).lower() if isinstance(value, bool) else str(value)
+        # The values of an option that takes several, then a value as it is typed
+        if isinstance(value, (list, tuple)):
+            return [str(one) for one in value]
+        return [str(value).lower() if isinstance(value, bool) else str(value)]
 
-    return [shlex.join([f"--{name}", typed(values[name])]) for name in names if name != "config" and values[name] is not None]
+    return [shlex.join([f"--{name}", *typed(values[name])]) for name in names if name != "config" and values[name] is not None]
 
 
 # The arguments of the run of the script that is started, when the script read them before
@@ -650,6 +657,34 @@ def read_arguments(argv=None, origins=None):
             asked = ", ".join(f"`{method}`" for method in methods.WITHOUT_TRAINING[:-1]) + f" or `{methods.WITHOUT_TRAINING[-1]}`"
             raise Refused(f"`--thinking {args['thinking']}`: a `{args['method']}` run teaches its model to write its answer after its prompt, without thoughts. "
                           f"A model is given tokens to think with by a run that asks it as it is: {asked}.")
+    # The tasks whose test set the model of the run is also evaluated on: tasks of the table of the tasks, of the kind of the one of the
+    # run. Its own task is not one of them: its test set is the one that the run is evaluated on. What `config.yaml` names is for
+    # every run: each of them takes the tasks of its kind, and leaves the other ones. See `predict.evaluation`
+    if args.get('test') is not None:
+        from ..predict import evaluation
+
+        names = [args['test']] if isinstance(args['test'], str) else args['test']
+        if not isinstance(names, (list, tuple)) or not names or not all(isinstance(name, str) for name in names):
+            raise Refused(f"`test` must be the names of tasks, got {args['test']!r}.")
+        try:
+            names = evaluation.tested(names, args['task'])
+        except evaluation.NotTested as error:
+            raise Refused(f"`test`: {error}")
+        kind = scores_registry.kind_for(args['task'])
+        others = [name for name in names if scores_registry.kind_for(name) is not kind]
+        if others and origins.get('test') != paths.CONFIG_FILE:
+            raise Refused(f"`test`: {', '.join(others)} {'is not a task' if len(others) == 1 else 'are not tasks'} of the kind of {args['task']}. "
+                          "The model of a run is evaluated on the test set of a task of its kind.")
+        names = [name for name in names if name not in others]
+        if names and args['architecture'] == DECODER:
+            if typed('test'):
+                raise Refused(f"`--test {' '.join(names)}`: {model.name} is a decoder, and the model that is evaluated on the test set of another task "
+                              "is the one of a run that fine-tunes an encoder.")
+            names = []
+        if names:
+            args['test'] = list(names)
+        else:
+            decided('test', None)
     if args['method'] in methods.WITHOUT_TRAINING:
         if args['strategy'] is not None:
             raise Refused(f"`--strategy {args['strategy']}` shares a training between several GPUs: a `{args['method']}` run trains nothing.")
@@ -818,6 +853,36 @@ def show_computed(args):
     display.test_scores(scores, examples, display.shown_path(path), unread=unread)
 
 
+def test_computed(args):
+    """Evaluate the model that a computed run kept on the test set of the tasks that the run is asked for, `--test`.
+
+    An evaluation whose results exist is not computed again: the libraries that predict are only
+    loaded when one is to compute. The script stops, with what is wrong, when the run did not
+    keep its model.
+    """
+    names = args.get('test')
+    if not names:
+        return
+    from ..predict import evaluation, predictor
+
+    path = get_run_path(args)
+
+    def loaded():
+        with open(path, encoding="utf-8") as f:
+            kept = json.load(f).get("model_name")
+        if kept is None:
+            raise evaluation.NotTested(
+                f"The run did not keep its model (`--keep_model false`), which cannot be evaluated on {', '.join(evaluation.missing(path, names))}. "
+                f"The run is computed again, and tested, once its results are removed: {display.shown_path(path)}")
+        # The task is the one of the run: a model that the first scripts kept has nothing that says it
+        return predictor.load(task=args['task'], model_dir=os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(path)), kept))).predictor
+
+    try:
+        evaluation.of_a_run(path, names, loaded, args['data_dir'], args['offline'], lenient=True)
+    except (evaluation.NotTested, predictor.PredictError) as error:
+        sys.exit(str(error))
+
+
 def parse_args():
     """The arguments of the run that the script is started for: its seed is drawn when it has none, and the script stops when its results exist.
 
@@ -849,6 +914,7 @@ def parse_args():
             # If yes do nothing
             display.write(f"This configuration was already computed (seed: {args['seed']}, model: {args['model']}).")
             show_computed(args)
+            test_computed(args)
             report_status(ALREADY_COMPUTED, get_run_path(args))
             exit(0)
 

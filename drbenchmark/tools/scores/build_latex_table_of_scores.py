@@ -35,7 +35,7 @@ from ...model.store import ModelsFileError, model_of_short_name, models_to_evalu
 from ...task.registry import TASKS
 from ... import paths
 from .build_excel_table_of_scores import dataset2pretty, order, task2pretty
-from .collect_and_average_scores import main_metrics
+from .collect_and_average_scores import main_metrics, of_an_evaluation
 
 
 # The characters that LaTeX reads as commands, and what writes them in a text
@@ -116,13 +116,15 @@ def columns_of(data, asked):
 
     A model is given by its short name of `models.yaml` or by its own name, whatever its case. The
     name of a decoder gives one column for each thing that its runs did with it, in the order of
-    the scores, and `model [zero_shot]` gives this one.
+    the scores, and `model [zero_shot]` gives this one. The evaluations of a model on the test set
+    of another task than its own are a column that is asked for whole, `model [trained on cas-pos]`:
+    the name of the model alone does not give it.
     """
     names, without = [], []
     for given in asked:
         model, bracket, what = given.partition(" [")
         model = model_of_short_name(model.strip())
-        found = [name for name in data if model_of(name).lower() == model.lower() and (not bracket or name.partition(" [")[2] == what)]
+        found = [name for name in data if model_of(name).lower() == model.lower() and (name.partition(" [")[2] == what if bracket else not of_an_evaluation(name))]
         if not found:
             without.append(given)
         names += [name for name in found if name not in names]

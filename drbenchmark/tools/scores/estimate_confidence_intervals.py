@@ -94,9 +94,10 @@ def runs_of(task):
     """The runs of a task on the whole sets of its corpus, gathered as the tables gather them: {name: [run]}, in the order of the names.
 
     The runs of an encoder have the name of their model, and the ones of a decoder its name and
-    what they did with it: see `collect_and_average_scores.name_of_the_runs`.
+    what they did with it: see `collect_and_average_scores.name_of_the_runs`. The evaluations of
+    the models that were trained for another task are gathered under names of their own.
     """
-    runs = [run for run in read_runs(task) if on_the_whole_corpus(run)]
+    runs = [run for run in read_runs(task, evaluations=True) if on_the_whole_corpus(run)]
     hub_names = names_on_the_hub(run.hyperparameters for run in runs)
     gathered = {}
     for run in runs:
@@ -117,7 +118,10 @@ def chosen(asked, gathered, task):
     for given in asked:
         model, bracket, what = given.partition(" [")
         model = model_of_short_name(model.strip())
-        found = [name for name in gathered if name.partition(" [")[0].lower() == model.lower() and (not bracket or name.partition(" [")[2] == what)]
+        of_the_model = [name for name in gathered if name.partition(" [")[0].lower() == model.lower()]
+        # The name of a model alone is the one of its runs of the task, when it has some under this name: what else is gathered
+        # under its name, as its evaluations after a training for another task, is asked for whole
+        found = [name for name in of_the_model if name.partition(" [")[2] == what] if bracket else ([name for name in of_the_model if " [" not in name] or of_the_model)
         if len(found) != 1:
             have = ", ".join(f'"{name}"' if " [" in name else name for name in gathered) or "none"
             reason = f"No run of {task} for {given}" if not found else f"The runs of {given} for {task} did several things with it: name one of them"

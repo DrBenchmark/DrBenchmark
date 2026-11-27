@@ -5,6 +5,7 @@
     python -m drbenchmark.predict.cli --task cas-pos --model Dr-BERT/DrBERT-7GB
     python -m drbenchmark.predict.cli --task cas-pos --model Dr-BERT/DrBERT-7GB --input sentences.txt --output labels.conll
     python -m drbenchmark.predict.cli --task cas-pos --model Dr-BERT/DrBERT-7GB --evaluate corpus.conll
+    python -m drbenchmark.predict.cli --task cas-pos --model Dr-BERT/DrBERT-7GB --evaluate essai-pos
     python -m drbenchmark.predict.cli --model-dir models/fine_tuned/cas-pos/<run> "Le patient présente une toux sèche."
 
 A run keeps its best model in `models/fine_tuned/<task>/` and writes its results in
@@ -31,17 +32,25 @@ The predictions of `--input` are written on the standard output, or in the file 
 in the CoNLL format for the tasks that label words, in CSV for the other ones. `--evaluate`
 prints the scores of the task, the ones a run computes on its test set; with `--output`, it
 also writes its predictions, next to what was expected.
+
+`--evaluate` also takes the names of other tasks of the benchmark, of the kind of the one of
+the model: the model of each run that kept one, or the one of `--seed`, is evaluated on the
+test set of each of them, and the results of each evaluation are written with the runs of the
+task that is tested, as the command that trains writes them with `--test`.
 """
 
 import argparse
+import os
 import re
 import sys
 
 from .display import shown
-from .. import dependencies
+from .. import dependencies, paths
 from ..metrics import as_text as scores_as_text
+from . import evaluation
 from .files import FORMATS, read_examples, references_of, write_predictions
-from .predictor import PredictError, list_runs, load, what_is_loaded
+from .predictor import PredictError, chosen_run, list_runs, load, what_is_loaded
+from ..task.registry import TASKS
 
 
 # ---------------------------------------------------------------------------------------------
@@ -64,14 +73,16 @@ def arguments():
                         help="Directory of a model that a run kept, instead of --task and --model.")
     parser.add_argument("--input", type=str, default=None, metavar="PATH",
                         help="File, or saved corpus, of the examples to predict.")
-    parser.add_argument("--evaluate", type=str, default=None, metavar="PATH",
-                        help="File, or saved corpus, of annotated examples: the predictions are scored with the metrics of the task.")
+    parser.add_argument("--evaluate", type=str, nargs="+", default=None, metavar="PATH",
+                        help="File, or saved corpus, of annotated examples: the predictions are scored with the metrics of the task. "
+                             "Or the names of other tasks of the benchmark: the models of the runs are evaluated on the test set of each "
+                             "of them, and the results of these evaluations are written with the runs of the task that is tested.")
     parser.add_argument("--output", type=str, default=None, metavar="FILE",
                         help="File where the predictions are written (default: the standard output for --input, and no "
                              "file for --evaluate, which prints the scores).")
     parser.add_argument("--format", type=str, default=None, choices=FORMATS,
                         help="Format of the file of --input or --evaluate (default: from the end of its name).")
-    parser.add_argument("--split", type=str, default="test",
+    parser.add_argument("--split", type=str, default=None,
                         help="Split of a saved corpus that is read (default: test).")
     parser.add_argument("--words", action="store_true",
                         help="The sentences are already split into words, at their spaces: they are not split again.")
@@ -87,6 +98,22 @@ def arguments():
         parser.error("--model-dir is the directory of one model: --model and --seed choose one among runs")
     if sum(bool(source) for source in (args.texts, args.input, args.evaluate)) > 1:
         parser.error("give texts, or --input, or --evaluate")
+    # What is evaluated on: a file or a saved corpus, or the test sets of tasks that are named
+    args.tasks = None
+    if args.evaluate is not None and all(name in TASKS for name in args.evaluate):
+        if args.model_dir is not None:
+            parser.error("--evaluate with the names of tasks writes results next to the ones of the runs of the model: give it by --task and --model")
+        if args.output or args.format or args.words or args.split:
+            parser.error("--evaluate with the names of tasks evaluates on their test sets, and writes the results of each evaluation where the runs are: "
+                         "--output, --format, --words and --split go with a file or a saved corpus")
+        args.tasks, args.evaluate = args.evaluate, None
+    elif args.evaluate is not None:
+        if len(args.evaluate) > 1:
+            parser.error("--evaluate takes one file or saved corpus, or the names of tasks of the benchmark: "
+                         + ", ".join(name for name in args.evaluate if name not in TASKS) + " is not the name of one")
+        args.evaluate = args.evaluate[0]
+    # The split of a saved corpus that is read, when none is named
+    args.split = args.split or "test"
     return args
 
 
@@ -146,11 +173,50 @@ def evaluate_file(model, args):
     print(scores_as_text(metrics, model.labels))
 
 
+def corpora_of(hyperparameters):
+    """The directory of the corpora that a run read, from the hyper-parameters of its results: the corpus of a task that its model is tested on is read there too.
+
+    The results of a run have this directory from the root of the repository, or whole when it is
+    not in it. None for a run that does not say it: the corpora are then the ones of the repository.
+    """
+    written = hyperparameters.get("data_dir")
+    return os.path.normpath(os.path.join(paths.REPO_DIR, written)) if written else None
+
+
+def evaluate_on_tasks(args):
+    """Evaluate the models that the runs of a task kept on the test set of other tasks, and write the results of each evaluation where the runs are.
+
+    The model of every run of the task for the model that was fine-tuned, on its whole corpus, or
+    the one of the run of `--seed`. A run that kept no model is said, and is not evaluated.
+    """
+    try:
+        names = evaluation.tested(args.tasks, args.task)
+    except evaluation.NotTested as error:
+        raise PredictError(str(error))
+    if not names:
+        raise PredictError(f"{args.task} is the task of the model: its test set is the one that its runs are evaluated on. --list shows their scores.")
+    run, runs = chosen_run(args.task, args.model, args.seed)
+    runs = [run] if args.seed is not None else sorted(runs, key=lambda run: run.seed)
+    for run in runs:
+        print()
+        if run.model_dir is None:
+            print(f"Seed {run.seed}: the model of this run is {run.missing}, and is not evaluated ({run.path})")
+            continue
+        print(f"Seed {run.seed}: {run.model} fine-tuned on {run.task}")
+        try:
+            evaluation.of_a_run(run.path, names, lambda: load(task=run.task, model_dir=run.model_dir).predictor, corpora_of(run.hyperparameters), write_line=print)
+        except evaluation.NotTested as error:
+            raise PredictError(str(error))
+
+
 @dependencies.said
 def main():
     args = arguments()
     if args.list:
         print(list_runs(args.task, args.model))
+        return
+    if args.tasks:
+        evaluate_on_tasks(args)
         return
 
     model = load(args.task, args.model, args.seed, args.model_dir)

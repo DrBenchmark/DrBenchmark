@@ -986,6 +986,36 @@ def test_main_score_that_a_file_gives_to_a_task_is_collected(runs):
                                                  "The main score of this task is one of the scores of its test set: overall_f1, overall_accuracy, overall_precision, overall_recall.")
 
 
+def test_evaluations_of_the_models_of_another_task_are_gathered_under_their_own_name(runs):
+    """The results of the evaluation of a model on the test set of another task than its own are with the runs of this task, and are not averaged with them."""
+    for seed, (accuracy, tested) in enumerate(((0.9, None), (0.7, ["essai-cls"]), (0.5, ["essai-cls", "frenchmedmcqa-cls"]))):
+        # The runs of the task, which were given other tasks to test their model on, or none: one run for each seed
+        run_with_scores(runs, f"of_the_task_{seed}", "cas-cls", classification_scores(accuracy, 0.6, 0.7), seed=seed, test=tested)
+    for seed, weighted in enumerate((0.25, 0.75)):
+        run_with_scores(runs, f"tested_{seed}", "cas-cls", classification_scores(0.5, 0.5, weighted), seed=seed, trained_on="essai-cls", test=None)
+    run_with_scores(runs, "elsewhere", "cas-cls", classification_scores(0.5, 0.5, 0.125), seed=0, trained_on="diamed-cls")
+    completed = runs.collect_and_average_scores()
+    assert completed.returncode == 0, completed.stderr[-3000:]
+    results = runs.results()
+    assert sorted(results) == ["some/model", "some/model [trained on diamed-cls]", "some/model [trained on essai-cls]"]
+    assert sorted(results["some/model"]["cas|cls|1.0"]["weighted_f1"]) == [0.7, 0.7, 0.7]
+    assert sorted(results["some/model [trained on essai-cls]"]["cas|cls|1.0"]["weighted_f1"]) == [0.25, 0.75]
+    assert results["some/model [trained on diamed-cls]"]["cas|cls|1.0"]["weighted_f1"] == [0.125]
+    averages = read_json(runs.reports / "overall_averaged_metrics.json")
+    assert averages["some/model [trained on essai-cls]"]["cas|cls|1.0"]["weighted_f1"] == pytest.approx(0.5)
+    assert "trained before" not in completed.stdout
+    # A run of before, and the evaluation of its model: what is said of the runs that are to compute again counts the run
+    run_with_scores(runs, "of_before", "essai-cls", classification_scores(0.5, 0.5, 0.5), seed=0, seed_draws=None)
+    run_with_scores(runs, "tested_before", "cas-cls", classification_scores(0.5, 0.5, 0.375), seed=2, trained_on="pxcorpus-cls", trained_on_subset=None, seed_draws=None)
+    completed = runs.collect_and_average_scores()
+    assert completed.returncode == 0 and "1 run was trained before the seed of a run drew" in completed.stdout, completed.stdout + completed.stderr[-2000:]
+    assert runs.results()["some/model [trained on pxcorpus-cls]"]["cas|cls|1.0"]["weighted_f1"] == [0.375]
+    # The evaluations of the models of before and of today are not averaged together, as their runs are not
+    run_with_scores(runs, "tested_today", "cas-cls", classification_scores(0.5, 0.5, 0.625), seed=3, trained_on="pxcorpus-cls", trained_on_subset=None)
+    completed = runs.collect_and_average_scores()
+    assert completed.returncode == 1 and "some/model [trained on pxcorpus-cls] | cas-cls | 1.0 of the training set" in completed.stderr and "    seed_draws (" in completed.stderr
+
+
 def test_runs_that_were_given_their_scores_are_averaged_by_the_epoch_that_they_keep(runs):
     """The main score of a task changes nothing to a run, and the score that a run is given for its model is compared by the epoch that the run keeps."""
     kept = {"kept_epoch": "highest weighted_f1"}

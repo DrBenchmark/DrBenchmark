@@ -56,7 +56,9 @@ def train(task, model, seed=0, quiet=False, **options):
     unknown = sorted(set(options) - set(options_of_a_run()))
     if unknown:
         raise TypeError(f"{', '.join(unknown)}: not an option of a run. The options of a run are: {', '.join(options_of_a_run())}")
-    given = [argument for name, value in options.items() if value is not None for argument in (f"--{name}", str(value))]
+    # An option that takes several values, as the tasks that the model of the run is also tested on, is given them one by one
+    given = [argument for name, value in options.items() if value is not None
+             for argument in (f"--{name}", *([str(one) for one in value] if isinstance(value, (list, tuple)) else [str(value)]))]
     script = command(task, str(model), ["--seed", str(seed), *given])
     try:
         path = run_module.get_run_path(arguments.read_arguments(script[2:]))

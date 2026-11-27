@@ -463,3 +463,19 @@ def test_how_often_a_draw_is_as_far_as_the_difference():
     # One draw is on the other side of zero
     assert tool.p_value(differences, 5.0) == pytest.approx(2 / 6)
     assert tool.interval(np.arange(101.0), 90) == (5.0, 95.0) and tool.interval(np.array([3.0]), 95) == (3.0, 3.0)
+
+
+def test_name_of_a_model_alone_is_the_one_of_its_runs_of_the_task():
+    """The evaluations of a model that was trained for another task are gathered under a name of their own: the name of the model alone gives its runs of the task."""
+    gathered = {"some/model": [1], "some/model [trained on cas-pos]": [2], "another/model [zero_shot]": [3], "another/model [few_shot 5]": [4], "writer/model [lora]": [5]}
+    assert tool.chosen(["some/model"], gathered, "essai-pos") == ["some/model"]
+    # The two are compared when both are named, each by its whole name
+    assert tool.chosen(["some/model [trained on cas-pos]", "some/model"], gathered, "essai-pos") == ["some/model [trained on cas-pos]", "some/model"]
+    assert tool.chosen(["Some/Model", "writer/model"], gathered, "essai-pos") == ["some/model", "writer/model [lora]"]
+    # A model whose runs did several things, and none under its name alone, is still to name whole
+    with pytest.raises(tool.IntervalError, match="^The runs of another/model for essai-pos did several things with it: name one of them"):
+        tool.chosen(["another/model"], gathered, "essai-pos")
+    # A model that has no run of the task and one evaluation on it: its name gives what it has
+    assert tool.chosen(["some/model"], {"some/model [trained on cas-pos]": [2]}, "essai-pos") == ["some/model [trained on cas-pos]"]
+    with pytest.raises(tool.IntervalError, match="^No run of essai-pos for some/model \\[trained on cas-cls\\]"):
+        tool.chosen(["some/model [trained on cas-cls]"], gathered, "essai-pos")

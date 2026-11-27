@@ -150,8 +150,35 @@ def start(dataset_name, task=None, args=None):
         sys.exit(str(error))
     manifest = corpus_store.manifest_of(corpus_store.directory(dataset_name, args.subset, args.data_dir)) or {}
     corpus = {name: manifest.get(name) for name in ("corpus", "subset", "source", "fingerprint", "saved")}
+    check_tests(args, task, dataset)
 
     return Run(args=args, dataset=dataset, name=name, path=path, model_path=model_path, task=task, corpus=corpus)
+
+
+def check_tests(args, task, dataset):
+    """Stop a run whose model cannot be evaluated on a task that it is asked to test it on, `--test`, before it trains anything.
+
+    The corpus of each of these tasks is read and has a test set: what is wrong is said now, and
+    not once the model is trained. A task whose corpus has no class of the corpus of the run is not
+    one that this model is tested on: it is said, and left. A command gives one list of tasks to
+    the runs of several tasks of one kind, and each of them tests its model on the ones that it can.
+    """
+    names = getattr(args, "test", None)
+    if not names or task is None:
+        return
+    from ..predict import evaluation
+
+    tested = []
+    try:
+        for name in names:
+            try:
+                evaluation.test_set(name, task, task.label_names(dataset), args.task, args.data_dir, args.offline, max_test_samples=1)
+                tested.append(name)
+            except evaluation.NothingInCommon as nothing:
+                display.write(str(nothing))
+    except evaluation.NotTested as error:
+        sys.exit(str(error))
+    args.test = tested or None
 
 
 def at_most(split, number, option, name):
@@ -737,38 +764,78 @@ def save_results(run, trainer, metrics, identifiers, real_labels, system_predict
         shutil.rmtree(best_model, ignore_errors=True)
     elif run.task is not None:
         describe_model(run, trainer, metrics, best_model)
+    # The model is evaluated on the test set of the other tasks before the results of the run are written: a run whose
+    # results are there is tested, and one that stops before is computed again. What these evaluations show comes after
+    # the scores of the run
+    shown = []
     write_results(
         run, metrics, identifiers, real_labels, system_predictions,
         kept=best_model if run.args.keep_model else None, validation=validation_score(trainer), loaded=getattr(trainer, "model", None),
+        before=lambda written: test_elsewhere(run, trainer, written, shown.append),
         trainer_state=dataclasses.asdict(trainer.state))
+    for line in shown:
+        display.write(line)
 
 
-def write_results(run, metrics, identifiers, real_labels, system_predictions, kept=None, validation=None, loaded=None, **more):
+def tokenizer_of(trainer):
+    """The tokenizer that a Trainer was created with, under the name that its version of the library has for it."""
+    return getattr(trainer, "processing_class", None) or getattr(trainer, "tokenizer", None)
+
+
+def test_elsewhere(run, trainer, written, write_line):
+    """Evaluate the model that a run has just trained on the test set of the other tasks that it is asked for, `--test`: each evaluation has its results.
+
+    The model is the one that the run has in memory, the best one of its training: a run that
+    keeps no model is evaluated too. `written` is the text of the results that the run is about to
+    write: the evaluations are the ones of these results, and take the place of the ones of a
+    model that was trained before. See `predict.evaluation`.
+    """
+    names = getattr(run.args, "test", None)
+    if not names or run.task is None:
+        return
+    from ..predict import evaluation, predictor
+
+    def loaded():
+        return predictor.Predictor.of(run.task, trainer.model, tokenizer_of(trainer), predictor.labels_of(trainer.model, run.task),
+                                      run.args.max_position_embeddings, model_of(run.args))
+
+    try:
+        evaluation.of_a_run(run.path, names, loaded, run.args.data_dir, run.args.offline, write_line, written=written, lenient=True)
+    except evaluation.NotTested as error:
+        sys.exit(str(error))
+
+
+def write_results(run, metrics, identifiers, real_labels, system_predictions, kept=None, validation=None, loaded=None, before=None, **more):
     """Write the results of a run, whatever it did with its model, and show the scores of its test set.
 
     `kept` is the directory of the model that the run keeps, `validation` the score that chose it,
     and `loaded` the model as the run loaded it. `more` is what a run has of its own, by its name:
     the state of its training, or its prompt and the answers of its model, `answers`, with the
-    number of the ones that could not be read.
+    number of the ones that could not be read. `before` is what is done with the text of the
+    results once it is built, before the file is written: the file of a run is the last thing that
+    the run writes.
     """
     directory = os.path.dirname(os.path.abspath(run.path))
     os.makedirs(directory, exist_ok=True)
+    written = json.dumps({
+        "model_name": os.path.relpath(kept, directory).replace(os.sep, "/") if kept is not None else None,
+        "metrics": metrics,
+        "hyperparameters": as_written(run.args),
+        "validation": validation,
+        "environment": environment(),
+        "hardware": run.hardware,
+        "sources": sources(run, loaded),
+        "predictions": {
+            "identifiers": identifiers,
+            "real_labels": real_labels,
+            "system_predictions": system_predictions,
+        },
+        **more,
+    }, ensure_ascii=False, indent=4, default=np_encoder)
+    if before is not None:
+        before(written)
     with open(run.path, 'w', encoding='utf-8') as f:
-        json.dump({
-            "model_name": os.path.relpath(kept, directory).replace(os.sep, "/") if kept is not None else None,
-            "metrics": metrics,
-            "hyperparameters": as_written(run.args),
-            "validation": validation,
-            "environment": environment(),
-            "hardware": run.hardware,
-            "sources": sources(run, loaded),
-            "predictions": {
-                "identifiers": identifiers,
-                "real_labels": real_labels,
-                "system_predictions": system_predictions,
-            },
-            **more,
-        }, f, ensure_ascii=False, indent=4, default=np_encoder)
+        f.write(written)
     main = getattr(run.args, "main_metric", None)
     display.test_scores(shown_scores(run.args.task, metrics, main), len(real_labels), display.shown_path(run.path), unread=(more.get("answers") or {}).get("unread"))
     report_status(COMPUTED, run.path)

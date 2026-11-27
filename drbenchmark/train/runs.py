@@ -101,6 +101,8 @@ class Run:
     missing: str = None
     # The numbers of examples that the run was given for its splits, when it is a try: see `limits_of`
     limits: dict = dataclasses.field(default_factory=dict)
+    # For the results of an evaluation, the task that the model was trained for: None for a run, whose model is tested on its own corpus
+    trained_on: str = None
 
 
 def read_run(path):
@@ -117,7 +119,11 @@ def read_run(path):
     lower_is_better = metric in lowest if metric else any(f"eval_{name}" in entry for name in registry.LOWER_IS_BETTER for entry in state.get("log_history") or [])
 
     model_dir, missing = None, None
-    if results.get("model_name") is None:
+    trained_on = hyperparameters.get("trained_on")
+    if trained_on is not None:
+        # The results of an evaluation: a model that a run trained for another task, on the test set of this one
+        missing = f"the one of a run of {trained_on}"
+    elif results.get("model_name") is None:
         # A run that trained nothing, as the one of a decoder that is only asked its answers, has no model of its own,
         # and the one of a decoder that was trained keeps none
         method = hyperparameters.get("method")
@@ -149,6 +155,7 @@ def read_run(path):
         model_dir=model_dir,
         missing=missing,
         limits=limits_of(hyperparameters),
+        trained_on=trained_on,
     )
 
 
@@ -158,12 +165,17 @@ def is_model(run, model):
     return is_same(model, (run.model, hyperparameters.get("model"), hyperparameters.get("hub_model_name"), hyperparameters.get("model_name")))
 
 
-def read_runs(task=None, model=None):
-    """The runs whose results are in `runs/<task>/`, sorted by task, model and seed."""
+def read_runs(task=None, model=None, evaluations=False):
+    """The runs whose results are in `runs/<task>/`, sorted by task, model and seed.
+
+    The results of the evaluation of a model on the test set of another task than its own are with
+    the runs of the task that is tested: they are read with `evaluations`, and are not runs of this
+    task, whose model was trained for it.
+    """
     runs = [read_run(path) for path in sorted(glob(os.path.join(paths.RUNS_DIR, task or "*", "*.json")))]
-    runs = [run for run in runs if (task is None or run.task == task) and (model is None or is_model(run, model))]
+    runs = [run for run in runs if (task is None or run.task == task) and (model is None or is_model(run, model)) and (evaluations or run.trained_on is None)]
     # The runs on the whole sets first, then the ones on a part of the training set, then the tries
-    return sorted(runs, key=lambda run: (run.task, run.model, bool(run.limits), run.train_ratio != 1.0, run.train_ratio, run.seed))
+    return sorted(runs, key=lambda run: (run.task, run.model, run.trained_on or "", bool(run.limits), run.train_ratio != 1.0, run.train_ratio, run.seed))
 
 
 def on_the_whole_corpus(run):

@@ -980,3 +980,16 @@ def test_show_prediction_errors_of_a_task_for_a_model(repository, elsewhere, off
     assert sorted(models) == sorted(["old-org/old-model", "Other-Org/Other-Model", str(tiny_bert)])
     assert "give the run either by --task and --model, or by --run" in refused("--task", "cas-cls")
     assert "give the run either by --task and --model, or by --run" in refused()
+
+
+def test_columns_of_a_model_do_not_have_its_evaluations_unless_they_are_named():
+    """The LaTeX table: the name of a model gives the columns of its runs, and the evaluations of its models on the test set of other tasks are columns that are asked for whole."""
+    from drbenchmark.tools.scores import build_latex_table_of_scores as table, collect_and_average_scores as collect
+
+    data = dict.fromkeys(["some/model", "some/model [trained on cas-pos]", "writer/model [zero_shot]", "writer/model [lora]", "writer/model [lora, trained on cas-cls]"], {})
+    assert table.columns_of(data, ["some/model"]) == (["some/model"], [])
+    assert table.columns_of(data, ["some/model [trained on cas-pos]", "some/model"]) == (["some/model [trained on cas-pos]", "some/model"], [])
+    # A decoder still has one column for each thing that its runs did with it
+    assert table.columns_of(data, ["writer/model", "nothing/there"]) == (["writer/model [zero_shot]", "writer/model [lora]"], ["nothing/there"])
+    assert table.columns_of(data, ["writer/model [lora, trained on cas-cls]"]) == (["writer/model [lora, trained on cas-cls]"], [])
+    assert [name for name in data if collect.of_an_evaluation(name)] == ["some/model [trained on cas-pos]", "writer/model [lora, trained on cas-cls]"]

@@ -416,7 +416,7 @@ def test_only_what_a_run_computes_is_in_its_name(parse):
         assert (run_module.create_run_name(changed) == name) == (argument in run_module.NOT_IN_RUN_NAME), argument
     assert sorted(run_module.NOT_IN_RUN_NAME) == [
         "config", "data_dir", "devices", "hub_model_name", "keep_model", "main_metric", "model_name", "offline", "output_dir", "prompt", "prompt_file", "run_dir",
-        "selection_metric", "strategy"]
+        "selection_metric", "strategy", "test"]
 
 
 @pytest.mark.parametrize("task", ALL_TASKS, ids=task_ids)
@@ -1284,7 +1284,8 @@ def test_name_of_a_run_does_not_have_the_method_of_the_earlier_runs():
     assert len(others) == 10 and earlier not in others
     assert run_module.UNNAMED_VALUES == {
         "method": "full_finetuning", "architecture": "encoder", "prompt_digest": None, "shots": None, "lora_r": None, "lora_alpha": None, "lora_dropout": None,
-        "kept_epoch": None, "label_of_a_word": None, "half_precision": None, "shot_selection": None, "shot_encoder": None, "seed_draws": None, "thinking": None}
+        "kept_epoch": None, "label_of_a_word": None, "half_precision": None, "shot_selection": None, "shot_encoder": None, "seed_draws": None, "thinking": None,
+        "trained_on": None, "trained_on_subset": None}
 
 
 def origins_of(task, *options, model=MODEL):
@@ -2146,3 +2147,67 @@ def test_offline_mode_needs_a_boolean(parse, capsys):
         parse("cas-pos", "--offline", "maybe")
     assert exit_info.value.code == 2
     assert "expected true or false" in capsys.readouterr().err
+
+
+def test_run_is_given_the_tasks_that_its_model_is_tested_on(parse, models_file, tmp_path, monkeypatch):
+    """`--test`: tasks of the kind of the one of the run, whose test set its model is also evaluated on. The run is the one that it was, under its name."""
+    alone = parse("cas-pos", "--seed", "1")
+    tested = parse("cas-pos", "--seed", "1", "--test", "essai-pos", "quaero-ner_emea", "cas-pos", "essai-pos")
+    # Each task once, in the order they are named, without the one of the run: its test set is the one that the run is evaluated on
+    assert alone.test is None and tested.test == ["essai-pos", "quaero-ner_emea"] and but(tested, "test") == but(alone, "test")
+    assert run_module.create_run_name(tested) == run_module.create_run_name(alone) == run_module.create_run_name(but(alone, "test"))
+    assert run_module.get_run_path(tested) == run_module.get_run_path(alone) and "trained_on" not in vars(tested)
+    assert parse("cas-pos", "--seed", "1", "--test", "cas-pos").test is None
+    monkeypatch.chdir(REPO)
+    assert origins_of("cas-pos", "--seed", "1", "--test", "essai-pos")[1]["test"] == "command line"
+    assert "test" not in origins_of("cas-pos", "--seed", "1", "--test", "cas-pos")[1] and "test" not in origins_of("cas-pos", "--seed", "1")[1]
+    # What a run shows of the options that it was typed with: the tasks as they were typed
+    monkeypatch.setattr(sys, "argv", ["pos.py", "--config", "pos.yaml", "--test", "essai-pos", "cas-pos", "--epochs", "2"])
+    assert script_arguments.typed_options() == ["--epochs 2", "--test essai-pos cas-pos"]
+
+    for task, options, model, said in (
+        ("cas-pos", ("--test", "essai-pos", "nothing"), MODEL, "`test`: nothing: not a task of the benchmark. Its tasks are: " + ", ".join(sorted(script_arguments.TASKS))),
+        ("cas-pos", ("--test", "essai-pos", "cas-cls"), MODEL,
+         "`test`: cas-cls is not a task of the kind of cas-pos. The model of a run is evaluated on the test set of a task of its kind."),
+        ("cas-pos", ("--test", "clister-regr", "essai-pos", "frenchmedmcqa-mcqa"), MODEL,
+         "`test`: clister-regr, frenchmedmcqa-mcqa are not tasks of the kind of cas-pos. The model of a run is evaluated on the test set of a task of its kind."),
+        # One class and several labels are two kinds: the name of a task of the benchmark says which
+        ("cas-cls", ("--test", "morfitt-cls"), MODEL, "`test`: morfitt-cls is not a task of the kind of cas-cls. The model of a run is evaluated on the test set of a task of its kind."),
+        ("frenchmedmcqa-mcqa", ("--test", "mediqal-mcqa_mcqm", "frenchmedmcqa-mcqa"), "Writer",
+         "`--test mediqal-mcqa_mcqm`: writer/model is a decoder, and the model that is evaluated on the test set of another task is the one of a run that fine-tunes an encoder."),
+    ):
+        with pytest.raises(script_arguments.Refused) as refused:
+            origins_of(task, "--seed", "1", *options, model=model)
+        assert str(refused.value) == said, options
+    # Tasks of one kind whatever their corpus: the labels of words, a score, questions
+    assert origins_of("deft2021-cls", "--seed", "1", "--test", "morfitt-cls")[0]["test"] == ["morfitt-cls"]
+    assert origins_of("clister-regr", "--seed", "1", "--test", "deft2020-regr")[0]["test"] == ["deft2020-regr"]
+    assert origins_of("quaero-ner_emea", "--seed", "1", "--test", "cas-pos", "e3c-ner_clinical")[0]["test"] == ["cas-pos", "e3c-ner_clinical"]
+
+    # What `config.yaml` names is for every run: each of them takes the tasks of its kind, a decoder leaves them, and a task alone is a list of one
+    config = tmp_path / "config.yaml"
+    monkeypatch.setattr(paths, "CONFIG_FILE", str(config))
+    config.write_text("offline: True\nmax_position_embeddings: 512\ntest: [essai-pos, essai-cls, cas-pos]\n")
+    args, origins = origins_of("cas-pos", "--seed", "1")
+    assert (args["test"], origins["test"]) == (["essai-pos"], str(config)) and origins_of("cas-cls", "--seed", "1")[0]["test"] == ["essai-cls"]
+    args, origins = origins_of("clister-regr", "--seed", "1")
+    assert args["test"] is None and "test" not in origins
+    args, origins = origins_of("cas-cls", "--seed", "1", model="Writer")
+    assert args["test"] is None and "test" not in origins
+    config.write_text("offline: True\nmax_position_embeddings: 512\ntest: essai-pos\n")
+    assert origins_of("cas-pos", "--seed", "1")[0]["test"] == ["essai-pos"]
+    # The command line takes its place, and a name that is not one of a task is refused wherever it is
+    assert origins_of("cas-pos", "--seed", "1", "--test", "quaero-ner_emea")[0]["test"] == ["quaero-ner_emea"]
+    for value, said in (("nothing", "`test`: nothing: not a task of the benchmark. Its tasks are: "), ("3", "`test` must be the names of tasks, got 3."),
+                        ("[essai-pos, 3]", "`test` must be the names of tasks, got ['essai-pos', 3]."), ("[]", "`test` must be the names of tasks, got [].")):
+        config.write_text(f"offline: True\nmax_position_embeddings: 512\ntest: {value}\n")
+        with pytest.raises(script_arguments.Refused) as refused:
+            origins_of("cas-pos", "--seed", "1")
+        assert str(refused.value).startswith(said), value
+    # The YAML file of a task names the ones of this task: another kind is refused there
+    config.write_text("offline: True\nmax_position_embeddings: 512\n")
+    file, command_line = file_of_a_task(tmp_path, "cas-pos", test=["essai-pos"])
+    assert arguments_of(*command_line, "--seed", "1")[0]["test"] == ["essai-pos"]
+    file, command_line = file_of_a_task(tmp_path, "cas-pos", test=["essai-cls"])
+    with pytest.raises(script_arguments.Refused, match="`test`: essai-cls is not a task of the kind of cas-pos."):
+        arguments_of(*command_line, "--seed", "1")

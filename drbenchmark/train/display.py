@@ -71,7 +71,7 @@ PARAMETERS = (
     "prompt", "prompt_file", "prompt_digest", "thinking",
     "seed", "epochs", "batch_size", "gradient_accumulation_steps", "learning_rate", "weight_decay", "half_precision", "lora_r", "lora_alpha", "lora_dropout",
     "max_position_embeddings", "train_ratio", "max_train_samples", "max_val_samples", "max_test_samples", "selection_metric", "kept_epoch", "label_of_a_word",
-    "seed_draws", "main_metric",
+    "seed_draws", "main_metric", "test",
     "offline", "keep_model", "devices", "strategy", "data_dir", "run_dir", "output_dir",
 )
 # The ones whose value is a path, which is shown from the current directory when it is in it
@@ -95,6 +95,9 @@ def parameters(args, origins, write=write):
         value = args[name]
         if isinstance(value, bool):
             return str(value).lower()
+        if isinstance(value, (list, tuple)):
+            # Several values, as they are typed: the tasks that the model of the run is tested on
+            return " ".join(str(one) for one in value)
         return shown_path(value) if name in PATHS and os.path.isabs(str(value)) else str(value)
 
     def origin(name):

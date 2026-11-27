@@ -286,6 +286,53 @@ def test_options_of_the_recipes_are_given_to_every_run(fake_repository):
         assert read == {name: typed.get(name) for name in names}
 
 
+def test_each_run_is_given_the_tasks_of_its_kind_that_its_model_is_tested_on(fake_repository):
+    """`--test`: the models of a task are tested on the tasks of its kind, but itself. Each run is given the ones of its task, after its other options."""
+    from drbenchmark.train import cli
+
+    assert cli.tested_by(["cas-pos", "cas-cls"], None) == {"cas-pos": [], "cas-cls": []} == cli.tested_by(["cas-pos", "cas-cls"], [])
+    assert cli.tested_by(["cas-pos", "cas-cls", "essai-pos"], ["essai-pos", "essai-cls", "cas-pos", "essai-pos", "quaero-ner_emea"]) == {
+        "cas-pos": ["essai-pos", "quaero-ner_emea"], "cas-cls": ["essai-cls"], "essai-pos": ["cas-pos", "quaero-ner_emea"]}
+    # Several labels are not one class
+    assert cli.tested_by(["cas-cls", "morfitt-cls"], ["deft2021-cls", "essai-cls"]) == {"cas-cls": ["essai-cls"], "morfitt-cls": ["deft2021-cls"]}
+
+    fake_repository.create_scripts({"cas-pos": 0, "cas-cls": 0, "e3c-ner_clinical": 0})
+    completed = fake_repository.run("--tasks", "cas-pos", "cas-cls", "e3c-ner_clinical", "--models", MODEL, "--epochs", "2", "--test", "essai-pos", "essai-cls", "cas-pos", "--offline", "true")
+    assert completed.returncode == 0, completed.stderr
+    assert [(call.task, call.arguments) for call in fake_repository.recorded_calls()] == [
+        ("cas-pos", [MODEL, "--seed", "0", "--epochs", "2", "--offline", "True", "--test", "essai-pos"]),
+        ("cas-cls", [MODEL, "--seed", "0", "--epochs", "2", "--offline", "True", "--test", "essai-cls"]),
+        # The task of another run of the command, and the one of its kind: its own task is none of them
+        ("e3c-ner_clinical", [MODEL, "French_clinical", "--seed", "0", "--epochs", "2", "--offline", "True", "--test", "essai-pos", "cas-pos"]),
+    ]
+    # The model that is tested is the one of a run that fine-tunes an encoder: the runs of a decoder are not given the tasks, and the command says so once
+    fake_repository.calls.unlink()
+    (fake_repository.directory / "models.yaml").write_text("encoders:\n  Reader: reader/model\ndecoders:\n  Writer: writer/model\n")
+    (fake_repository.directory / "recipes" / "cas" / "prompts").mkdir()
+    (fake_repository.directory / "recipes" / "cas" / "prompts" / "cls.yaml").write_text("default:\n  user: \"{{ tokens | join(' ') }}\"\n")
+    completed = fake_repository.run("--tasks", "cas-cls", "--test", "essai-cls", "--nb-run", "2")
+    assert completed.returncode == 0, completed.stderr
+    assert [(call.task, call.arguments) for call in fake_repository.recorded_calls()] == [
+        ("cas-cls", ["reader/model", "--seed", "0", "--test", "essai-cls"]), ("cas-cls", ["reader/model", "--seed", "1", "--test", "essai-cls"]),
+        ("cas-cls", ["writer/model", "--seed", "0"]), ("cas-cls", ["writer/model", "--seed", "1"])]
+    assert completed.stderr.count("WARNING::--test: the runs of writer/model are not tested on essai-cls. The model that is evaluated on the test set of another task is the one of "
+                                  "a run that fine-tunes an encoder, and a decoder is not.\n") == 1
+    fake_repository.calls.unlink()
+    for options in (("--test", "essai-cls", "--models", "Reader"), ()):
+        completed = fake_repository.run("--tasks", "cas-cls", *options)
+        assert completed.returncode == 0 and "--test: the runs of" not in completed.stderr, completed.stderr
+    (fake_repository.directory / "models.yaml").unlink()
+    # A task that is tested by no run of the command stops it before any run
+    for options, said in (
+            (("--tasks", "cas-pos", "--test", "essai-cls", "essai-pos"), "--test: no task of --tasks has a model to evaluate on essai-cls. A model is evaluated on the test set of another task than its own, of the same kind."),
+            (("--tasks", "cas-pos", "cas-cls", "--test", "cas-pos", "clister-regr"), "--test: no task of --tasks has a model to evaluate on cas-pos, clister-regr. "),
+            (("--tasks", "cas-pos", "--test", "essai-pos", "nothing"), "--test: nothing: not a task of the benchmark. Its tasks are: " + ", ".join(sorted(cli.TASKS))),
+    ):
+        fake_repository.calls.unlink(missing_ok=True)
+        completed = fake_repository.run(*options, "--models", MODEL)
+        assert completed.returncode == 1 and completed.stderr.strip().splitlines()[-1].startswith(said) and not fake_repository.calls.exists(), completed.stderr
+
+
 def test_earlier_name_of_an_option_is_given_to_the_runs_under_its_name_of_today(fake_repository):
     """`--fewshot 0.25`, as `--train_ratio` was named: each run is given `--train_ratio 0.25`, and the command says the name of today once."""
     fake_repository.create_scripts({"cas-pos": 0})

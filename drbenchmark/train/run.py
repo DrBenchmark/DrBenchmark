@@ -24,10 +24,11 @@ from .. import paths
 # by its name nor by its file: see `model.decoders.prompts`. The main score of a task, `main_metric`, is the one that is
 # shown first among the scores that a run computes: it changes none of them. And the score that a run is given to choose its
 # model, `selection_metric`, is in its name by what the run says of the epoch that it keeps, `kept_epoch`: the run that is
-# given the score of its task is the run of the task.
+# given the score of its task is the run of the task. The tasks whose test set the model of a run is also evaluated on, `test`,
+# change nothing to the run: each of these evaluations has results of its own, see `predict.evaluation`.
 NOT_IN_RUN_NAME = (
     "config", "model_name", "hub_model_name", "output_dir", "run_dir", "data_dir", "offline", "keep_model", "devices", "strategy", "prompt", "prompt_file",
-    "main_metric", "selection_metric")
+    "main_metric", "selection_metric", "test")
 
 # The arguments that had another name: {name: earlier name}. `train_ratio`, the proportion of the training set that a
 # run uses, was `fewshot`. A run is still named with the earlier name: the runs that were computed before the argument
@@ -54,9 +55,13 @@ EARLIER_NAMES = {"train_ratio": "fewshot"}
 # the one of the library that trains. A run that says it is another run, under another name.
 # `thinking` is the number of tokens that a decoder is given to think with before each answer: a run that gives it none asks
 # it for its answer alone, as every run did before a run could give some.
+# `trained_on` is the task that a model was trained for, in the results of its evaluation on the test set of another task,
+# and `trained_on_subset` the subset of the corpus of this task: these results are named as a run is, with them. A run has
+# none: its model is tested on the corpus that it was trained on.
 UNNAMED_VALUES = {
     "method": "full_finetuning", "architecture": "encoder", "prompt_digest": None, "shots": None, "lora_r": None, "lora_alpha": None, "lora_dropout": None,
-    "kept_epoch": None, "label_of_a_word": None, "half_precision": None, "shot_selection": None, "shot_encoder": None, "seed_draws": None, "thinking": None}
+    "kept_epoch": None, "label_of_a_word": None, "half_precision": None, "shot_selection": None, "shot_encoder": None, "seed_draws": None, "thinking": None,
+    "trained_on": None, "trained_on_subset": None}
 
 # What a run that trains its model says of its seed, `seed_draws`: see `UNNAMED_VALUES`
 ORDER_AND_DROPOUT = "order and dropout"

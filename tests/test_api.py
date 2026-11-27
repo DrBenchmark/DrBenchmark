@@ -55,6 +55,11 @@ def test_what_cannot_be_trained_is_said():
     with pytest.raises(ValueError, match="^`--prompt default`: a prompt is what a decoder is asked, and a/model is an encoder.$"):
         train("cas-cls", "a/model", prompt="default")
     assert {"architecture", "method", "prompt"} <= set(api.options_of_a_run())
+    # An option that takes several values is given them one by one: the tasks that the model of the run is also tested on
+    with pytest.raises(ValueError, match="^`test`: essai-poz, nothing: not a task of the benchmark. Its tasks are: cas-cls, "):
+        train("cas-pos", "a/model", test=["essai-pos", "essai-poz", "nothing"])
+    with pytest.raises(ValueError, match="^`test`: cas-cls is not a task of the kind of cas-pos."):
+        train("cas-pos", "a/model", test=("essai-pos", "cas-cls"))
     # Before the run is started: it would train its model, then fail on a test set without examples
     with pytest.raises(ValueError, match="`max_test_samples` must be a whole number, at least 1, got -1: "):
         train("cas-pos", "a/model", max_test_samples=-1)

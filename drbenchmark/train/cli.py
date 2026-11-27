@@ -10,6 +10,11 @@ A run is a task, a model and a seed. The script of the task is started for each 
 the Python that runs this command: `recipes/<recipe>/scripts/<script>`. A run whose results
 exist is not computed again.
 
+`--test` names tasks whose test set the model of each run is also evaluated on, once it is
+trained: the ones of the kind of the task of the run, whose corpus is another one.
+
+    python -m drbenchmark.train.cli --tasks quaero-ner_emea --models DrBERT-FS --test quaero-ner_medline
+
 What the runs are computed on:
 - by default, one GPU: the first one that is visible, even when the machine has several, or
   the CPU when it has none. The runs are done one after the other;
@@ -36,6 +41,7 @@ import tempfile
 
 from . import arguments as recipe_arguments, display, slurm
 from .. import dependencies, paths
+from ..metrics import registry as scores_registry
 from ..model import methods
 from ..model.decoders import prompts
 from ..model.store import DECODER, ModelsFileError, model_of_short_name, models_to_evaluate
@@ -135,6 +141,45 @@ def visible_gpus(number):
     return gpus[:number]
 
 
+def tested_by(tasks, names):
+    """The tasks whose test set the models of each task are also evaluated on, among the ones that `--test` names: {task: names}.
+
+    A model is evaluated on the test set of the tasks of the kind of its own, whose corpus is
+    another one: each run is given the ones of its task. A name that is the one of no task, or
+    that no task of the command has a model for, stops the command.
+    """
+    names = list(dict.fromkeys(names or ()))
+    unknown = [name for name in names if name not in TASKS]
+    if unknown:
+        sys.exit(f"--test: {', '.join(unknown)}: not a task of the benchmark. Its tasks are: {', '.join(sorted(TASKS))}")
+    of_each = {task: [name for name in names if name != task and scores_registry.kind_for(name) is scores_registry.kind_for(task)] for task in tasks}
+    left = [name for name in names if not any(name in tested for tested in of_each.values())]
+    if left:
+        sys.exit(f"--test: no task of --tasks has a model to evaluate on {', '.join(left)}. A model is evaluated on the test set of another task "
+                 "than its own, of the same kind.")
+    return of_each
+
+
+def to_test(run):
+    """The tasks that the model of a computed run is still to evaluate on, among the ones that the run is asked to test it on.
+
+    The ones that it surely cannot be evaluated on are said, and are not to compute: the run kept
+    no model, or its model has no class of their corpus. See `evaluation.never_tested`.
+    """
+    if not run.get('test'):
+        return []
+    from ..predict import evaluation
+
+    path, names = get_run_path(run), []
+    for name in evaluation.missing(path, run['test']):
+        why = evaluation.never_tested(path, name, run['data_dir'])
+        if why is None:
+            names.append(name)
+        else:
+            logging.warning(f"{run['task']}, seed {run['seed']}: the model of this run, which is computed, is not evaluated on {name}: {why}")
+    return names
+
+
 def log_of(task, model, seed):
     """The file where the output of a run is written, when several runs are done at the same time."""
     return os.path.join(paths.LOGS_DIR, f"{task}_{re.sub(r'[^A-Za-z0-9.-]+', '_', model).strip('_')}_seed{seed}.log")
@@ -144,7 +189,8 @@ def do_run(task, model, seed, options, gpu=None, log=None):
     """Start the script of a run and wait for it: its exit code, whether its results existed already, and the file of its results when it says it.
 
     The script is started in the current directory: a model that is given by a relative path is looked for there.
-    `gpu` is the GPU that the run is given, and `log` the file that gets what it prints.
+    `gpu` is the GPU that the run is given, and `log` the file that gets what it prints. `options` are
+    the ones that the run is given, as its script reads them.
     """
     with tempfile.TemporaryDirectory(prefix='drbenchmark_') as directory:
         # Where the run writes what it did: see `report_status` in drbenchmark/train/run.py
@@ -184,6 +230,11 @@ def without_a_prompt(tasks, models, args):
     if args.prompt is not None and os.path.isfile(args.prompt):
         # A file of prompts that is given for every run
         return []
+    return [(task, model) for task in tasks if not os.path.isfile(prompts.file_of(config_of(task))) for model in decoders_among(models, args)]
+
+
+def decoders_among(models, args):
+    """The models of the command that are decoders: the ones of the part `decoders:` of `models.yaml`, or every model that is not in the file when `--architecture` says so."""
     decoders = []
     for model in models:
         try:
@@ -192,7 +243,7 @@ def without_a_prompt(tasks, models, args):
         except (methods.NoMethod, ModelsFileError):
             # What the run of this model says, and stops on
             pass
-    return [(task, model) for task in tasks if not os.path.isfile(prompts.file_of(config_of(task))) for model in decoders]
+    return decoders
 
 
 def named(runs, args):
@@ -206,7 +257,7 @@ def named(runs, args):
 
 
 def one_after_the_other(runs, names, args, options):
-    """Do the runs in turn: [(exit code, already computed, results)]. `names` has what names each run in the messages."""
+    """Do the runs in turn: [(exit code, already computed, results)]. `names` has what names each run in the messages, and `options` gives the options of the runs of a task for a model."""
     done = []
     for (task, model, iteration), name in zip(runs, names):
         # Each run has its own seed, always the same: the recipe names its results after its
@@ -214,7 +265,7 @@ def one_after_the_other(runs, names, args, options):
         seed = args.seed + iteration
         logging.info(name)
         try:
-            done.append(do_run(task, model, seed, options))
+            done.append(do_run(task, model, seed, options(task, model)))
         except KeyboardInterrupt:
             logging.info('KeyboardInterrupt Exiting...')
             sys.exit(130)
@@ -237,7 +288,7 @@ def at_the_same_time(runs, names, args, options):
         try:
             log = log_of(task, model, seed)
             logging.info(f'{name}, on the GPU {gpu}: {log}')
-            returncode, already_computed, results = do_run(task, model, seed, options, gpu, log)
+            returncode, already_computed, results = do_run(task, model, seed, options(task, model), gpu, log)
             if returncode != 0:
                 logging.error(f'Evaluation of {model} on {task} (run {iteration}) failed with exit code {returncode}: see {log}')
             else:
@@ -291,15 +342,16 @@ def write_job_array(runs, args, options):
         seed = args.seed + iteration
         # The arguments of the run, as its script reads them: its results are looked for where it writes them
         try:
-            run = recipe_arguments.read_arguments(command(task, model, ['--seed', str(seed), *options])[2:])
+            run = recipe_arguments.read_arguments(command(task, model, ['--seed', str(seed), *options(task, model)])[2:])
         except ValueError as error:
             sys.exit(f'{task}, {model}: {error}')
-        if os.path.exists(get_run_path(run)):
+        # A run that is computed has a job when its model is still to evaluate on the test set of another task
+        if os.path.exists(get_run_path(run)) and not to_test(run):
             continue
         # A job goes to the repository first: a model that is given from the current directory is given whole
         model = os.path.abspath(model) if os.path.exists(model) else model
         level = [] if args.log_level == 'INFO' else ['--log-level', args.log_level]
-        jobs.append(['python', '-m', 'drbenchmark.train.cli', '--tasks', task, '--models', model, '--nb-run', '1', '--seed', str(seed), *options, *level])
+        jobs.append(['python', '-m', 'drbenchmark.train.cli', '--tasks', task, '--models', model, '--nb-run', '1', '--seed', str(seed), *options(task, model), *level])
 
     logging.info(f'{len(runs)} run(s): {len(jobs)} to compute, {len(runs) - len(jobs)} already computed')
     try:
@@ -321,7 +373,7 @@ def main():
     # The options that were typed, as the recipes read them: `--epochs 2`
     recipe_options = [
         argument
-        for name in given_to_the_recipes if getattr(args, name) is not None
+        for name in given_to_the_recipes if getattr(args, name) is not None and name != 'test'
         for argument in (f'--{name}', str(getattr(args, name)))
     ]
     recipe_options += devices_of_the_runs(args)
@@ -345,6 +397,18 @@ def main():
     if args.tasks == ['all']:
         args.tasks = sorted(list(TASKS.keys()))
 
+    # The tasks that the models of each task are also tested on: a run is given the ones of the kind of its task. The model
+    # that is tested is the one of a run that fine-tunes an encoder: the runs of a decoder are not given them, and it is said once
+    tested = tested_by(args.tasks, args.test)
+    not_tested = decoders_among(args.models, args) if args.test else []
+    if not_tested:
+        logging.warning(
+            f'--test: the runs of {", ".join(shown_model(model) for model in not_tested)} are not tested on {", ".join(dict.fromkeys(args.test))}. '
+            'The model that is evaluated on the test set of another task is the one of a run that fine-tunes an encoder, and a decoder is not.')
+
+    def options(task, model):
+        return recipe_options + (['--test', *tested[task]] if tested[task] and model not in not_tested else [])
+
     # A decoder is only evaluated on the tasks that have a prompt for it
     not_runs = without_a_prompt(args.tasks, args.models, args)
     if not_runs:
@@ -357,7 +421,7 @@ def main():
     runs = [(task, model, iteration) for task in args.tasks for model in args.models if (task, model) not in not_runs for iteration in range(args.nb_run)]
     names = named(runs, args)
     if args.slurm is not None:
-        write_job_array(runs, args, recipe_options)
+        write_job_array(runs, args, options)
         return
     if args.job is not None:
         # The last job of the job array of SLURM, when the command is run by one
@@ -375,7 +439,7 @@ def main():
     dependencies.require(*dependencies.OF_A_RUN)
 
     several_at_once = args.devices not in ('cpu', 1) and args.strategy is None
-    done = at_the_same_time(runs, names, args, recipe_options) if several_at_once else one_after_the_other(runs, names, args, recipe_options)
+    done = at_the_same_time(runs, names, args, options) if several_at_once else one_after_the_other(runs, names, args, options)
 
     # Runs that did not end properly: (task, model, iteration, exit code)
     failures = [(task, model, iteration, returncode) for (task, model, iteration), (returncode, *_) in zip(runs, done) if returncode != 0]

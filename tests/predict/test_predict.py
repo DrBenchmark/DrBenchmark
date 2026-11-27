@@ -314,6 +314,42 @@ def test_list_of_the_runs(runs, predict):
     assert predict.list_runs(model="x/y") == f"No run in {runs.directory / '*'} for the model x/y."
 
 
+def test_evaluations_are_with_the_runs_of_the_task_that_is_tested_and_are_not_runs_of_it(runs, predict):
+    """The results of the evaluation of a model that was trained for another task are with the runs of the task that is tested: they are listed, and no model is taken from them."""
+    of_the_task = runs.write(task="essai-pos", seed=0, validation=0.5)
+    runs.write(task="essai-pos", seed=1, validation=0.9, kept=None, trained_on="cas-pos")
+    runs.write(task="essai-pos", seed=0, validation=0.8, kept=None, trained_on="cas-pos")
+    # The runs of a task are the ones whose model was trained for it
+    [run] = predict.read_runs("essai-pos")
+    assert (run.path, run.trained_on) == (str(of_the_task), None)
+    with_them = predict.read_runs("essai-pos", evaluations=True)
+    assert [(run.trained_on, run.seed, run.model_dir, run.missing) for run in with_them] == [
+        (None, 0, str(runs.model_dir(of_the_task)), None), ("cas-pos", 0, None, "the one of a run of cas-pos"), ("cas-pos", 1, None, "the one of a run of cas-pos")]
+    # The model that is taken for the task is the one of its run, whatever the score that chose the models that were trained elsewhere
+    assert predict.best_run(with_them).path == str(of_the_task) and predict.chosen_run("essai-pos", MODEL)[0].path == str(of_the_task)
+    lines = predict.list_runs("essai-pos").splitlines()
+    table = [re.split(r"  +", line) for line in lines[:lines.index("")]]
+    assert table[1:] == [
+        ["essai-pos", MODEL, "0", "0.5000 (f1)", "f1 0.7500, accuracy 0.8750", "yes, taken"],
+        ["essai-pos", MODEL, "0", "0.8000 (f1)", "f1 0.7500, accuracy 0.8750", "the one of a run of cas-pos"],
+        ["essai-pos", MODEL, "1", "0.9000 (f1)", "f1 0.7500, accuracy 0.8750", "the one of a run of cas-pos"],
+    ]
+    # A task that only has evaluations has no run: no model was trained for it
+    runs.write(task="quaero-ner_emea", seed=0, kept=None, trained_on="cas-pos")
+    assert predict.read_runs("quaero-ner_emea") == [] and len(predict.read_runs("quaero-ner_emea", evaluations=True)) == 1
+    with pytest.raises(predict.PredictError, match="^No run of quaero-ner_emea for "):
+        predict.chosen_run("quaero-ner_emea", MODEL)
+
+
+def test_corpora_of_an_evaluation_are_the_ones_that_the_run_read():
+    """The results of a run have the directory of its corpora from the root of the repository, or whole: the corpus of another task is read there."""
+    from drbenchmark import paths
+    from drbenchmark.predict import cli
+
+    assert cli.corpora_of({"data_dir": "corpora"}) == os.path.join(paths.REPO_DIR, "corpora") and cli.corpora_of({"data_dir": "data/of/mine"}) == os.path.join(paths.REPO_DIR, "data", "of", "mine")
+    assert cli.corpora_of({"data_dir": "/somewhere/else/"}) == "/somewhere/else" and cli.corpora_of({}) is None and cli.corpora_of({"data_dir": None}) is None
+
+
 def test_run_that_wrote_the_earlier_name_of_the_proportion_is_read(runs, predict):
     """`fewshot`, as `train_ratio` was named when the run was computed: its results are read as they are."""
     runs.write(seed=0, validation=0.5)

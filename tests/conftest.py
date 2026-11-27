@@ -502,7 +502,14 @@ class RecipeRun:
 
     @property
     def run_files(self):
-        return sorted((self.directory / "runs").glob("*.json"))
+        """The results of the run. The ones of the evaluations of its model on the test set of other tasks are next to them: see `evaluations`."""
+        return [path for path in sorted((self.directory / "runs").glob("*.json")) if read_json(path)["hyperparameters"].get("trained_on") is None]
+
+    @property
+    def evaluations(self):
+        """The results of the evaluations of the model of the run on the test set of other tasks, `--test`: {task: results}."""
+        results = [read_json(path) for path in sorted((self.directory / "runs").glob("*.json"))]
+        return {evaluated["hyperparameters"]["task"]: evaluated for evaluated in results if evaluated["hyperparameters"].get("trained_on") is not None}
 
     @property
     def model_dir(self):

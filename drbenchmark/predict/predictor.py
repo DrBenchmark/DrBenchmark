@@ -81,7 +81,8 @@ def number(value):
 
 def list_runs(task=None, model=None):
     """A table of the runs: their scores, whether their model is there, and the one that is taken for each model."""
-    runs = read_runs(task, model)
+    # With the evaluations of the models that were trained for another task: their line says whose model they read
+    runs = read_runs(task, model, evaluations=True)
     if not runs:
         return f"No run in {os.path.join(paths.RUNS_DIR, task or '*')}" \
             + (f" for the task {task}" if task else "") + (f" for the model {model}" if model else "") + "."
@@ -189,25 +190,53 @@ class Predictor:
         self.model_name = model_name or type(self.tokenizer).__name__
         self.model = task.model_class.from_pretrained(directory, **code)
         self.model.eval()
-        # The names that the run gave to the outputs of the model
-        self.labels = [self.model.config.id2label[index] for index in range(self.model.config.num_labels)]
-        unnamed = self.labels == [f"LABEL_{index}" for index in range(len(self.labels))]
-        if unnamed and task.labels is not None and len(task.labels) == len(self.labels):
-            # A model that the first scripts saved without these names, for a task that knows them without its dataset
-            self.labels = list(task.labels)
+        self.labels = labels_of(self.model, task)
+
+    @classmethod
+    def of(cls, task, model, tokenizer, labels, max_length=None, model_name=None):
+        """What predicts with a model that is already loaded, as the one that a run has just trained: nothing is read from a directory."""
+        loaded = cls.__new__(cls)
+        loaded.task, loaded.model, loaded.tokenizer, loaded.labels = task, model, tokenizer, list(labels)
+        loaded.max_length, loaded.model_name = max_length, model_name or type(tokenizer).__name__
+        return loaded
 
     def __call__(self, examples):
         """Predictions for examples: dictionaries that have the columns of `task.inputs`."""
-        import torch
+        return predictions_of(self.model, self.tokenizer, self.task, self.labels, examples, self.max_length, self.model_name)
 
-        predictions = []
+
+def labels_of(model, task):
+    """The names that a run gave to the outputs of its model, in their order."""
+    labels = [model.config.id2label[index] for index in range(model.config.num_labels)]
+    unnamed = labels == [f"LABEL_{index}" for index in range(len(labels))]
+    if unnamed and task.labels is not None and len(task.labels) == len(labels):
+        # A model that the first scripts saved without these names, for a task that knows them without its dataset
+        return list(task.labels)
+    return labels
+
+
+def predictions_of(model, tokenizer, task, labels, examples, max_length=None, model_name=None):
+    """What a model predicts for examples, one after the other, on the device that it is on.
+
+    `task` is what reads the examples, dictionaries that have the columns of its `inputs`: the task
+    of the model, or another one of its kind, whose examples the model gives its own classes,
+    `labels`. A model that was being trained goes back to its training afterwards.
+    """
+    import torch
+
+    device, training = next(model.parameters()).device, model.training
+    model.eval()
+    predictions = []
+    try:
         with torch.no_grad():
             for example in examples:
-                encoded = self.task.encode(example, self.tokenizer, self.max_length, self.model_name)
-                inputs = {name: torch.tensor([values]) for name, values in encoded["inputs"].items()}
-                logits = self.model(**inputs).logits[0]
-                predictions.append(self.task.decode(logits.numpy(), encoded, self.labels))
-        return predictions
+                encoded = task.encode(example, tokenizer, max_length, model_name)
+                inputs = {name: torch.tensor([values], device=device) for name, values in encoded["inputs"].items()}
+                logits = model(**inputs).logits[0]
+                predictions.append(task.decode(logits.float().cpu().numpy(), encoded, labels))
+    finally:
+        model.train(training)
+    return predictions
 
 
 # ---------------------------------------------------------------------------------------------

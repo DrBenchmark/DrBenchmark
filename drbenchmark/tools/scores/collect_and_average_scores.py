@@ -51,9 +51,14 @@ except ModuleNotFoundError:
 # that were computed before `train_ratio` had its name wrote as `fewshot`). The prompt of a decoder is compared by
 # what it has, `prompt_digest`: neither by its name nor by its file. The main score of a task changes nothing to what a
 # run computes, and the score that a run is given to choose its model is compared by the epoch that the run keeps, `kept_epoch`.
+# The tasks whose test set the model of a run is also evaluated on, `test`, change nothing to the run either. The task that a
+# model was trained for, `trained_on`, is in the name that the results of its evaluations are gathered under: the subset of
+# its corpus is compared, and the evaluations of the models of two subsets are not averaged together.
+# The task that a model was trained for, in the results of its evaluation on the test set of another task: see `predict.evaluation`
+TRAINED_ON = "trained_on"
 NOT_COMPARED = {
     "seed", "config", "model", "model_name", "hub_model_name", "output_dir", "run_dir", "data_dir", "offline",
-    "task", "subset", "dataset", "train_ratio", "fewshot", "keep_model", "prompt", "prompt_file", "main_metric", "selection_metric",
+    "task", "subset", "dataset", "train_ratio", "fewshot", "keep_model", "prompt", "prompt_file", "main_metric", "selection_metric", "test", TRAINED_ON,
 }
 EFFECTIVE_BATCH_SIZE = "effective_batch_size"
 UPDATES_PER_EPOCH = "updates_per_epoch"
@@ -133,9 +138,14 @@ def name_of_the_runs(hyperparameters, model):
     [few_shot 5, balanced]`, the tokens that it is given to think with when it is given some,
     `model [zero_shot, thinking 512]`, and its prompt when it is not the first one of the tasks:
     `model [zero_shot, prompt short]`. Each of them is a column of the tables.
+
+    The results of the evaluation of a model on the test set of another task than the one that it
+    was trained for are gathered apart from the runs of this task, under the name of the model and
+    the task of its training: `model [trained on cas-pos]`. See `of_an_evaluation`.
     """
+    trained_on = hyperparameters.get(TRAINED_ON)
     if hyperparameters.get("architecture", ENCODER) == ENCODER:
-        return model
+        return model if trained_on is None else f"{model} [trained on {trained_on}]"
     what = str(hyperparameters.get("method"))
     if hyperparameters.get("shots") not in (None, 1):
         what += f" {hyperparameters['shots']}"
@@ -146,6 +156,11 @@ def name_of_the_runs(hyperparameters, model):
     if hyperparameters.get("prompt") not in (None, FIRST_PROMPT):
         what += f", prompt {hyperparameters['prompt']}"
     return f"{model} [{what}]"
+
+
+def of_an_evaluation(name):
+    """Whether a name that runs are gathered under is the one of the evaluations of a model on the test set of another task than its own."""
+    return "trained on " in name.partition(" [")[2]
 
 
 def normalise(value):
@@ -417,9 +432,11 @@ def main():
         if limits_of(hyperparameters):
             tries += 1
             continue
-        earlier += earlier_similarity(hyperparameters)
-        per_sub_token += earlier_word_by_word(hyperparameters)
-        one_seed += earlier_seed(hyperparameters)
+        # What is said of the runs that are to compute again is said of the runs: an evaluation is the one of a model that a run trained
+        of_a_run = hyperparameters.get(TRAINED_ON) is None
+        earlier += of_a_run and earlier_similarity(hyperparameters)
+        per_sub_token += of_a_run and earlier_word_by_word(hyperparameters)
+        one_seed += of_a_run and earlier_seed(hyperparameters)
         task = hyperparameters['task']
         if task not in main:
             main[task] = main_metrics([task]).get(task)
