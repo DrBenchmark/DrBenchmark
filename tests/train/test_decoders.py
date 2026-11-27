@@ -4,14 +4,17 @@ The script of a task is started as the command that trains starts it. The small 
 the same token: what a run reads in its answers, and the scores that it computes, are known.
 """
 
+import json
+from pathlib import Path
 import math
 import os
+import shutil
 
 import pytest
 
 import conftest
 import synthetic
-from helpers import ALL_TASKS, RECIPES, Task, close, load_module, read_json, run_command
+from helpers import ALL_TASKS, RECIPES, REPO, Task, close, copy_package, load_module, python_m, read_json, run_command, run_tool
 
 from drbenchmark.model import decoders
 from drbenchmark.model.decoders import prompts
@@ -494,8 +497,11 @@ def test_training_teaches_a_decoder_to_write_answers(method, learning_rate, run_
     assert result["trainer_state"]["global_step"] == 12 and "Training: 12 examples, 4 epochs, 12 steps" in run.log
 
 
-def answers_of_what_was_kept(run, base):
-    """What a model answers for the test set of a run once it is given what the run kept of its training: the small matrices that it trained, or all its weights."""
+def answers_of_what_was_kept(run, base, test=None, trained=True):
+    """What a model answers for the test set of a run once it is given what the run kept of its training: the small matrices that it trained, or all its weights.
+
+    `test` is another test set than the one of the run, which is asked with the prompt and the classes of the run. Without `trained`, the model as it was.
+    """
     from transformers import AutoModelForCausalLM, AutoTokenizer
 
     from drbenchmark.model.decoders import in_context
@@ -503,7 +509,9 @@ def answers_of_what_was_kept(run, base):
     result = run.result
     kept = run.directory / "models" / run.run_files[0].stem
     task = Task(result["hyperparameters"]["task"])
-    if (kept / "adapter_config.json").is_file():
+    if not trained:
+        model = AutoModelForCausalLM.from_pretrained(base)
+    elif (kept / "adapter_config.json").is_file():
         import peft
 
         model = peft.PeftModel.from_pretrained(AutoModelForCausalLM.from_pretrained(base), kept)
@@ -513,7 +521,7 @@ def answers_of_what_was_kept(run, base):
     tokenizer = AutoTokenizer.from_pretrained(kept)
     script = defined(task)
     labels = script.label_names(synthetic.dataset_of(task.recipe, task.subset))
-    test = synthetic.dataset_of(task.recipe, task.subset)["test"]
+    test = synthetic.dataset_of(task.recipe, task.subset)["test"] if test is None else test
     return in_context.answers_of(model, tokenizer, prompts.find(task.config_path), script, test, labels)
 
 
@@ -562,6 +570,376 @@ def test_what_a_decoder_trained_is_kept_and_answers_as_the_run_did(method, learn
     assert (read.model_dir, read.missing, runs.of_a_decoder(read), runs.best_run([read])) == (str(kept), None, True, None)
     with pytest.raises(predictor.PredictError, match="the command that predicts takes the model of a run that fine-tuned an encoder"):
         predictor.load(model_dir=str(kept))
+
+
+# ---------------------------------------------------------------------------------------------
+# The model of a run on the test set of another task: `--test`
+# ---------------------------------------------------------------------------------------------
+
+def started_again(run, model, synthetic_data, *options):
+    """The script of a run that `run_recipe` did, started again in its directory with the same arguments, then the options: what the same command does once the run is computed."""
+    arguments = ["--data_dir", f"{synthetic_data}/", "--output_dir", f"{run.directory / 'models'}/", "--run_dir", f"{run.directory / 'runs'}/",
+                 "--offline", "True", "--seed", "0", "--epochs", "1", *options]
+    return run_command(run.task.command(model) + arguments, cwd=run.directory)
+
+
+def evaluation_of(run):
+    """The file of the one evaluation of the model of a run on the test set of another task."""
+    [written] = [path for path in sorted((run.directory / "runs").glob("*.json")) if path != run.run_files[0]]
+    return written
+
+
+def test_decoder_is_asked_about_another_task_after_the_examples_that_its_run_shows(run_recipe, tiny_decoder, synthetic_data, tmp_path):
+    """`--test` for a run that shows examples: the examples of the other task are asked with the prompt of the run, after its examples, and their answers are read with the classes of its task."""
+    import hashlib
+
+    # A copy of the model, whose weights the test takes away: a run that loads nothing does not miss them
+    tiny_decoder = Path(shutil.copytree(tiny_decoder, tmp_path / "decoder"))
+    options = (*DECODER, "--shots", "2", "--devices", "cpu")
+    run = run_recipe("cas-cls", tiny_decoder, *options, "--test", "essai-cls", "diamed-cls", "pxcorpus-cls", "cas-cls")
+    alone = run_recipe("cas-cls", tiny_decoder, *options)
+    result, [of_the_run] = run.result, run.run_files
+    # The run is the one of its task, under its name: it names the task that its model is tested on, and leaves the other ones
+    assert of_the_run.name == alone.run_files[0].name and result["hyperparameters"]["test"] == ["essai-cls"] and alone.result["hyperparameters"]["test"] is None
+    assert all(result[key] == alone.result[key] for key in ("answers", "shots", "prompt", "metrics", "predictions")) and alone.evaluations == {}
+    said = run.log.splitlines()
+    assert "diamed-cls is not tested with a decoder of cas-cls: the prompt of its run reads `tokens`, and the examples of diamed-cls give `clinical_case` to read." in said
+    assert any(line.startswith("pxcorpus-cls is not tested with a model of cas-cls: the classes of its corpus (") for line in said)
+
+    assert list(run.evaluations) == ["essai-cls"]
+    evaluated, written = run.evaluations["essai-cls"], evaluation_of(run)
+    hyperparameters = evaluated["hyperparameters"]
+    assert (hyperparameters["task"], hyperparameters["dataset"], hyperparameters["subset"]) == ("essai-cls", "DrBenchmark/ESSAI", "cls")
+    assert (hyperparameters["trained_on"], hyperparameters["trained_on_subset"], hyperparameters["test"]) == ("cas-cls", "cls", None)
+    of_the_task = ("task", "dataset", "subset", "trained_on", "trained_on_subset", "test")
+    assert {key: value for key, value in hyperparameters.items() if key not in of_the_task} == {key: value for key, value in result["hyperparameters"].items() if key not in of_the_task}
+    assert written.name.startswith("DrBenchmark-essai-cls-") and evaluated["model_name"] is None and evaluated["sources"]["corpus"]["corpus"] == "essai"
+    # What the model was asked with is what the run asked its own test set with: its prompt, and the examples that it shows
+    assert evaluated["prompt"] == result["prompt"] and evaluated["shots"] == result["shots"] and len(result["shots"]["identifiers"]) == 2
+    # The small decoder writes one token, whatever it reads, as many times as an answer has tokens: no answer names a class
+    script, prompt = defined(Task("cas-cls")), prompts.find(Task("cas-cls").config_path)
+    labels = script.label_names(synthetic.dataset_of("cas", "cls"))
+    test = synthetic.test_set(synthetic_data, "essai", "cls")
+    assert evaluated["answers"] == {"texts": ["A" * decoders.max_new_tokens(script, prompt, example) for example in test], "unread": N_TEST, "too_long": 0}
+    assert evaluated["predictions"] == {
+        "identifiers": list(test["id"]), "real_labels": [defined(Task("essai-cls")).reference(example, labels, test.features) for example in test], "system_predictions": [None] * N_TEST}
+    # The examples are the ones of the other corpus, and not the ones of the run again
+    assert evaluated["predictions"]["identifiers"] != result["predictions"]["identifiers"] == list(synthetic.test_set(synthetic_data, "cas", "cls")["id"])
+    assert evaluated["evaluation"] == {
+        "trained_on": "cas-cls", "run": of_the_run.name, "results_sha256": hashlib.sha256(of_the_run.read_bytes()).hexdigest(), "classes": labels,
+        "classes_that_the_model_does_not_have": [], "classes_that_the_corpus_does_not_have": []}
+    assert evaluated["metrics"]["accuracy"] == 0 and evaluated["hardware"] == result["hardware"] and evaluated["validation"] is None
+    # The scores are the ones that the tools compute again from what the results have
+    from drbenchmark.metrics import stored
+
+    assert close(stored.every_score("essai-cls", *(evaluated["predictions"][name] for name in ("identifiers", "real_labels", "system_predictions")))["accuracy"], 0)
+    shown = [line for line in said if line.startswith(("Test set", "Answers that could not be read", "Results: "))]
+    assert shown == [
+        f"Test set: {N_TEST} examples", f"Answers that could not be read: {N_TEST} of {N_TEST}", f"Results: runs/{of_the_run.name}",
+        f"Test set of essai-cls: {N_TEST} examples, with the model of cas-cls", f"Answers that could not be read: {N_TEST} of {N_TEST}", f"Results: runs/{written.name}"]
+
+    # The run is computed: the same command shows what is written, and computes nothing
+    before, at = read_json(written), written.stat().st_mtime_ns
+    again = started_again(run, tiny_decoder, synthetic_data, *options, "--test", "essai-cls")
+    assert again.returncode == 0 and "This configuration was already computed" in again.stdout and written.stat().st_mtime_ns == at
+    assert f"Test set of essai-cls: {N_TEST} examples, with the model of cas-cls" in again.stdout.splitlines() and "Few-shot: " not in again.stdout
+    # Started again with the tasks that it left, as the command that gives one list to several runs starts it: they are left again, before
+    # anything is loaded. The weights of the model are not there, and the run does not miss them
+    [weights] = tiny_decoder.glob("*.safetensors")
+    weights.rename(tiny_decoder / "taken_away")
+    for _ in range(2):
+        again = started_again(run, tiny_decoder, synthetic_data, *options, "--test", "diamed-cls", "essai-cls", "pxcorpus-cls")
+        assert again.returncode == 0 and written.stat().st_mtime_ns == at and "Traceback" not in again.stderr, again.stdout[-2000:] + again.stderr[-2000:]
+        said = again.stdout.splitlines()
+        assert [line.startswith(("diamed-cls is not tested with a decoder of cas-cls: ", "pxcorpus-cls is not tested with a model of cas-cls: ")) for line in said].count(True) == 2
+        assert f"Test set of essai-cls: {N_TEST} examples, with the model of cas-cls" in said
+    # An evaluation that is missing is to compute, and the model that cannot be loaded is what is wrong
+    written.rename(written.with_suffix(".moved"))
+    again = started_again(run, tiny_decoder, synthetic_data, *options, "--test", "diamed-cls", "essai-cls")
+    assert again.returncode != 0 and not written.exists() and "diamed-cls is not tested with a decoder of cas-cls: " in again.stdout
+    written.with_suffix(".moved").rename(written)
+    (tiny_decoder / "taken_away").rename(weights)
+
+    # An evaluation that is missing is computed by a run that is computed: the model is asked again, after the examples of the run, which are chosen again
+    written.unlink()
+    again = started_again(run, tiny_decoder, synthetic_data, *options, "--test", "essai-cls", "diamed-cls")
+    assert again.returncode == 0 and "This configuration was already computed" in again.stdout, again.stdout[-2000:] + again.stderr[-2000:]
+    assert read_json(written) == before and len(run.run_files) == 1
+    assert "diamed-cls is not tested with a decoder of cas-cls: " in again.stdout
+    # What the run asked with is what it is asked again with, or it is not asked. The examples that the run showed are the ones of its
+    # results, with their answers, and its corpus is the one that it read, by the fingerprint of its examples
+    results, removed = read_json(of_the_run), f"The run is computed again, and tested, once its results are removed: runs/{of_the_run.name}"
+    other_examples = f"The examples that the run showed to its model are not the ones that its training set gives now: the corpus of cas-cls changed since the run. {removed}"
+    another_answer = next(name for name in synthetic.NEGATION_CLASSES if name != results["shots"]["answers"][1])
+    for changed, message in (
+            ({"shots": {**results["shots"], "identifiers": list(reversed(results["shots"]["identifiers"]))}}, other_examples),
+            ({"shots": {**results["shots"], "answers": [results["shots"]["answers"][0], another_answer]}}, other_examples),
+            ({"sources": {**results["sources"], "corpus": {**results["sources"]["corpus"], "fingerprint": "sha256:another"}}},
+             f"The corpus of cas-cls is not the one that the run read: its examples changed since the run. {removed}")):
+        of_the_run.write_text(json.dumps({**results, **changed}))
+        again = started_again(run, tiny_decoder, synthetic_data, *options, "--test", "essai-cls")
+        assert again.returncode == 1 and again.stderr.strip().splitlines()[-1] == message and "Traceback" not in again.stderr, again.stderr[-2000:]
+    assert results["sources"]["corpus"]["fingerprint"].startswith("sha256:")
+    # Results that say nothing of it, as the ones of a corpus without a manifest: the examples are still compared. The run was on a
+    # GPU, in half precision: asked again here, its model is on the CPU, and the results of the evaluation say so
+    elsewhere = {**results["hardware"], "device": "cuda", "gpus": ["A GPU"], "dtype": "float16"}
+    of_the_run.write_text(json.dumps({**results, "hardware": elsewhere, "sources": {**results["sources"], "corpus": {**results["sources"]["corpus"], "fingerprint": None}}}))
+    again = started_again(run, tiny_decoder, synthetic_data, *options, "--test", "essai-cls")
+    assert again.returncode == 0, again.stdout[-2000:] + again.stderr[-2000:]
+    assert read_json(written)["hardware"] == results["hardware"] == {"device": "cpu", "gpus": [], "processes": 1, "strategy": None, "dtype": "float32"}
+    # The examples that the run shows are the ones of its corpus, which has to be there: the run says what saves it
+    written.unlink()
+    (tmp_path / "corpora").mkdir()
+    os.symlink(synthetic_data / "essai", tmp_path / "corpora" / "essai")
+    again = started_again(run, tiny_decoder, tmp_path / "corpora", *options, "--test", "essai-cls")
+    assert again.returncode == 1 and not written.exists() and "Traceback" not in again.stderr
+    assert "python -m drbenchmark.corpus.cli download CAS" in again.stderr
+
+
+def test_decoder_that_is_only_asked_has_nothing_of_its_own_to_test(run_recipe, tiny_decoder):
+    """A `zero_shot` run shows no example and trains nothing: asked about another task, its model is the one of every run."""
+    run = run_recipe("cas-cls", tiny_decoder, *DECODER, "--test", "essai-cls")
+    assert run.returncode == 1 and run.run_files == [] and "Traceback" not in run.log
+    assert run.log.strip().splitlines()[-1] == (
+        "`--test essai-cls`: a `zero_shot` run shows no example to its model and trains nothing. It has nothing of its own to test on another task: a run of this task "
+        "asks the same model. A decoder is tested on another task after the examples that its run shows, `one_shot` and `few_shot`, or once it is trained.")
+    one = run_recipe("cas-cls", tiny_decoder, *DECODER, "--method", "one_shot", "--devices", "cpu", "--test", "essai-cls")
+    assert list(one.evaluations) == ["essai-cls"] and one.evaluations["essai-cls"]["shots"] == one.result["shots"] and len(one.result["shots"]["identifiers"]) == 1
+
+
+def test_closest_examples_of_the_run_are_shown_before_each_example_of_another_task(run_recipe, tiny_decoder, tiny_bert, synthetic_data):
+    """A `semantic` run: before each example of the other task, the examples of the training set of the run that its encoder finds the closest to it."""
+    from types import SimpleNamespace as Arguments
+
+    from datasets import load_from_disk
+
+    from drbenchmark.model.decoders import in_context
+
+    task = Task("cas-cls")
+    options = (*DECODER, "--shots", "2", "--shot_selection", "semantic", "--shot_encoder", str(tiny_bert), "--devices", "cpu")
+    run = run_recipe("cas-cls", tiny_decoder, *options, "--test", "essai-cls")
+    alone = run_recipe("cas-cls", tiny_decoder, *options)
+    result, evaluated = run.result, run.evaluations["essai-cls"]
+    # The examples of the run are the ones of a run that is asked about no other task: the encoder read the two test sets together
+    assert result["shots"] == alone.result["shots"] and run.run_files[0].name == alone.run_files[0].name
+
+    script, encoder = defined(task), result["hyperparameters"]["shot_encoder"]
+    train = load_from_disk(str(synthetic.corpus_dir(synthetic_data, "cas", "cls") / "dataset"))["train"]
+    test = synthetic.test_set(synthetic_data, "essai", "cls")
+    labels = script.label_names(synthetic.dataset_of("cas", "cls"))
+    of_each, described = in_context.shown_to_each(script, prompts.find(task.config_path), train, test, 2, labels, Arguments(shot_encoder=encoder, offline=True, devices="cpu"))
+    assert evaluated["shots"] == {"encoder": described, "identifiers": [[example["identifier"] for example in of_one] for of_one in of_each]}
+    assert len(evaluated["shots"]["identifiers"]) == N_TEST and all(len(of_one) == 2 for of_one in evaluated["shots"]["identifiers"])
+    assert evaluated["prompt"] == result["prompt"] and len(evaluated["answers"]["texts"]) == N_TEST
+
+    # A run that is computed looks for them again
+    written = evaluation_of(run)
+    before = read_json(written)
+    written.unlink()
+    again = started_again(run, tiny_decoder, synthetic_data, *options, "--test", "essai-cls")
+    assert again.returncode == 0 and "This configuration was already computed" in again.stdout, again.stdout[-2000:] + again.stderr[-2000:]
+    assert read_json(written) == before
+    # With the encoder of the run: one that is not the one that the run read would find other examples
+    [of_the_run] = run.run_files
+    results = read_json(of_the_run)
+    assert results["shots"]["encoder"] == {"name": str(tiny_bert), "revision": None}
+    results["shots"]["encoder"]["revision"] = "0a1b2c"
+    of_the_run.write_text(json.dumps(results))
+    again = started_again(run, tiny_decoder, synthetic_data, *options, "--test", "essai-cls")
+    assert again.returncode == 1 and "Traceback" not in again.stderr and again.stderr.strip().splitlines()[-1] == (
+        f"The encoder that chose the examples of the run is not the one that the run read: {tiny_bert} at the revision 0a1b2c for the run, and {tiny_bert} "
+        f"without a revision now. The run is computed again, and tested, once its results are removed: runs/{of_the_run.name}")
+
+
+@pytest.mark.parametrize("method, learning_rate, more", [("lora", "0.02", ()), ("full_finetuning", "0.005", ("--keep_model", "true"))])
+def test_decoder_that_was_trained_is_asked_about_another_task_with_what_it_trained(method, learning_rate, more, run_recipe, drawn_decoder, synthetic_data, tmp_path):
+    """`--test` for a run that trains its model: the examples of the other task are answered by the weights that the run trained, in its run and once it is computed."""
+    options = (*DECODER, "--method", method, "--epochs", "4", "--learning_rate", learning_rate, "--gradient_accumulation_steps", "1", "--devices", "cpu", *more)
+    run = run_recipe("cas-cls", drawn_decoder, *options, "--test", "essai-cls")
+    result, evaluated, written = run.result, run.evaluations["essai-cls"], evaluation_of(run)
+    assert result["hyperparameters"]["test"] == ["essai-cls"] and evaluated["hyperparameters"]["trained_on"] == "cas-cls" and "shots" not in evaluated
+    assert evaluated["prompt"] == result["prompt"] and evaluated["validation"] == result["validation"] and evaluated["model_name"] is None
+    # What was asked is what the run kept of its training, and not the model as it was
+    test = synthetic.test_set(synthetic_data, "essai", "cls")
+    assert evaluated["answers"]["texts"] == answers_of_what_was_kept(run, drawn_decoder, test) != answers_of_what_was_kept(run, drawn_decoder, test, trained=False)
+    assert len(evaluated["answers"]["texts"]) == N_TEST and evaluated["predictions"]["identifiers"] == list(test["id"])
+
+    # A run that is computed asks what it kept: the answers are the ones of its run
+    before = read_json(written)
+    written.unlink()
+    again = started_again(run, drawn_decoder, synthetic_data, *options, "--test", "essai-cls")
+    assert again.returncode == 0 and "This configuration was already computed" in again.stdout and "Fine-tuning" not in again.stdout, again.stdout[-2000:] + again.stderr[-2000:]
+    after = read_json(written)
+    assert after["answers"] == before["answers"] and after["predictions"] == before["predictions"] and after["evaluation"] == before["evaluation"]
+    assert after["hyperparameters"] == before["hyperparameters"] and close(after["metrics"], before["metrics"])
+    # It says what the model was on when it was asked, as the results of the run do
+    assert after["hardware"] == before["hardware"] == result["hardware"] and after["hardware"]["dtype"] == "float32"
+    # What the run kept names the classes that its model learnt to answer: the corpus of the run does not have to be there any more
+    written.unlink()
+    os.symlink(synthetic_data / "essai", tmp_path / "essai")
+    again = started_again(run, drawn_decoder, tmp_path, *options, "--test", "essai-cls")
+    assert again.returncode == 0 and "Traceback" not in again.stderr, again.stdout[-2000:] + again.stderr[-2000:]
+    assert read_json(written)["answers"] == before["answers"] and read_json(written)["evaluation"] == before["evaluation"]
+    # What it kept is not there any more: the run says so, and nothing is asked. A task that it left is left first, and is not one that it cannot be asked about
+    kept = run.directory / "models" / run.run_files[0].stem
+    written.unlink()
+    kept.rename(kept.with_name("moved"))
+    again = started_again(run, drawn_decoder, synthetic_data, *options, "--test", "diamed-cls", "essai-cls")
+    assert again.returncode == 1 and not written.exists() and "diamed-cls is not tested with a decoder of cas-cls: " in again.stdout
+    assert again.stderr.strip().splitlines()[-1] == f"What the run kept of its training is not in models/{kept.name} any more: its model cannot be asked about essai-cls."
+    kept.with_name("moved").rename(kept)
+    # What it kept lost its weights: the run says what the library answers, and does not fail on it
+    [weights] = [path for path in kept.iterdir() if path.name in ("adapter_model.safetensors", "model.safetensors")]
+    weights.rename(kept / "taken_away")
+    again = started_again(run, drawn_decoder, synthetic_data, *options, "--test", "essai-cls")
+    assert again.returncode == 1 and not written.exists() and "Traceback" not in again.stderr, again.stderr[-3000:]
+    assert again.stderr.strip().splitlines()[-1].startswith(f"What the run kept of its training cannot be loaded from models/{kept.name}, and its model cannot be asked about essai-cls: ")
+    (kept / "taken_away").rename(weights)
+    # The classes that the model is asked with are the ones that the run wrote with what it kept: the ones that it learnt to answer
+    description = read_json(kept / "drbenchmark.json")
+    assert description["labels"] == synthetic.NEGATION_CLASSES == before["evaluation"]["classes"]
+    (kept / "drbenchmark.json").write_text(json.dumps({**description, "labels": list(reversed(description["labels"]))}))
+    again = started_again(run, drawn_decoder, synthetic_data, *options, "--test", "essai-cls")
+    assert again.returncode == 0 and read_json(written)["evaluation"]["classes"] == list(reversed(synthetic.NEGATION_CLASSES)), again.stderr[-3000:]
+
+
+def test_decoder_that_thinks_is_given_its_tokens_for_the_examples_of_another_task(run_recipe, tiny_decoder, synthetic_data):
+    """`--thinking`: the model is given the tokens of the run to think with before each answer of the other test set, in the run and once it is computed."""
+    options = (*DECODER, "--method", "one_shot", "--thinking", "8", "--devices", "cpu")
+    run = run_recipe("cas-cls", tiny_decoder, *options, "--test", "essai-cls")
+    result, evaluated, written = run.result, run.evaluations["essai-cls"], evaluation_of(run)
+    assert result["hyperparameters"]["thinking"] == evaluated["hyperparameters"]["thinking"] == 8
+    # What the results of a run that gives tokens to think with have: the thoughts of each answer, and the number of the ones that were ended for the model
+    assert set(evaluated["answers"]) == set(result["answers"]) == {"texts", "unread", "too_long", "thoughts", "thoughts_ended_for_the_model"}
+    assert len(evaluated["answers"]["thoughts"]) == N_TEST and evaluated["answers"]["thoughts_ended_for_the_model"] == result["answers"]["thoughts_ended_for_the_model"]
+    before = read_json(written)
+    written.unlink()
+    again = started_again(run, tiny_decoder, synthetic_data, *options, "--test", "essai-cls")
+    assert again.returncode == 0 and "This configuration was already computed" in again.stdout, again.stdout[-2000:] + again.stderr[-2000:]
+    assert read_json(written) == before
+
+
+def test_decoder_that_kept_nothing_of_its_training_is_tested_by_its_run_alone(run_recipe, tiny_decoder, synthetic_data):
+    """All the weights of a decoder are only kept when it is asked: the run tests the model that it has in memory, and a run that is computed has nothing left to ask."""
+    options = (*DECODER, "--method", "full_finetuning", "--devices", "cpu")
+    run = run_recipe("cas-cls", tiny_decoder, *options, "--test", "essai-cls")
+    assert run.result["model_name"] is None and list(run.evaluations) == ["essai-cls"]
+    assert len(run.evaluations["essai-cls"]["answers"]["texts"]) == N_TEST
+    # The same command again, with a task that the run left, as a list that several runs are given has: the run leaves it again, and what
+    # it did not keep is not what is wrong
+    for _ in range(2):
+        again = started_again(run, tiny_decoder, synthetic_data, *options, "--test", "essai-cls", "diamed-cls")
+        assert again.returncode == 0 and "Traceback" not in again.stderr, again.stdout[-2000:] + again.stderr[-2000:]
+        assert "diamed-cls is not tested with a decoder of cas-cls: " in again.stdout and "Fine-tuning" not in again.stdout
+    # Once the run is computed, an evaluation that is missing cannot be computed: the run says what keeps the weights, for the task that it would be asked about
+    written = evaluation_of(run)
+    written.unlink()
+    again = started_again(run, tiny_decoder, synthetic_data, *options, "--test", "diamed-cls", "essai-cls", "pxcorpus-cls")
+    assert again.returncode == 1 and not written.exists() and "Traceback" not in again.stderr
+    assert again.stderr.strip().splitlines()[-1] == (
+        "The run kept nothing of what it trained, which cannot be asked about essai-cls: `--keep_model true` keeps it. "
+        f"The run is computed again, and tested, once its results are removed: runs/{run.run_files[0].name}")
+
+
+def test_decoder_is_asked_about_the_same_task_in_another_language(run_recipe, tiny_decoder, synthetic_data):
+    """The tasks of one recipe read the same columns and have one file of prompts: a run in French asks about the English and the Italian test sets as about its own."""
+    run = run_recipe("e3c-ner_clinical", tiny_decoder, *DECODER, "--shots", "2", "--devices", "cpu", "--test", "e3c-ner_clinical@en", "e3c-ner_clinical@it", "e3c-ner_temporal@en")
+    assert run.result["hyperparameters"]["test"] == ["e3c-ner_clinical@en", "e3c-ner_clinical@it"] and sorted(run.evaluations) == ["e3c-ner_clinical@en", "e3c-ner_clinical@it"]
+    assert any(line.startswith("e3c-ner_temporal@en is not tested with a model of e3c-ner_clinical: the classes of its corpus (") for line in run.log.splitlines())
+    script, prompt = defined(Task("e3c-ner_clinical")), prompts.find(Task("e3c-ner_clinical").config_path)
+    for name, subset, language in (("e3c-ner_clinical@en", "English_clinical", "en"), ("e3c-ner_clinical@it", "Italian_clinical", "it")):
+        evaluated = run.evaluations[name]
+        test = synthetic.test_set(synthetic_data, "e3c", subset)
+        assert (evaluated["hyperparameters"]["subset"], evaluated["sources"]["corpus"]["language"]) == (subset, language)
+        assert evaluated["shots"] == run.result["shots"] and evaluated["prompt"] == run.result["prompt"]
+        # An answer is as long as its sentence: the sentences of the other language are the ones that were asked
+        assert evaluated["answers"]["texts"] == ["A" * decoders.max_new_tokens(script, prompt, example) for example in test]
+        names = test.features["ner_tags"].feature.names
+        assert evaluated["predictions"]["real_labels"] == [[names[tag] for tag in tags] for tags in test["ner_tags"]]
+
+
+def test_command_tests_the_decoders_that_have_something_of_their_own(tmp_path, synthetic_data, tiny_decoder):
+    """The command that trains gives the tasks of `--test` to the runs of a decoder that show examples, and not to the ones that only ask it: from what the files give to a run too."""
+    repository = tmp_path / "repository"
+    for recipe in ("cas", "essai", "diamed"):
+        for name in ("scripts", "yaml", "prompts"):
+            shutil.copytree(RECIPES / recipe / name, repository / "recipes" / recipe / name, ignore=shutil.ignore_patterns("__pycache__"))
+    copy_package(repository)
+    shutil.copy(REPO / "config.yaml", repository)
+    os.symlink(synthetic_data, repository / "corpora")
+
+    def train(*arguments, architecture=("--architecture", "decoder"), test=("essai-cls",)):
+        return python_m("drbenchmark.train.cli", "--tasks", "cas-cls", "--models", tiny_decoder, *architecture, "--offline", "true", "--devices", "cpu",
+                        "--test", *test, *arguments, repository=repository)
+
+    def evaluations():
+        return {path.name: read_json(path) for path in sorted((repository / "runs" / "essai-cls").glob("*.json"))} if (repository / "runs" / "essai-cls").is_dir() else {}
+
+    # A run that only asks its model: it is computed, and the command says that it is not tested
+    completed = train()
+    assert completed.returncode == 0 and "INFO::1 run(s): 1 computed, 0 already computed, 0 failed" in completed.stderr, completed.stderr[-3000:]
+    assert completed.stderr.count("that only ask their model (`zero_shot`) are not tested on essai-cls.") == 1 and evaluations() == {}
+    # A run that shows examples: its model is tested, and the results of the evaluation are with the runs of the task that is tested
+    completed = train("--shots", "2")
+    assert completed.returncode == 0 and "only ask their model" not in completed.stderr, completed.stderr[-3000:]
+    [(name, evaluated)] = evaluations().items()
+    assert name.startswith("DrBenchmark-essai-cls-") and completed.stdout.count(f"Test set of essai-cls: {N_TEST} examples, with the model of cas-cls") == 1
+    hyperparameters = evaluated["hyperparameters"]
+    assert (hyperparameters["trained_on"], hyperparameters["method"], hyperparameters["shots"], len(evaluated["shots"]["identifiers"])) == ("cas-cls", "few_shot", 2, 2)
+    [of_the_run] = [path for path in (repository / "runs" / "cas-cls").glob("*.json") if read_json(path)["hyperparameters"]["method"] == "few_shot"]
+    assert evaluated["evaluation"]["run"] == f"../cas-cls/{of_the_run.name}" and read_json(of_the_run)["hyperparameters"]["test"] == ["essai-cls"]
+    # The same command again: nothing is computed, and nothing is asked
+    completed = train("--shots", "2")
+    assert completed.returncode == 0 and "INFO::1 run(s): 0 computed, 1 already computed, 0 failed" in completed.stderr and len(evaluations()) == 1
+
+    # One list for the runs of several tasks has a task that is not one for this run, whose examples its prompt does not read: the run
+    # says so and leaves it, each time the command is given, and a job array has no job for it
+    with_another = ("essai-cls", "diamed-cls")
+    for _ in range(2):
+        completed = train("--shots", "2", test=with_another)
+        assert completed.returncode == 0 and "INFO::1 run(s): 0 computed, 1 already computed, 0 failed" in completed.stderr, completed.stderr[-3000:]
+        assert completed.stdout.count("diamed-cls is not tested with a decoder of cas-cls: the prompt of its run reads `tokens`") == 1 and len(evaluations()) == 1
+    (repository / "slurm").mkdir()
+    shutil.copy(REPO / "slurm" / "jean-zay.yaml", repository / "slurm")
+    completed = train("--shots", "2", "--slurm", "jean-zay", test=with_another)
+    assert "INFO::1 run(s): 0 to compute, 1 already computed" in completed.stderr and completed.stderr.strip().splitlines()[-1] == "Every run is computed: there is no job to write."
+    assert completed.stderr.count("the model of this run, which is computed, is not evaluated on diamed-cls: its examples do not give what the prompt of the run reads") == 1
+    # An evaluation that is missing is a job: the run of the job asks its model again
+    [written] = (repository / "runs" / "essai-cls").glob("*.json")
+    written.rename(written.with_suffix(".moved"))
+    completed = train("--shots", "2", "--slurm", "jean-zay", test=with_another)
+    assert completed.returncode == 0 and "INFO::1 run(s): 1 to compute, 0 already computed" in completed.stderr, completed.stderr[-3000:]
+    assert completed.stdout.count("--test essai-cls diamed-cls") == 1
+    written.with_suffix(".moved").rename(written)
+
+    # The method that `config.yaml` gives to the runs of a decoder is the one of this run, which the command line does not say
+    config = (repository / "config.yaml").read_text()
+    (repository / "config.yaml").write_text(config + "\nmethod: one_shot\n")
+    completed = train()
+    assert completed.returncode == 0 and "only ask their model" not in completed.stderr, completed.stderr[-3000:]
+    assert sorted(evaluated["hyperparameters"]["method"] for evaluated in evaluations().values()) == ["few_shot", "one_shot"]
+    # And so is the architecture: a model that the file alone says to be a decoder, and that is only asked, is not given the tasks to test.
+    # Its run is the one that the command computed first, which is not started with what it would refuse
+    (repository / "config.yaml").write_text(config + "\narchitecture: decoder\n")
+    completed = train(architecture=())
+    assert completed.returncode == 0 and "INFO::1 run(s): 0 computed, 1 already computed, 0 failed" in completed.stderr, completed.stderr[-3000:]
+    assert completed.stderr.count("that only ask their model (`zero_shot`) are not tested on essai-cls.") == 1 and len(evaluations()) == 2
+    (repository / "config.yaml").write_text(config)
+
+    # The tools gather the evaluations of a decoder under what its run did with it, and the task that it asked about first
+    completed = run_tool("collect-and-average-scores", repository, cwd=tmp_path)
+    assert completed.returncode == 0, completed.stderr[-3000:]
+    results = read_json(repository / "reports" / "results.json")
+    assert sorted(name.partition(" [")[2] for name in results) == [
+        "few_shot 2, trained on cas-cls]", "few_shot 2]", "one_shot, trained on cas-cls]", "one_shot]", "zero_shot]"]
+    columns = {name.partition(" [")[2]: sorted(tasks) for name, tasks in results.items()}
+    assert columns["few_shot 2, trained on cas-cls]"] == ["essai|cls|1.0"] == columns["one_shot, trained on cas-cls]"] and columns["few_shot 2]"] == ["cas|cls|1.0"]
+    # The command that predicts loads the model of an encoder: it says how a decoder is tested
+    completed = python_m("drbenchmark.predict.cli", "--task", "cas-cls", "--model", tiny_decoder, "--evaluate", "essai-cls", repository=repository, timeout=300)
+    assert completed.returncode == 1 and "Traceback" not in completed.stderr
+    assert completed.stderr.strip().splitlines()[-1] == (
+        f"The runs of cas-cls for {tiny_decoder} are the ones of a decoder, which this command does not load. A decoder is tested on another task by the command that trains, "
+        f"which does not compute again a run that is computed: `python -m drbenchmark.train.cli --tasks cas-cls --models {tiny_decoder} --test essai-cls`, with the options of its runs.")
 
 
 def test_small_matrices_are_not_kept_when_it_is_asked(run_recipe, tiny_decoder):

@@ -106,6 +106,28 @@ python -m drbenchmark.train.cli --tasks all
   - `python -m drbenchmark.model.cli list --fine-tuned` shows them with the models that the encoders kept, under what the run did: `model [lora]`. `remove --fine-tuned` leaves them, as no command chooses among them, and `--all` removes them too; `publish --model-dir <directory>` sends one to the HuggingFace Hub.
   - The command that predicts takes the model of a run that fine-tuned an encoder: it does not answer with a decoder yet, and says where what a run kept is.
 
+## The test set of another task
+
+```bash
+# Five examples of the training set of QUAERO EMEA before each question of its test set, then before each question of QUAERO MEDLINE
+python -m drbenchmark.train.cli --tasks quaero-ner_emea --models mistralai/Mistral-7B-Instruct-v0.3 --architecture decoder --shots 5 --test quaero-ner_medline
+# A model that is trained on the French clinical cases of E3C, then asked about the English and the Italian ones
+python -m drbenchmark.train.cli --tasks e3c-ner_clinical --models mistralai/Mistral-7B-Instruct-v0.3 --architecture decoder --method lora --test e3c-ner_clinical@en e3c-ner_clinical@it
+```
+
+`--test` names tasks whose test set the model of a run is also evaluated on ([train.md](./train.md)). [drbenchmark/model/decoders/elsewhere.py](../drbenchmark/model/decoders/elsewhere.py) does it for a decoder.
+
+- **The model of a run of a decoder is what the run asks with**: its prompt, the names of the classes of its task, the examples of its training set that it shows (`one_shot`, `few_shot`), and the weights that it trained (`full_finetuning`, `lora`, `qlora`, `dora`). The examples of the other task are asked with all of it, as the ones of the run are: the same prompt, which lists the classes of the task of the run, after the same examples, or after the examples of the training set of the run that are the closest to each of them for a `semantic` run.
+- **The answers are read as the ones of the run are**, with the classes of its task, and scored as the predictions of an encoder: by the names of the classes. A class of the other corpus that the task of the run does not have is never answered, and counts as an error; a task whose corpus shares no class with it is said and left.
+- **The other task gives the columns that the prompt reads**: a prompt that reads `tokens` asks about the examples of a task that gives `tokens` to read. A task that gives other columns is not one for this run, which says so and leaves it: the tasks of one recipe, and the same task in another language, read the same ones.
+- **A `zero_shot` run has nothing of its own**: it shows no example and trains nothing, and its model, asked about another task, is the one of every run. The command does not give it tasks to test, and says so.
+- **The results of an evaluation** are written as the ones of a run of a decoder, with the runs of the task that is tested: the prompt, every answer as the model wrote it, the examples that it was shown, and `trained_on`, the task of the run. The tools gather them in a column that names both: `model [few_shot 5, trained on quaero-ner_emea]`, `model [lora, trained on e3c-ner_clinical]`.
+- **A run that is computed is not computed again**: it asks its model again. A run that showed examples chooses them again, in the same way. A run that trained its model asks what it kept of its training: the small matrices of `lora`, `qlora` and `dora`, or all the weights of `full_finetuning` when `--keep_model true` was given, with the classes that it wrote there. A run that kept nothing of it is only tested by the run that computes it.
+- **What is asked again is what the run asked with**, or the run says what changed and stops: the corpus that gives its examples is the one that it read, by the fingerprint of its examples; the examples that it shows and their answers are the ones of its results, as the encoder that chose them for a `semantic` run; and the model of the HuggingFace Hub is at the revision that the run read. The results of such an evaluation say what the model was on when it was asked, which may not be what the run was computed on: a GPU loads the weights in the precision of their files, and a CPU in single precision.
+- **A task that a run left is left again, at once**: the same command, given again, starts each computed run with the tasks that it left, as the ones of a list that serves the runs of several tasks. What the run reads a test set with is known without its model, its task and the names of its classes: nothing is loaded for such a task, and a job array has no job for it.
+- **What is wrong with a task stops the run before it asks anything**: a corpus that is not saved, or a task of another kind. The run writes its evaluations before its own results, so that a run whose results are there is tested: answers that fail for another task lose the ones of the run, which is then computed again.
+- **The command that predicts does not load a decoder**: `--evaluate` with the name of a task says to test the runs of a decoder with the command that trains.
+
 ## The prompts of a task
 
 The prompts of a task are in a file of its recipe, `recipes/<recipe>/prompts/<task>.yaml`: the name of the YAML file of the task, in the directory `prompts/`. The file gives each prompt a name:

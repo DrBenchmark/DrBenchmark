@@ -50,6 +50,7 @@ from ..metrics import as_text as scores_as_text
 from . import evaluation
 from .files import FORMATS, read_examples, references_of, write_predictions
 from .predictor import PredictError, chosen_run, list_runs, load, what_is_loaded
+from ..train.runs import of_a_decoder, read_runs
 from ..task.registry import about_languages, is_task
 
 
@@ -199,6 +200,13 @@ def evaluate_on_tasks(args):
         raise PredictError(str(error))
     if not names:
         raise PredictError(f"{args.task} is the task of the model: its test set is the one that its runs are evaluated on. --list shows their scores.")
+    of_the_model = read_runs(args.task, args.model)
+    if of_the_model and all(of_a_decoder(run) for run in of_the_model):
+        # What a decoder is tested with is what its run asks with: the command that trains has it, and computes nothing again
+        raise PredictError(
+            f"The runs of {args.task} for {args.model} are the ones of a decoder, which this command does not load. A decoder is tested on another task by the "
+            f"command that trains, which does not compute again a run that is computed: `python -m drbenchmark.train.cli --tasks {args.task} --models {args.model} "
+            f"--test {' '.join(names)}`, with the options of its runs.")
     run, runs = chosen_run(args.task, args.model, args.seed)
     runs = [run] if args.seed is not None else sorted(runs, key=lambda run: run.seed)
     for run in runs:

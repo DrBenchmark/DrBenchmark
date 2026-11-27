@@ -480,3 +480,10 @@ def test_name_of_a_model_alone_is_the_one_of_its_runs_of_the_task():
     assert tool.chosen(["some/model"], {"some/model [trained on cas-pos]": [2]}, "essai-pos") == ["some/model [trained on cas-pos]"]
     with pytest.raises(tool.IntervalError, match="^No run of essai-pos for some/model \\[trained on cas-cls\\]"):
         tool.chosen(["some/model [trained on cas-cls]"], gathered, "essai-pos")
+    # The runs of a decoder that did one thing with it, and its evaluations after the runs of another task: its name alone gives its runs of the task
+    of_a_decoder = {"writer/model [few_shot 5]": [1], "writer/model [few_shot 5, trained on cas-cls]": [2], "writer/model [lora, trained on cas-cls]": [3]}
+    assert tool.chosen(["writer/model"], of_a_decoder, "essai-cls") == ["writer/model [few_shot 5]"]
+    assert tool.chosen(["writer/model", "writer/model [few_shot 5, trained on cas-cls]"], of_a_decoder, "essai-cls") == ["writer/model [few_shot 5]", "writer/model [few_shot 5, trained on cas-cls]"]
+    # Its evaluations alone, when there are several: one is to name whole
+    with pytest.raises(tool.IntervalError, match="^The runs of writer/model for essai-cls did several things with it: name one of them"):
+        tool.chosen(["writer/model"], {name: runs for name, runs in of_a_decoder.items() if "trained on" in name}, "essai-cls")

@@ -1014,3 +1014,18 @@ def test_columns_of_a_model_do_not_have_its_evaluations_unless_they_are_named():
     assert table.columns_of(data, ["writer/model", "nothing/there"]) == (["writer/model [zero_shot]", "writer/model [lora]"], ["nothing/there"])
     assert table.columns_of(data, ["writer/model [lora, trained on cas-cls]"]) == (["writer/model [lora, trained on cas-cls]"], [])
     assert [name for name in data if collect.of_an_evaluation(name)] == ["some/model [trained on cas-pos]", "writer/model [lora, trained on cas-cls]"]
+
+
+def test_evaluations_of_a_decoder_are_named_with_what_its_run_did_and_with_the_task_of_its_run():
+    """The column of the evaluations of a decoder: what the runs of its other columns did with it, then the task that the run asked about first."""
+    from drbenchmark.tools.scores import collect_and_average_scores as collect
+
+    named = collect.name_of_the_runs
+    assert named({"architecture": "decoder", "method": "lora", "trained_on": "cas-cls"}, "writer/model") == "writer/model [lora, trained on cas-cls]"
+    few = {"architecture": "decoder", "method": "few_shot", "shots": 5, "shot_selection": "semantic", "prompt": "short", "trained_on": "e3c-ner_clinical"}
+    assert named(few, "writer/model") == "writer/model [few_shot 5, semantic, prompt short, trained on e3c-ner_clinical]"
+    assert named({**few, "trained_on": None}, "writer/model") == "writer/model [few_shot 5, semantic, prompt short]"
+    assert named({"architecture": "decoder", "method": "one_shot", "shots": 1}, "writer/model") == "writer/model [one_shot]"
+    # An encoder is fine-tuned in one way: its evaluations name the task of its run alone
+    assert named({"architecture": "encoder", "trained_on": "cas-pos"}, "some/model") == named({"trained_on": "cas-pos"}, "some/model") == "some/model [trained on cas-pos]"
+    assert collect.of_an_evaluation("writer/model [few_shot 5, trained on cas-cls]") and not collect.of_an_evaluation("writer/model [few_shot 5]")

@@ -194,6 +194,17 @@ def closest_examples(task, train, test, number, args):
     that has it: the closest examples of an example are examples whose texts differ. The run stops
     when the training set does not have this number of them.
     """
+    found, described = closest_examples_of_each(task, train, [test], number, args)
+    return found[0], described
+
+
+def closest_examples_of_each(task, train, tests, number, args):
+    """`closest_examples` for several test sets: the examples of the training set that are shown before each example of each of them, and what describes the encoder.
+
+    The encoder is loaded once and reads the training set once, then each test set by itself:
+    what it finds for the examples of a test set does not depend on the other ones. A run that is
+    also asked about the test set of other tasks shows its own test set what it shows it without them.
+    """
     import torch
 
     texts = [text_of(task, example) for example in train]
@@ -206,10 +217,12 @@ def closest_examples(task, train, test, number, args):
     tokenizer, encoder, described = load(args)
     device = encoder.device
     known = vectors_of([texts[index] for index in different], tokenizer, encoder)
-    asked = vectors_of([text_of(task, example) for example in test], tokenizer, encoder)
-    del encoder
-    found = [[different[position] for position in of_an_example] for of_an_example in closest(asked, known, number, device)]
-    del known, asked
+    found = []
+    for test in tests:
+        asked = vectors_of([text_of(task, example) for example in test], tokenizer, encoder)
+        found.append([[different[position] for position in of_an_example] for of_an_example in closest(asked, known, number, device)])
+        del asked
+    del encoder, known
     if device.type == "cuda":
         torch.cuda.empty_cache()
     elif device.type == "mps":

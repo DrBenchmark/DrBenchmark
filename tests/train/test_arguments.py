@@ -2215,12 +2215,17 @@ def test_run_is_given_the_tasks_that_its_model_is_tested_on(parse, models_file, 
          "`test`: clister-regr, frenchmedmcqa-mcqa are not tasks of the kind of cas-pos. The model of a run is evaluated on the test set of a task of its kind."),
         # One class and several labels are two kinds: the name of a task of the benchmark says which
         ("cas-cls", ("--test", "morfitt-cls"), MODEL, "`test`: morfitt-cls is not a task of the kind of cas-cls. The model of a run is evaluated on the test set of a task of its kind."),
-        ("frenchmedmcqa-mcqa", ("--test", "mediqal-mcqa_mcqm", "frenchmedmcqa-mcqa"), "Writer",
-         "`--test mediqal-mcqa_mcqm`: writer/model is a decoder, and the model that is evaluated on the test set of another task is the one of a run that fine-tunes an encoder."),
+        # A decoder that is only asked has nothing of its own to test: neither examples that it shows, nor weights that it trained
+        ("frenchmedmcqa-mcqa", ("--test", "mediqal-mcqa_mcqm", "frenchmedmcqa-mcqa"), "Writer", "`--test mediqal-mcqa_mcqm`: a `zero_shot` run shows no example to its model and trains nothing. It has nothing of its own to test on another task: a run of this task asks the same model. A decoder is tested on another task after the examples that its run shows, `one_shot` and `few_shot`, or once it is trained."),
+        ("frenchmedmcqa-mcqa", ("--test", "mediqal-mcqa_mcqm", "--shots", "0"), "Writer", "`--test mediqal-mcqa_mcqm`: a `zero_shot` run shows no example to its model and trains nothing. It has nothing of its own to test on another task: a run of this task asks the same model. A decoder is tested on another task after the examples that its run shows, `one_shot` and `few_shot`, or once it is trained."),
     ):
         with pytest.raises(script_arguments.Refused) as refused:
             origins_of(task, "--seed", "1", *options, model=model)
         assert str(refused.value) == said, options
+    # A decoder is tested with what its run asks with: the examples that it shows, or what it trained
+    for options in (("--shots", "1"), ("--shots", "3"), ("--method", "few_shot"), ("--method", "lora"), ("--method", "dora"), ("--method", "full_finetuning")):
+        args, origins = origins_of("frenchmedmcqa-mcqa", "--seed", "1", "--test", "mediqal-mcqa_mcqm", "frenchmedmcqa-mcqa", *options, model="Writer")
+        assert (args["architecture"], args["test"], origins["test"]) == ("decoder", ["mediqal-mcqa_mcqm"], "command line"), options
     # Tasks of one kind whatever their corpus: the labels of words, a score, questions
     assert origins_of("deft2021-cls", "--seed", "1", "--test", "morfitt-cls")[0]["test"] == ["morfitt-cls"]
     assert origins_of("clister-regr", "--seed", "1", "--test", "deft2020-regr")[0]["test"] == ["deft2020-regr"]
@@ -2235,7 +2240,11 @@ def test_run_is_given_the_tasks_that_its_model_is_tested_on(parse, models_file, 
     args, origins = origins_of("clister-regr", "--seed", "1")
     assert args["test"] is None and "test" not in origins
     args, origins = origins_of("cas-cls", "--seed", "1", model="Writer")
-    assert args["test"] is None and "test" not in origins
+    assert args["test"] is None and "test" not in origins and args["method"] == "zero_shot"
+    # The run of a decoder that shows examples, or that trains it, takes them as the run of an encoder does
+    args, origins = origins_of("cas-cls", "--seed", "1", "--shots", "2", model="Writer")
+    assert (args["test"], origins["test"]) == (["essai-cls"], str(config))
+    assert origins_of("cas-cls", "--seed", "1", "--method", "lora", model="Writer")[0]["test"] == ["essai-cls"]
     config.write_text("offline: True\nmax_position_embeddings: 512\ntest: essai-pos\n")
     assert origins_of("cas-pos", "--seed", "1")[0]["test"] == ["essai-pos"]
     # The command line takes its place, and a name that is not one of a task is refused wherever it is

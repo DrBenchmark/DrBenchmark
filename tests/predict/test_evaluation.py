@@ -8,6 +8,8 @@ model and test it on another task are in tests/train/test_tested_elsewhere.py.
 import hashlib
 import json
 import os
+import subprocess
+import sys
 import types
 
 import pytest
@@ -17,6 +19,7 @@ from drbenchmark.task import registry
 from drbenchmark.train import run as runs
 
 import synthetic
+from helpers import REPO
 
 # What the results of a run of `cas-pos` have among their hyper-parameters
 HYPERPARAMETERS = {
@@ -125,6 +128,28 @@ def test_test_set_that_a_model_cannot_be_evaluated_on(synthetic_data, tmp_path):
     assert issubclass(evaluation.NothingInCommon, evaluation.NotTested)
     with pytest.raises(evaluation.NothingInCommon, match="have no name in common"):
         evaluation.test_set("deft2021-cls", registry.load("morfitt-cls"), ["microbiology", "etiology", "virology", "physiology"], "morfitt-cls", data)
+    # The prompt of a decoder reads columns of an example: a task that gives other ones to read is not one for its run
+    of_cas = registry.load("cas-cls")
+    with pytest.raises(evaluation.OtherColumns) as other:
+        evaluation.test_set("diamed-cls", of_cas, synthetic.NEGATION_CLASSES, "cas-cls", data, columns=of_cas.inputs)
+    assert str(other.value) == ("diamed-cls is not tested with a decoder of cas-cls: the prompt of its run reads `tokens`, and the examples of diamed-cls give "
+                                "`clinical_case` to read.")
+    assert all(issubclass(left, evaluation.Unsuited) for left in (evaluation.OtherColumns, evaluation.NothingInCommon)) and issubclass(evaluation.Unsuited, evaluation.NotTested)
+    assert not issubclass(evaluation.OtherColumns, evaluation.NothingInCommon) and not issubclass(evaluation.NotTested, evaluation.Unsuited)
+    # The same columns, with what they have: a text is not the words of a sentence. The model of an encoder asks for none
+    assert evaluation.test_set("essai-cls", of_cas, synthetic.NEGATION_CLASSES, "cas-cls", data, columns=dict(of_cas.inputs)).name == "essai-cls"
+    assert list(of_cas.inputs.items()) == [("tokens", "words")]
+    with pytest.raises(evaluation.OtherColumns, match="the prompt of its run reads `tokens`, and the examples of essai-cls give `tokens` to read"):
+        evaluation.test_set("essai-cls", of_cas, synthetic.NEGATION_CLASSES, "cas-cls", data, columns={"tokens": "text"})
+    with pytest.raises(evaluation.OtherColumns, match="reads `tokens`, `text`, and the examples of essai-cls give `tokens` to read"):
+        evaluation.test_set("essai-cls", of_cas, synthetic.NEGATION_CLASSES, "cas-cls", data, columns={"tokens": "words", "text": "text"})
+    with pytest.raises(evaluation.OtherColumns, match="reads nothing, and"):
+        evaluation.test_set("essai-cls", of_cas, synthetic.NEGATION_CLASSES, "cas-cls", data, columns={})
+    assert evaluation.test_set("diamed-cls", of_cas, ["A00-B99  Certain infectious and parasitic diseases", "other"], "cas-cls", data).name == "diamed-cls"
+    # Another kind of task is what is wrong first
+    with pytest.raises(evaluation.NotTested, match="its task is token classification, and the one of the model is classification") as refused:
+        evaluation.test_set("cas-pos", of_cas, synthetic.NEGATION_CLASSES, "cas-cls", data, columns=of_cas.inputs)
+    assert type(refused.value) is evaluation.NotTested
     # One name in common is enough, and a task that has no class has nothing to share
     assert evaluation.test_set("essai-ner_neg", registry.load("cas-ner_neg"), ["O", "I_scope_neg", "other"], "cas-ner_neg", data).of_the_corpus == WITH_CUES
     assert evaluation.in_common(WITH_CUES, NEGATION) == {"B_scope_neg", "I_scope_neg"} and evaluation.in_common(["O", "B-A"], ["O", "B-B"]) == set()
@@ -184,9 +209,11 @@ def test_classes_of_a_model_are_the_ones_of_another_corpus_by_their_names(synthe
     loaded = fixed(registry.load("cas-cls"), labels, "neutral", tokenizer)
     read = evaluation.test_set("essai-cls", loaded.task, labels, "cas-cls", f"{synthetic_data}/")
     evaluated = evaluation.evaluate(loaded, read)
-    # The examples 18 to 23 of the corpus: their classes by their names, as the run of a decoder writes them
+    # The examples 18 to 23 of the corpus: their classes by their names, as the run of a decoder writes them. Their identifiers are the
+    # ones of ESSAI, the numbers of its sentences, which are not the ones of the test set of CAS
     assert evaluated.references == ["neutral", "speculation", "negation_speculation", "negation", "neutral", "speculation"]
-    assert evaluated.predictions == ["neutral"] * TEST_SET and evaluated.identifiers == [str(number) for number in range(18, 24)]
+    assert evaluated.predictions == ["neutral"] * TEST_SET and evaluated.identifiers == [str(number) for number in range(22, 28)]
+    assert evaluated.identifiers == list(synthetic.dataset_of("essai", "cls")["test"]["id"]) != list(synthetic.dataset_of("cas", "cls")["test"]["id"])
     assert evaluated.metrics["accuracy"] == pytest.approx(2 / 6) and (evaluated.task, evaluated.classes, evaluated.unknown, evaluated.elsewhere) == ("essai-cls", labels, [], [])
     assert evaluated.corpus == read.corpus and len(loaded.model.read) == TEST_SET and not loaded.model.training
     # A model that a run is still training predicts as a model that is not, and goes back to its training
@@ -359,6 +386,8 @@ def test_task_whose_corpus_has_no_class_of_the_model_is_left_by_a_run_that_is_gi
     done = evaluation.of_a_run(str(path), ["quaero-ner_emea", "essai-ner_neg"], load, f"{synthetic_data}/", write_line=said.append, lenient=True)
     assert list(done) == ["essai-ner_neg"] and said[0].startswith("quaero-ner_emea is not tested with a model of cas-ner_neg: the classes of its corpus (O, B-ANAT, ")
     assert said[0].endswith(" have no name in common.") and said[2] == f"Test set of essai-ner_neg: {TEST_SET} examples, with the model of cas-ner_neg"
+    # The model of an encoder predicts for every example: nothing is said of answers that could not be read, which are the ones of a decoder
+    assert not any("could not be read" in line for line in said) and said[-1].startswith("Results: ")
     assert evaluation.missing(str(path), ["quaero-ner_emea", "essai-ner_neg"]) == ["quaero-ner_emea"]
     with pytest.raises(evaluation.NothingInCommon, match="^quaero-ner_emea is not tested with a model of cas-ner_neg: "):
         evaluation.of_a_run(str(path), ["quaero-ner_emea", "essai-ner_neg"], load, f"{synthetic_data}/", write_line=said.append)
@@ -367,6 +396,107 @@ def test_task_whose_corpus_has_no_class_of_the_model_is_left_by_a_run_that_is_gi
         evaluation.of_a_run(str(path), ["quaero-ner_emea"], load, f"{tmp_path}/", write_line=said.append, lenient=True)
     with pytest.raises(evaluation.NotTested, match="cas-cls is not tested with a model of cas-ner_neg: its task is classification"):
         evaluation.of_a_run(str(path), ["cas-cls"], load, f"{synthetic_data}/", write_line=said.append, lenient=True)
+
+
+class Asked:
+    """What stands for the model of a decoder of CAS: its first answer is read, and the other ones are not. `more` is what its results have besides."""
+    labels = synthetic.NEGATION_CLASSES
+
+    def __init__(self, **more):
+        self.task, self.asked, self.more = registry.load("cas-cls"), [], more
+        self.columns = dict(self.task.inputs)
+
+    def answered(self, read):
+        self.asked.append((read.name, len(read.examples)))
+        unread = len(read.examples) - 1
+        return ["neutral"] + [None] * unread, {
+            **self.more, "answers": {"texts": ["neutral"] + ["?"] * unread, "unread": unread, "too_long": 0}, "prompt": {"name": "default"}, "shots": {"identifiers": ["3", "8"]}}
+
+
+def test_model_of_a_decoder_is_what_its_run_asks_with(synthetic_data, tmp_path):
+    """What evaluates asks the model of a decoder for its predictions, with what its results have besides, and leaves the tasks whose examples its prompt cannot read."""
+    path, said = run_results(tmp_path, "cas-cls", architecture="decoder", method="few_shot", shots=2), []
+    loaded = Asked()
+    done = evaluation.of_a_run(str(path), ["diamed-cls", "essai-cls", "pxcorpus-cls"], lambda: loaded, f"{synthetic_data}/", write_line=said.append, lenient=True)
+    # The task whose examples the prompt does not read, and the one whose corpus has no class of the run, are said and left
+    assert list(done) == ["essai-cls"] and loaded.asked == [("essai-cls", TEST_SET)]
+    assert said[0] == "diamed-cls is not tested with a decoder of cas-cls: the prompt of its run reads `tokens`, and the examples of diamed-cls give `clinical_case` to read."
+    assert said[-1].startswith("pxcorpus-cls is not tested with a model of cas-cls: the classes of its corpus (") and said[-1].endswith(" have no name in common.")
+    # The results of the evaluation: the ones of an encoder, with the answers of the model, its prompt and the examples that it was shown
+    written = json.loads(open(done["essai-cls"], encoding="utf-8").read())
+    assert written["answers"] == {"texts": ["neutral"] + ["?"] * (TEST_SET - 1), "unread": TEST_SET - 1, "too_long": 0}
+    assert (written["prompt"], written["shots"]) == ({"name": "default"}, {"identifiers": ["3", "8"]})
+    assert written["predictions"]["system_predictions"] == ["neutral"] + [None] * (TEST_SET - 1) and len(written["predictions"]["real_labels"]) == TEST_SET
+    assert list(written)[-3:] == ["answers", "prompt", "shots"] and written["model_name"] is None
+    hyperparameters = written["hyperparameters"]
+    assert (hyperparameters["task"], hyperparameters["trained_on"], hyperparameters["method"], hyperparameters["shots"]) == ("essai-cls", "cas-cls", "few_shot", 2)
+    assert written["evaluation"]["classes"] == synthetic.NEGATION_CLASSES and written["evaluation"]["results_sha256"] == digest_of(path)
+    # What is shown: the scores, then the answers that could not be read, as a run says them of its own test set
+    shown = said[1:-1]
+    assert shown[1] == f"Test set of essai-cls: {TEST_SET} examples, with the model of cas-cls" and shown[-1].startswith("Results: ")
+    assert shown[-2] == f"Answers that could not be read: {TEST_SET - 1} of {TEST_SET}"
+    # An evaluation that is written is shown again, and its model is not asked again
+    again = []
+    evaluation.of_a_run(str(path), ["essai-cls"], lambda: 1 / 0, f"{synthetic_data}/", write_line=again.append, lenient=True)
+    assert again == shown
+    # Asked for this task alone, a task that the prompt does not read is what is wrong
+    with pytest.raises(evaluation.OtherColumns, match="^diamed-cls is not tested with a decoder of cas-cls: "):
+        evaluation.of_a_run(str(path), ["diamed-cls"], lambda: loaded, f"{synthetic_data}/", write_line=said.append)
+    # The results say what the run was computed on: a run that is asked again says what it is on now, in the place of it
+    assert written["hardware"] == {"device": "cpu"} and "hardware" not in loaded.answered(evaluation.test_set("essai-cls", loaded.task, loaded.labels, "cas-cls", f"{synthetic_data}/"))[1]
+    os.remove(done["essai-cls"])
+    done = evaluation.of_a_run(str(path), ["essai-cls"], lambda: Asked(hardware={"device": "mps", "dtype": "float16"}), f"{synthetic_data}/", write_line=[].append)
+    again = json.loads(open(done["essai-cls"], encoding="utf-8").read())
+    assert again["hardware"] == {"device": "mps", "dtype": "float16"} and list(again) == list(written)
+    assert {name: value for name, value in again.items() if name not in ("hardware", "environment")} == {name: value for name, value in written.items() if name not in ("hardware", "environment")}
+
+
+def test_task_that_is_not_one_for_a_model_is_left_before_the_model_is_loaded(synthetic_data, tmp_path):
+    """A run that knows what it reads a test set with says and leaves a task that is not one for it without its model: the model is only loaded for a task that it is evaluated on."""
+    path, data, said, read, loads = run_results(tmp_path, "cas-cls", architecture="decoder", method="few_shot", shots=2), f"{synthetic_data}/", [], [], []
+    task = registry.load("cas-cls")
+    reader = evaluation.Reader(task, synthetic.NEGATION_CLASSES, dict(task.inputs))
+    left = ["diamed-cls is not tested with a decoder of cas-cls: the prompt of its run reads `tokens`, and the examples of diamed-cls give `clinical_case` to read."]
+
+    def reads():
+        read.append(1)
+        return reader
+
+    def load():
+        loads.append(len(said))
+        return Asked()
+
+    # A computed run is started again with the tasks that it left, as often as its command is: nothing is loaded, each time
+    for _ in range(2):
+        assert evaluation.of_a_run(str(path), ["diamed-cls", "pxcorpus-cls"], load, data, write_line=said.append, lenient=True, reads=reads) == {}
+    assert loads == [] and read == [1, 1] and said[0::2] == left * 2 and all(line.startswith("pxcorpus-cls is not tested with a model of cas-cls: the classes of its corpus (") for line in said[1::2])
+    assert evaluation.missing(str(path), ["diamed-cls", "pxcorpus-cls"]) == ["diamed-cls", "pxcorpus-cls"]
+    # The model is loaded once, for the first task that it is evaluated on: after the task that was left before it
+    said.clear()
+    done = evaluation.of_a_run(str(path), ["diamed-cls", "essai-cls", "pxcorpus-cls"], load, data, write_line=said.append, lenient=True, reads=reads)
+    assert list(done) == ["essai-cls"] and loads == [1] and read == [1, 1, 1] and said[:1] == left
+    # Once it is written, nothing is read: neither what the run reads with, nor its model
+    assert evaluation.of_a_run(str(path), ["essai-cls"], lambda: 1 / 0, data, write_line=[].append, reads=lambda: 1 / 0) == done
+    # Asked for one task, a task that is not one for the model is what is wrong, and is said before the model is loaded
+    with pytest.raises(evaluation.OtherColumns, match="^diamed-cls is not tested with a decoder of cas-cls: "):
+        evaluation.of_a_run(str(path), ["diamed-cls"], lambda: 1 / 0, data, write_line=[].append, reads=reads)
+    # What is wrong with a task is an error before the model is loaded too: a corpus that is not saved
+    with pytest.raises(evaluation.NotTested, match="python -m drbenchmark.corpus.cli download"):
+        evaluation.of_a_run(str(path), ["quaero-ner_emea", "diamed-cls"], lambda: 1 / 0, f"{tmp_path}/", write_line=[].append, lenient=True, reads=lambda: evaluation.Reader(registry.load("cas-ner_neg"), NEGATION))
+
+    # The tasks that are ones for what reads their test set, among the ones of a list: what a message names
+    assert evaluation.suited(["diamed-cls", "essai-cls", "pxcorpus-cls", "essai-cls"], reader, "cas-cls", data) == ["essai-cls", "essai-cls"]
+    assert evaluation.suited(["quaero-ner_emea", "essai-ner_neg", "cas-ner_spec"], evaluation.Reader(registry.load("cas-ner_neg"), NEGATION), "cas-ner_neg", data) == ["essai-ner_neg"]
+    with pytest.raises(evaluation.NotTested, match="python -m drbenchmark.corpus.cli download"):
+        evaluation.suited(["essai-cls"], reader, "cas-cls", f"{tmp_path}/")
+    # The two similarity tasks have no class, and give other columns to read: one is not a task for a decoder of the other, and is one for an encoder
+    similarity = registry.load("clister-regr")
+    assert evaluation.suited(["deft2020-regr"], evaluation.Reader(similarity, None, dict(similarity.inputs)), "clister-regr", data) == []
+    assert evaluation.suited(["deft2020-regr"], evaluation.Reader(similarity, None), "clister-regr", data) == ["deft2020-regr"]
+    # An encoder reads what the script of the task that is tested gives it: the columns of a decoder are not looked at for it
+    assert evaluation.Reader(task, synthetic.NEGATION_CLASSES).columns is None
+    with pytest.raises(evaluation.NothingInCommon, match="^diamed-cls is not tested with a model of cas-cls: the classes of its corpus"):
+        evaluation.of_a_run(str(path), ["diamed-cls"], lambda: 1 / 0, data, write_line=[].append, reads=lambda: evaluation.Reader(task, synthetic.NEGATION_CLASSES))
 
 
 def test_task_that_a_computed_run_is_surely_not_tested_on_is_known_without_its_model(synthetic_data, tmp_path):
@@ -394,9 +524,80 @@ def test_task_that_a_computed_run_is_surely_not_tested_on_is_known_without_its_m
     assert evaluation.never_tested(str(path), "quaero-ner_emea", data) is None
     # A run that kept no model
     results = json.loads(path.read_text())
+    kept_as = results["model_name"]
     results["model_name"] = None
     path.write_text(json.dumps(results))
     assert evaluation.never_tested(str(path), "essai-ner_neg", data) == "its run kept no model"
+
+    # The run of a decoder that trained nothing kept nothing, and needs nothing: its model is asked again, after the examples that the run shows.
+    # The classes that it asks with are the ones of its corpus, as its manifest lists them
+    def of_a_decoder(method, kept=None):
+        results["hyperparameters"].update(architecture="decoder", method=method)
+        results["model_name"] = kept
+        path.write_text(json.dumps(results))
+
+    for method in ("one_shot", "few_shot", "zero_shot"):
+        of_a_decoder(method)
+        assert evaluation.never_tested(str(path), "essai-ner_neg", data) is None
+        assert evaluation.never_tested(str(path), "quaero-ner_emea", data) == "the classes of its corpus and the ones of the model have no name in common"
+        assert evaluation.never_tested(str(path), "cas-ner_spec", data) == "the classes of its corpus and the ones of the model have no name in common"
+        # What is not known is not said: the corpus of the run, or the one of the task, is not saved there
+        assert evaluation.never_tested(str(path), "quaero-ner_emea", f"{tmp_path}/") is None
+    # The one of a decoder that was trained asks with what it kept of its training, which names the classes of its task
+    for method in ("lora", "full_finetuning"):
+        of_a_decoder(method)
+        assert evaluation.never_tested(str(path), "essai-ner_neg", data) == "its run kept nothing of what it trained"
+    of_a_decoder("lora", kept_as)
+    assert evaluation.never_tested(str(path), "essai-ner_neg", data) == "what its run kept of its training is not there"
+    (kept / "drbenchmark.json").write_text(json.dumps({"labels": NEGATION, "kept": "adapter"}))
+    assert evaluation.never_tested(str(path), "essai-ner_neg", data) is None
+    assert evaluation.never_tested(str(path), "quaero-ner_emea", data) == "the classes of its corpus and the ones of the model have no name in common"
+    (kept / "drbenchmark.json").write_text(json.dumps({"labels": None}))
+    assert evaluation.never_tested(str(path), "quaero-ner_emea", data) is None
+    # What an encoder kept is not read for a decoder: the configuration of its model names no class of the task
+    assert json.loads((kept / "config.json").read_text()) == {"hidden_size": 32}
+
+
+def test_task_whose_examples_the_prompt_of_a_decoder_does_not_read_is_known_from_its_script(synthetic_data, tmp_path):
+    """The run of a decoder asks with its prompt, which reads columns: the scripts of two tasks say whether they give the same ones, without the libraries that train."""
+    path, data = run_results(tmp_path, "cas-cls", architecture="decoder", method="few_shot", shots=2), f"{synthetic_data}/"
+    other_columns = "its examples do not give what the prompt of the run reads"
+    assert evaluation.never_tested(str(path), "diamed-cls", data) == other_columns and evaluation.never_tested(str(path), "essai-cls", data) is None
+    # The corpus of PxCorpus gives the same column to read, and has no class of CAS
+    assert evaluation.never_tested(str(path), "pxcorpus-cls", data) == "the classes of its corpus and the ones of the model have no name in common"
+    # The run of a decoder that was trained: the columns are told first, before what it kept is looked for
+    results = json.loads(path.read_text())
+    results["hyperparameters"]["method"], results["model_name"] = "lora", None
+    path.write_text(json.dumps(results))
+    assert evaluation.never_tested(str(path), "diamed-cls", data) == other_columns
+    assert evaluation.never_tested(str(path), "essai-cls", data) == "its run kept nothing of what it trained"
+    # The model of an encoder reads what the script of the task that is tested gives it: its columns are not compared
+    results["hyperparameters"]["architecture"] = "encoder"
+    path.write_text(json.dumps(results))
+    assert evaluation.never_tested(str(path), "diamed-cls", data) == "its run kept no model"
+
+    # The columns of a task are the ones of its script, in their order: None for a name that has no script
+    assert evaluation.columns_of("cas-cls") == (("tokens", "words"),) == evaluation.columns_of("essai-cls") == evaluation.columns_of("pxcorpus-cls")
+    assert evaluation.columns_of("clister-regr") == (("text_1", "text"), ("text_2", "text")) and evaluation.columns_of("deft2020-regr") == (("source", "text"), ("cible", "text"))
+    assert evaluation.columns_of("e3c-ner_clinical@en") == evaluation.columns_of("e3c-ner_clinical") and evaluation.columns_of("no-task") is None
+    assert evaluation.same_columns({"text_1": "text", "text_2": "text"}, [("text_1", "text"), ("text_2", "text")])
+    assert not evaluation.same_columns({"text_1": "text", "text_2": "text"}, {"text_2": "text", "text_1": "text"})
+    assert not evaluation.same_columns({"tokens": "words"}, {"tokens": "text"}) and not evaluation.same_columns({"tokens": "words"}, {})
+    # The two similarity tasks give other columns to read: a decoder of one is never asked about the other
+    regression = run_results(tmp_path, "clister-regr", architecture="decoder", method="one_shot")
+    assert evaluation.never_tested(str(regression), "deft2020-regr", data) == other_columns
+    # A task of one's own, whose script is not one of the table of the tasks: what is not known is not said, and the classes still tell
+    mine = run_results(tmp_path, "cas-cls", architecture="decoder", method="few_shot", shots=2)
+    results = json.loads(mine.read_text())
+    results["hyperparameters"]["task"] = "mine-cls"
+    mine.write_text(json.dumps(results))
+    assert evaluation.never_tested(str(mine), "essai-cls", data) is None
+    assert evaluation.never_tested(str(mine), "diamed-cls", data) == "the classes of its corpus and the ones of the model have no name in common"
+    # The script of a task is read without the libraries that train
+    completed = subprocess.run(
+        [sys.executable, "-c", "import sys; from drbenchmark.predict import evaluation; print(evaluation.columns_of('cas-pos'), [name for name in ('torch', 'transformers', 'datasets') if name in sys.modules])"],
+        cwd=REPO, capture_output=True, text=True)
+    assert completed.stdout.strip() == "(('tokens', 'words'),) []", completed.stderr[-2000:]
 
 
 def test_model_is_loaded_once_for_the_tasks_that_it_is_tested_on(synthetic_data, tokenizer, tmp_path):

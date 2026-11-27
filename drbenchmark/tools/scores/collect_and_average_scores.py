@@ -141,7 +141,10 @@ def name_of_the_runs(hyperparameters, model):
 
     The results of the evaluation of a model on the test set of another task than the one that it
     was trained for are gathered apart from the runs of this task, under the name of the model and
-    the task of its training: `model [trained on cas-pos]`. See `of_an_evaluation`.
+    the task of its training: `model [trained on cas-pos]`. See `of_an_evaluation`. The ones of a
+    decoder name what its run did with it first: `model [few_shot 5, trained on cas-cls]` has the
+    answers of the model after the examples of `cas-cls` that the run shows, and `model [lora,
+    trained on cas-cls]` the ones of the model that the run trained.
     """
     trained_on = hyperparameters.get(TRAINED_ON)
     if hyperparameters.get("architecture", ENCODER) == ENCODER:
@@ -155,6 +158,8 @@ def name_of_the_runs(hyperparameters, model):
         what += f", thinking {hyperparameters['thinking']}"
     if hyperparameters.get("prompt") not in (None, FIRST_PROMPT):
         what += f", prompt {hyperparameters['prompt']}"
+    if trained_on is not None:
+        what += f", trained on {trained_on}"
     return f"{model} [{what}]"
 
 

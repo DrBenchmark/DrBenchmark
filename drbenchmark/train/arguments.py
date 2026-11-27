@@ -250,7 +250,8 @@ def add_arguments(parser, but=()):
     add("--test", type=str, nargs="+", required=False, metavar="TASK",
         help="Tasks whose test set the model of the run is also evaluated on, once it is trained: tasks of the kind of the one of the run, "
              "whose corpus is another one. Each evaluation has its results, with the runs of the task that is tested, which say what the "
-             "model was trained on. The run is the same one, under the same name.")
+             "model was trained on. The run is the same one, under the same name. The model of a decoder is what its run asks with: the "
+             "examples that it shows, or what it trained.")
     add("--offline", type=str2bool, required=False, metavar="{true,false}",
         help="Do not use the network: the corpus and the model have to be saved already")
     add("--max_train_samples", type=int, required=False,
@@ -664,7 +665,8 @@ def read_arguments(argv=None, origins=None):
                           f"A model is given tokens to think with by a run that asks it as it is: {asked}.")
     # The tasks whose test set the model of the run is also evaluated on: tasks of the table of the tasks, of the kind of the one of the
     # run. Its own task is not one of them: its test set is the one that the run is evaluated on. What `config.yaml` names is for
-    # every run: each of them takes the tasks of its kind, and leaves the other ones. See `predict.evaluation`
+    # every run: each of them takes the tasks of its kind, and leaves the other ones. See `predict.evaluation`. The model of a
+    # decoder is what its run asks with, the examples that it shows or what it trained: a run that only asks has nothing of its own
     if args.get('test') is not None:
         from ..predict import evaluation
 
@@ -681,10 +683,11 @@ def read_arguments(argv=None, origins=None):
             raise Refused(f"`test`: {', '.join(others)} {'is not a task' if len(others) == 1 else 'are not tasks'} of the kind of {args['task']}. "
                           "The model of a run is evaluated on the test set of a task of its kind.")
         names = [name for name in names if name not in others]
-        if names and args['architecture'] == DECODER:
+        if names and args['architecture'] == DECODER and args['method'] == methods.ZERO_SHOT:
             if typed('test'):
-                raise Refused(f"`--test {' '.join(names)}`: {model.name} is a decoder, and the model that is evaluated on the test set of another task "
-                              "is the one of a run that fine-tunes an encoder.")
+                raise Refused(f"`--test {' '.join(names)}`: a `{methods.ZERO_SHOT}` run shows no example to its model and trains nothing. It has nothing of its own to "
+                              f"test on another task: a run of this task asks the same model. A decoder is tested on another task after the examples that its run "
+                              f"shows, `{methods.ONE_SHOT}` and `{methods.FEW_SHOT}`, or once it is trained.")
             names = []
         if names:
             args['test'] = list(names)
@@ -863,7 +866,13 @@ def test_computed(args):
 
     An evaluation whose results exist is not computed again: the libraries that predict are only
     loaded when one is to compute. The script stops, with what is wrong, when the run did not
-    keep its model.
+    keep its model. The model of a decoder is what its run asked with: the examples that it showed,
+    which are chosen again, or what it kept of its training (`model.decoders.elsewhere`).
+
+    A task that is not one for the model of the run is said and left, as the run left it: a run
+    that is given the list of several runs is started again with it. It is left before anything
+    is loaded when the run says what it reads a test set with: the run of a decoder, and the one
+    of an encoder that kept no model, by its task and the classes of its corpus.
     """
     names = args.get('test')
     if not names:
@@ -871,19 +880,55 @@ def test_computed(args):
     from ..predict import evaluation, predictor
 
     path = get_run_path(args)
+    of_a_decoder, known = args['architecture'] == DECODER, {}
+
+    def computed():
+        """The computed run of a decoder, as what asks it again reads it: once."""
+        if 'run' not in known:
+            from ..model.decoders import elsewhere
+
+            known['run'] = elsewhere.computed(argparse.Namespace(**args), path)
+        return known['run']
+
+    def reader():
+        """What the run of an encoder that kept no model read its test set with: the task of its script, and the classes of its corpus."""
+        from ..corpus import store as corpus_store
+        from ..task import registry
+
+        task = registry.load_script(os.path.realpath(sys.argv[0]))
+        try:
+            dataset = corpus_store.load(task.dataset, args['subset'], args['data_dir'], args['offline'])
+        except corpus_store.CorpusError:
+            # Without its corpus, nothing tells the tasks that the run would leave: what is wrong is that it kept no model
+            raise not_kept(evaluation.missing(path, names))
+        known['reader'] = evaluation.Reader(task, task.label_names(dataset))
+        return known['reader']
+
+    def not_kept(tasks):
+        return evaluation.NotTested(
+            f"The run did not keep its model (`--keep_model false`), which cannot be evaluated on {', '.join(tasks)}. "
+            f"The run is computed again, and tested, once its results are removed: {display.shown_path(path)}")
+
+    def to_evaluate(read_with):
+        """The tasks that are still to evaluate, among the ones that are ones for the model of the run."""
+        return evaluation.suited(evaluation.missing(path, names), read_with, args['task'], args['data_dir'], args['offline'])
+
+    with open(path, encoding="utf-8") as f:
+        kept = json.load(f).get("model_name")
 
     def loaded():
-        with open(path, encoding="utf-8") as f:
-            kept = json.load(f).get("model_name")
         if kept is None:
-            raise evaluation.NotTested(
-                f"The run did not keep its model (`--keep_model false`), which cannot be evaluated on {', '.join(evaluation.missing(path, names))}. "
-                f"The run is computed again, and tested, once its results are removed: {display.shown_path(path)}")
+            raise not_kept(to_evaluate(known['reader']))
         # The task is the one of the run: a model that the first scripts kept has nothing that says it
         return predictor.load(task=args['task'], model_dir=os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(path)), kept))).predictor
 
+    if of_a_decoder:
+        load, reads = (lambda: computed().asked(to_evaluate(computed()))), computed
+    else:
+        # The model of an encoder says what it reads with, once it is loaded: it is small, and its directory is enough to predict
+        load, reads = loaded, reader if kept is None else None
     try:
-        evaluation.of_a_run(path, names, loaded, args['data_dir'], args['offline'], lenient=True)
+        evaluation.of_a_run(path, names, load, args['data_dir'], args['offline'], lenient=True, reads=reads)
     except (evaluation.NotTested, predictor.PredictError) as error:
         sys.exit(str(error))
 

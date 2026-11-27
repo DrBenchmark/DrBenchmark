@@ -305,7 +305,7 @@ def test_each_run_is_given_the_tasks_of_its_kind_that_its_model_is_tested_on(fak
         # The task of another run of the command, and the one of its kind: its own task is none of them
         ("e3c-ner_clinical", [MODEL, "French_clinical", "--seed", "0", "--epochs", "2", "--offline", "True", "--test", "essai-pos", "cas-pos"]),
     ]
-    # The model that is tested is the one of a run that fine-tunes an encoder: the runs of a decoder are not given the tasks, and the command says so once
+    # The model of a decoder is what its run asks with: a run that only asks it, `zero_shot`, is not given the tasks, and the command says so once
     fake_repository.calls.unlink()
     (fake_repository.directory / "models.yaml").write_text("encoders:\n  Reader: reader/model\ndecoders:\n  Writer: writer/model\n")
     (fake_repository.directory / "recipes" / "cas" / "prompts").mkdir()
@@ -315,8 +315,18 @@ def test_each_run_is_given_the_tasks_of_its_kind_that_its_model_is_tested_on(fak
     assert [(call.task, call.arguments) for call in fake_repository.recorded_calls()] == [
         ("cas-cls", ["reader/model", "--seed", "0", "--test", "essai-cls"]), ("cas-cls", ["reader/model", "--seed", "1", "--test", "essai-cls"]),
         ("cas-cls", ["writer/model", "--seed", "0"]), ("cas-cls", ["writer/model", "--seed", "1"])]
-    assert completed.stderr.count("WARNING::--test: the runs of writer/model are not tested on essai-cls. The model that is evaluated on the test set of another task is the one of "
-                                  "a run that fine-tunes an encoder, and a decoder is not.\n") == 1
+    said = ("WARNING::--test: the runs of writer/model that only ask their model (`zero_shot`) are not tested on essai-cls. Such a run shows no example and trains nothing: "
+            "it has nothing of its own to test on another task. A decoder is tested after the examples that its run shows (`--shots`), or once it is trained (`--method`).\n")
+    assert completed.stderr.count(said) == 1
+    # A run that shows examples to its model, or that trains it, is given the tasks, and nothing is said. The scripts of this
+    # repository have no YAML file: what the command line says of the method of a run is all that the command knows of it
+    for typed, tested in ((("--shots", "2"), True), (("--method", "one_shot"), True), (("--method", "lora"), True), (("--shots", "0"), False), (("--method", "zero_shot"), False)):
+        fake_repository.calls.unlink()
+        completed = fake_repository.run("--tasks", "cas-cls", "--test", "essai-cls", *typed)
+        assert completed.returncode == 0, completed.stderr
+        assert [call.arguments for call in fake_repository.recorded_calls()] == [
+            ["reader/model", "--seed", "0", *typed, "--test", "essai-cls"], ["writer/model", "--seed", "0", *typed, *(["--test", "essai-cls"] if tested else [])]], typed
+        assert (said in completed.stderr) == (not tested), typed
     fake_repository.calls.unlink()
     for options in (("--test", "essai-cls", "--models", "Reader"), ()):
         completed = fake_repository.run("--tasks", "cas-cls", *options)
@@ -371,6 +381,38 @@ def test_task_in_another_language_is_started_with_the_subset_of_its_language(fak
     completed = fake_repository.run("--tasks", "e3c-ner_temporal@it", "all", "cas-pos", "e3c-ner_clinical@en", "--models", MODEL)
     assert completed.returncode == 0, completed.stderr
     assert [call.task for call in fake_repository.recorded_calls()] == sorted(TASKS) + ["e3c-ner_temporal@it", "e3c-ner_clinical@en"]
+
+
+def test_run_that_only_asks_a_decoder_is_known_from_its_arguments(monkeypatch):
+    """What the files give to a run counts: the method that `config.yaml` gives to the runs of a decoder is not on the command line."""
+    from drbenchmark.train import cli
+
+    read, of_the_run = [], {}
+
+    def read_arguments(argv):
+        read.append(argv)
+        return dict(of_the_run)
+
+    monkeypatch.setattr(cli.recipe_arguments, "read_arguments", read_arguments)
+    typed = argparse.Namespace(seed=3, method=None, shots=None, architecture=None)
+    for architecture, method, asks in (("decoder", "zero_shot", True), ("decoder", "few_shot", False), ("decoder", "lora", False), ("encoder", "full_finetuning", False)):
+        of_the_run.update(architecture=architecture, method=method)
+        assert cli.only_asks("cas-cls", "some/model", typed, ["--epochs", "2"]) is asks, method
+    # The arguments are the ones of the run, as its script reads them: its YAML file, its model, its seed and the options of the command
+    assert read[0][:4] == ["--config", cli.config_of("cas-cls"), "--model_name", "some/model"] and read[0][-4:] == ["--seed", "3", "--epochs", "2"]
+
+    # A run whose arguments cannot be read says so itself: the command line alone names its method here
+    def refused(argv):
+        raise script_arguments.Refused("refused")
+
+    monkeypatch.setattr(cli.recipe_arguments, "read_arguments", refused)
+    monkeypatch.setattr(cli, "shown_model", lambda model: model)
+    for values, asks in (({"architecture": "decoder"}, True), ({"architecture": "decoder", "shots": 0}, True), ({"architecture": "decoder", "shots": 1}, False),
+                         ({"architecture": "decoder", "shots": 4}, False), ({"architecture": "decoder", "method": "dora"}, False), ({"architecture": "decoder", "method": "zero_shot", "shots": 3}, True),
+                         ({}, False), ({"method": "full_finetuning"}, False), ({"architecture": "decoder", "method": "nothing"}, False)):
+        assert cli.only_asks("cas-cls", "some/model", argparse.Namespace(**{"seed": 0, "method": None, "shots": None, "architecture": None, **values}), []) is asks, values
+    monkeypatch.setattr(cli.recipe_arguments, "read_arguments", lambda argv: open("/nowhere/the-file-of-a-task.yaml"))
+    assert cli.only_asks("cas-cls", "some/model", argparse.Namespace(seed=0, method=None, shots=None, architecture="decoder"), []) is True
 
 
 def test_earlier_name_of_an_option_is_given_to_the_runs_under_its_name_of_today(fake_repository):

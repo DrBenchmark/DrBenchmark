@@ -247,6 +247,23 @@ def decoders_among(models, args):
     return decoders
 
 
+def only_asks(task, model, args, options):
+    """Whether the run of a task for a model only asks a decoder, `zero_shot`: it shows no example and trains nothing, and has nothing of its own to test on another task.
+
+    From the arguments of the run as its script reads them, with what the files give to it. A run
+    whose arguments cannot be read says so itself, and stops: the command line alone names its method here.
+    """
+    try:
+        run = recipe_arguments.read_arguments(command(task, model, ['--seed', str(args.seed), *options])[2:])
+        return run['architecture'] == DECODER and run['method'] == methods.ZERO_SHOT
+    except (ValueError, OSError):
+        try:
+            method = methods.of_shots(args.shots) if args.method is None and args.shots is not None else args.method
+            return methods.method_of(shown_model(model), method, args.architecture) == methods.ZERO_SHOT
+        except (methods.NoMethod, ModelsFileError):
+            return False
+
+
 def named(runs, args):
     """What names each run in the messages: its rank among the runs that are asked for, its task, its model and its seed."""
     # The file of the models is read once for each model, and not for each run
@@ -399,17 +416,22 @@ def main():
     if 'all' in args.tasks:
         args.tasks = list(dict.fromkeys(sorted(TASKS) + [task for task in args.tasks if task != 'all']))
 
-    # The tasks that the models of each task are also tested on: a run is given the ones of the kind of its task. The model
-    # that is tested is the one of a run that fine-tunes an encoder: the runs of a decoder are not given them, and it is said once
+    # The tasks that the models of each task are also tested on: a run is given the ones of the kind of its task. The model of
+    # a decoder is what its run asks with, the examples that it shows or what it trained: a run that only asks it has nothing
+    # of its own to test, is not given these tasks, and it is said once. The arguments of each run say whether it is one: a
+    # file may make a decoder of a model that the command line does not say to be one
     tested = tested_by(args.tasks, args.test)
-    not_tested = decoders_among(args.models, args) if args.test else []
+    not_tested = {(task, model) for model in (args.models if args.test else []) for task in args.tasks
+                  if tested[task] and only_asks(task, model, args, recipe_options)}
     if not_tested:
+        models = list(dict.fromkeys(model for model in args.models if any((task, model) in not_tested for task in args.tasks)))
         logging.warning(
-            f'--test: the runs of {", ".join(shown_model(model) for model in not_tested)} are not tested on {", ".join(dict.fromkeys(args.test))}. '
-            'The model that is evaluated on the test set of another task is the one of a run that fine-tunes an encoder, and a decoder is not.')
+            f'--test: the runs of {", ".join(shown_model(model) for model in models)} that only ask their model (`{methods.ZERO_SHOT}`) are not tested on '
+            f'{", ".join(dict.fromkeys(args.test))}. Such a run shows no example and trains nothing: it has nothing of its own to test on another task. '
+            'A decoder is tested after the examples that its run shows (`--shots`), or once it is trained (`--method`).')
 
     def options(task, model):
-        return recipe_options + (['--test', *tested[task]] if tested[task] and model not in not_tested else [])
+        return recipe_options + (['--test', *tested[task]] if tested[task] and (task, model) not in not_tested else [])
 
     # A decoder is only evaluated on the tasks that have a prompt for it
     not_runs = without_a_prompt(args.tasks, args.models, args)

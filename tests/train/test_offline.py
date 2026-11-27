@@ -71,6 +71,17 @@ def test_missing_corpus(trainer, arguments, saved_model, tmp_path):
     )
 
 
+def test_model_alone_is_looked_at_for_a_run_that_does_not_read_its_corpus(trainer, arguments, saved_model, tmp_path):
+    """A computed run that is asked again with what it kept of its training reads its model, and not its corpus: the corpus that is missing is not what stops it."""
+    assert message_of(trainer, arguments()).startswith("The corpus DrBenchmark/CAS (subset pos) is not in ")
+    assert trainer.check_copies(arguments(), of_the_corpus=False) is None and trainer.check_copies(arguments(), "DrBenchmark/CAS", of_the_corpus=False) is None
+    # The model that is missing still is
+    (tmp_path / "models" / "Some-Org" / "Some-Model" / "model.safetensors").unlink()
+    with pytest.raises(SystemExit) as stopped:
+        trainer.check_copies(arguments(), of_the_corpus=False)
+    assert "The corpus" not in stopped.value.code and "Some-Org/Some-Model" in stopped.value.code
+
+
 def test_corpus_that_is_half_saved_is_missing(trainer, arguments, saved_model, tmp_path):
     """A corpus is saved when it has its manifest, which is written last: a directory is not enough."""
     (tmp_path / "corpora" / "cas" / "pos" / "dataset").mkdir(parents=True)

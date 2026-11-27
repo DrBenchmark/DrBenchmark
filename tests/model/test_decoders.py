@@ -1610,6 +1610,408 @@ def test_device_of_a_run(generation, monkeypatch):
     assert generation.PRECISION in ("dtype", "torch_dtype")
 
 
+# ---------------------------------------------------------------------------------------------
+# The model of a run on the test set of another task: what the run asks with
+# ---------------------------------------------------------------------------------------------
+
+def read_as(name, task, examples, of_the_model, of_the_corpus):
+    """The test set of a task, as what evaluates gives it to the model of a run of another task."""
+    from drbenchmark.predict import evaluation
+
+    return evaluation.TestSet(name=name, task=task, examples=examples, of_the_model=list(of_the_model), of_the_corpus=list(of_the_corpus), corpus={"corpus": name})
+
+
+def test_examples_of_another_task_are_asked_with_what_the_run_asks_with(generation, tokenizers, recipe):
+    """The prompt of the run, the classes of its task and the examples that it shows, for the examples of the other task: their answers are read with these classes, and scored by their names."""
+    from datasets import ClassLabel, Value
+
+    from drbenchmark.model.decoders import elsewhere
+    from drbenchmark.predict import evaluation
+
+    task = classes.Task(dataset="Some/Dataset", build_text=None, inputs={"text": "text"})
+    other = classes.Task(dataset="Other/Dataset", build_text=None, inputs={"text": "text"})
+    labels, of_the_other = ["negation", "neutral", "speculation"], ["neutral", "negation", "doubt"]
+    examples = training_set(
+        [{"id": "x1", "text": "Pas de toux.", "label": 1}, {"id": "x2", "text": "Une toux.", "label": 0}, {"id": "x3", "text": "Une toux, peut-être.", "label": 2}],
+        id=Value("string"), text=Value("string"), label=ClassLabel(names=of_the_other))
+    tokenizer, prompt = tokenizers["chat"], prompts.find(recipe)
+    model = Writer(tokenizer("neutral", add_special_tokens=False)["input_ids"], n_positions=4096)
+    shown = [{"identifier": "a7", "asked": "Aucune fièvre.\nRéponds par une classe : negation, neutral, speculation.", "answer": "negation"}]
+    asked = elsewhere.Asked(task, labels, model, tokenizer, prompt, shown)
+    assert asked.columns == {"text": "text"} and (asked.semantic, asked.thinking) == (None, None)
+    read = read_as("other-cls", other, examples, labels, of_the_other)
+
+    predictions, more = asked.answered(read)
+    assert predictions == ["neutral", "neutral", "neutral"]
+    # What the model read for each example of the other task: after the example of the run, the prompt of the run, which lists the classes of its task
+    given = [tokenizer.decode(tokens, clean_up_tokenization_spaces=False) for tokens, _ in model.given]
+    assert given == [
+        generation.text_of(tokenizer, f"{example['text']}\nRéponds par une classe : negation, neutral, speculation.", "Tu es un assistant.", prompt.answer, [(shown[0]["asked"], "negation")])[0]
+        for example in examples]
+    assert all(text.index("Aucune fièvre.") < text.index(example["text"]) and "doubt" not in text for text, example in zip(given, examples))
+    # What the results of the evaluation have of it: the answers, the prompt and the examples that were shown, as the ones of a run
+    assert more == {
+        "answers": {"texts": ["neutral"] * 3, "unread": 0, "too_long": 0},
+        "prompt": {**prompt.described(), "chat_template": True},
+        "shots": {"identifiers": ["a7"], "answers": ["negation"]},
+    }
+    # A run that is asked again says what its model is on, which may not be what the run was computed on: a run that asks while it is computed says nothing more
+    on = {"device": "mps", "gpus": [], "processes": 1, "strategy": None, "dtype": "float16"}
+    assert asked.hardware is None and elsewhere.Asked(task, labels, model, tokenizer, prompt, shown, hardware=on).answered(read) == (predictions, {"hardware": on, **more})
+
+    # The scores are the ones of the classes by their names: the class that the task of the run does not have is never answered, and the
+    # one that the other corpus does not have, which the model did not answer, is in no score
+    evaluated = evaluation.evaluate(asked, read)
+    assert (evaluated.unknown, evaluated.elsewhere, evaluated.classes) == (["doubt"], ["speculation"], ["negation", "neutral", "doubt"])
+    assert (evaluated.references, evaluated.predictions, evaluated.identifiers) == (["negation", "neutral", "doubt"], ["neutral"] * 3, ["x1", "x2", "x3"])
+    assert evaluated.metrics["accuracy"] == pytest.approx(1 / 3) and evaluated.more == more and evaluated.task == "other-cls"
+
+    # An answer that names no class of the task of the run is not read, whatever the classes of the other corpus: a wrong prediction, which is counted
+    silent = elsewhere.Asked(task, labels, Writer(tokenizer("doubt", add_special_tokens=False)["input_ids"], n_positions=4096), tokenizer, prompt)
+    predictions, more = silent.answered(read)
+    assert predictions == [None] * 3 and more["answers"] == {"texts": ["doubt"] * 3, "unread": 3, "too_long": 0} and "shots" not in more
+    evaluated = evaluation.evaluate(silent, read)
+    assert evaluated.metrics["accuracy"] == 0 and evaluated.predictions == [None] * 3 and evaluated.classes == ["negation", "neutral", "doubt"]
+    # Nothing was shown: the model read what the prompt asks alone
+    assert "Aucune fièvre." not in tokenizer.decode(silent.model.given[0][0])
+
+
+def test_closest_examples_are_the_ones_of_each_example_of_the_other_task(generation, tokenizers, recipe):
+    """A `semantic` run shows other examples before each example: the ones of the test set that is asked, by its name."""
+    from datasets import ClassLabel, Value
+
+    from drbenchmark.model.decoders import elsewhere
+    from drbenchmark.predict import evaluation
+
+    task = classes.Task(dataset="Some/Dataset", build_text=None, inputs={"text": "text"})
+    labels = ["negation", "neutral"]
+    examples = training_set([{"id": "x1", "text": "Pas de toux.", "label": 0}, {"id": "x2", "text": "Une toux.", "label": 1}],
+                            id=Value("string"), text=Value("string"), label=ClassLabel(names=labels))
+    tokenizer, prompt = tokenizers["chat"], prompts.find(recipe)
+    model = Writer(tokenizer("negation", add_special_tokens=False)["input_ids"], n_positions=4096)
+    first, second = ({"identifier": name, "asked": f"Phrase {name}.", "answer": "neutral"} for name in ("t1", "t2"))
+    semantic = elsewhere.Semantic({"other-cls": [[first, second], [second]], "another-cls": [[first], [first]]}, {"name": "some/encoder", "revision": None})
+    asked = elsewhere.Asked(task, labels, model, tokenizer, prompt, semantic=semantic, thinking=None)
+
+    predictions, more = asked.answered(read_as("other-cls", task, examples, labels, labels))
+    assert predictions == ["negation", "negation"]
+    assert more["shots"] == {"encoder": {"name": "some/encoder", "revision": None}, "identifiers": [["t1", "t2"], ["t2"]]}
+    given = [tokenizer.decode(tokens, clean_up_tokenization_spaces=False) for tokens, _ in model.given]
+    assert [("Phrase t1." in text, "Phrase t2." in text) for text in given] == [(True, True), (False, True)]
+    # The ones of another test set, for its examples
+    asked.answered(read_as("another-cls", task, examples, labels, labels))
+    assert [("Phrase t1." in text, "Phrase t2." in text) for text in (tokenizer.decode(tokens) for tokens, _ in model.given[2:])] == [(True, False), (True, False)]
+    # A prompt that cannot be written for an example is what is wrong with this evaluation, and not a trace of the program
+    reads_words = elsewhere.Asked(task, labels, model, tokenizer, prompts.find(recipe, "second"))
+    with pytest.raises(evaluation.NotTested, match="'tokens' is undefined"):
+        reads_words.answered(read_as("other-cls", task, examples, labels, labels))
+
+
+def test_closest_examples_of_several_test_sets_are_looked_for_by_one_encoder(tiny_bert, recipe, tmp_path, monkeypatch):
+    """The encoder of a `semantic` run is loaded once and reads the training set once, then each test set by itself: what a test set is shown does not depend on the other ones."""
+    from types import SimpleNamespace as Arguments
+
+    from datasets import ClassLabel, Sequence, Value
+
+    from drbenchmark.model.decoders import elsewhere, in_context, shots
+
+    def sentences(texts, prefix):
+        return training_set([{"id": f"{prefix}{number}", "tokens": text.split(), "label": number % 2} for number, text in enumerate(texts)],
+                            id=Value("string"), tokens=Sequence(Value("string")), label=ClassLabel(names=["negation", "neutral"]))
+
+    task = classes.Task(dataset="Some/Dataset", build_text=None, inputs={"tokens": "words"})
+    known = ["le patient présente une douleur thoracique", "sans fièvre ni toux", "traitement par aspirine et repos", "examen clinique normal", "depuis trois jours",
+             "dyspnée modérée"]
+    train = sentences(known, "train-")
+    # A test set that has no example, as the one of a try that is given none of another task, is shown nothing
+    tests = [sentences([known[3], known[0]], "one-"), [], sentences([known[5], "sans toux ni fièvre depuis trois jours", known[1]], "other-")]
+    args = Arguments(shot_encoder=str(tiny_bert), offline=True, devices="cpu")
+    loaded, load = [], shots.load
+    monkeypatch.setattr(shots, "load", lambda args: loaded.append(args) or load(args))
+    of_each, encoder = shots.closest_examples_of_each(task, train, tests, 2, args)
+    assert len(loaded) == 1 and encoder == {"name": str(tiny_bert), "revision": None}
+    # A sentence of the training set is the closest one to itself, whatever the weights of the encoder
+    assert [[of_one[-1] for of_one in of_a_set] for of_a_set in of_each][0] == [3, 0] and of_each[1] == [] and of_each[2][0][-1] == 5 and of_each[2][2][-1] == 1
+    # Each test set is shown what it is shown alone: to the last example, and not about the same
+    for test, found in zip(tests, of_each):
+        assert shots.closest_examples(task, train, test, 2, args) == (found, encoder)
+    assert len(loaded) == 4
+
+    # With their answers, as the prompt of the run writes them, and by the names of the test sets for a run that is asked about other tasks
+    other = tmp_path / "other.yaml"
+    other.write_text("mine:\n  user: '{{ tokens | join(\" \") }}'\n", encoding="utf-8")
+    prompt = prompts.find(recipe, str(other))
+    shown, described = in_context.shown_to_each_of(task, prompt, train, tests, 2, ["negation", "neutral"], args)
+    assert described == encoder and [[[example["identifier"] for example in of_one] for of_one in of_a_set] for of_a_set in shown] == [
+        [[f"train-{number}" for number in of_one] for of_one in of_a_set] for of_a_set in of_each]
+    assert shown[0][1][-1] == {"identifier": "train-0", "asked": known[0], "answer": "negation"}
+    assert in_context.shown_to_each(task, prompt, train, tests[2], 2, ["negation", "neutral"], args) == (shown[2], encoder)
+    named, described = elsewhere.shown_to_each_of(task, prompt, train, {None: tests[0], "empty-cls": tests[1], "other-cls": tests[2]}, 2, ["negation", "neutral"], args)
+    assert named == {None: shown[0], "empty-cls": [], "other-cls": shown[2]} and described == encoder and list(named) == [None, "empty-cls", "other-cls"]
+    with pytest.raises(SystemExit) as error:
+        elsewhere.shown_to_each_of(task, prompt, train, {None: tests[0]}, 7, ["negation", "neutral"], args)
+    assert str(error.value) == "`--shots 7`: the training set of the task has 6 examples."
+
+
+def test_test_sets_that_a_run_is_asked_about_are_read_for_its_prompt(monkeypatch):
+    """The test set of each task that a run names, for the columns that its prompt reads: a task that is not one for this run is left to what evaluates, which says it."""
+    from types import SimpleNamespace
+
+    from drbenchmark.model.decoders import elsewhere
+    from drbenchmark.predict import evaluation
+
+    read = []
+
+    def test_set(name, task, labels, trained_on, data_dir, offline, max_test_samples, columns):
+        read.append((name, labels, trained_on, data_dir, offline, max_test_samples, columns))
+        if name == "other-cls":
+            raise evaluation.OtherColumns("other columns")
+        if name == "none-cls":
+            raise evaluation.NothingInCommon("no class in common")
+        return SimpleNamespace(examples=[f"example of {name}"])
+
+    monkeypatch.setattr(evaluation, "test_set", test_set)
+    args = SimpleNamespace(test=["one-cls", "other-cls", "none-cls", "two-cls"], task="mine-cls", data_dir="corpora/", offline=True, max_test_samples=4)
+    task = SimpleNamespace(inputs={"text": "text"})
+    assert elsewhere.examples_of(args, task, ["a", "b"]) == {"one-cls": ["example of one-cls"], "two-cls": ["example of two-cls"]}
+    assert read[0] == ("one-cls", ["a", "b"], "mine-cls", "corpora/", True, 4, {"text": "text"}) and [name for name, *_ in read] == args.test
+    # The tasks that are named, for a run that is computed and is only asked about the ones that are missing
+    assert elsewhere.examples_of(args, task, ["a", "b"], ["two-cls"]) == {"two-cls": ["example of two-cls"]}
+    assert elsewhere.examples_of(args, task, ["a", "b"], []) == {} == elsewhere.examples_of(SimpleNamespace(test=None), task, ["a", "b"])
+    # What is wrong with a corpus is not hidden
+    args.test = ["one-cls", "unsaved-cls"]
+
+    def unsaved(name, *others, **more):
+        raise evaluation.NotTested(f"{name} is not saved")
+
+    monkeypatch.setattr(evaluation, "test_set", unsaved)
+    with pytest.raises(evaluation.NotTested, match="one-cls is not saved"):
+        elsewhere.examples_of(args, task, ["a", "b"])
+
+
+def test_run_of_a_decoder_tests_its_model_before_it_writes_its_results(monkeypatch, tokenizers, recipe):
+    """What a run gives to what writes its results: nothing for a run that names no task, and otherwise what evaluates the model that it has in memory, with what it asked with."""
+    from types import SimpleNamespace
+
+    from drbenchmark.model.decoders import elsewhere
+    from drbenchmark.predict import evaluation
+
+    task = classes.Task(dataset="Some/Dataset", build_text=None, inputs={"text": "text"})
+    tokenizer, prompt = tokenizers["chat"], prompts.find(recipe)
+    arguments = {"data_dir": "corpora/", "offline": True, "thinking": 64}
+    alone = SimpleNamespace(path="runs/mine-cls/run.json", args=SimpleNamespace(test=None, **arguments))
+    assert elsewhere.during(alone, task, "model", tokenizer, prompt, ["a"]) is None
+    run = SimpleNamespace(path="runs/mine-cls/run.json", args=SimpleNamespace(test=["other-cls"], **arguments))
+    assert elsewhere.during(run, None, "model", tokenizer, prompt, ["a"]) is None
+
+    evaluated, lines = [], []
+
+    def of_a_run(path, names, load, data_dir, offline, write_line, written, lenient):
+        evaluated.append((path, names, load(), data_dir, offline, written, lenient))
+        write_line("Test set of other-cls")
+
+    monkeypatch.setattr(evaluation, "of_a_run", of_a_run)
+    shown = ({"identifier": "a7", "asked": "Une phrase.", "answer": "a"},)
+    semantic = elsewhere.Semantic({}, {"name": "encoder"})
+    test = elsewhere.during(run, task, "model", tokenizer, prompt, ["a"], shown, semantic, lines.append)
+    test("the text of the results")
+    [(path, names, asked, data_dir, offline, written, lenient)] = evaluated
+    assert (path, names, data_dir, offline, written, lenient) == ("runs/mine-cls/run.json", ["other-cls"], "corpora/", True, "the text of the results", True)
+    assert (asked.task, asked.labels, asked.model, asked.tokenizer, asked.prompt, asked.shown, asked.semantic, asked.thinking) == (
+        task, ["a"], "model", tokenizer, prompt, list(shown), semantic, 64)
+    assert lines == ["Test set of other-cls"]
+
+    # What is wrong with a task stops the run with its message, before its results are written
+    def refused(*arguments, **more):
+        raise evaluation.NotTested("The corpus of other-cls has no test set.")
+
+    monkeypatch.setattr(evaluation, "of_a_run", refused)
+    with pytest.raises(SystemExit) as stopped:
+        elsewhere.during(run, task, "model", tokenizer, prompt, ["a"])("the text of the results")
+    assert stopped.value.code == "The corpus of other-cls has no test set."
+
+
+def test_answers_of_a_test_set_are_read_and_counted(generation, tokenizers, recipe, caplog):
+    """What a run and an evaluation share: the answers of a model are asked, read and counted, and the model says how far it is in the test set that it is asked about."""
+    from drbenchmark.model.decoders import in_context
+
+    task = classes.Task(dataset="Some/Dataset", build_text=None, inputs={"text": "text"})
+    examples = [{"id": "1", "text": "Le patient tousse.", "label": 1}, {"id": "2", "text": "Pas de fièvre.", "label": 0}, {"id": "3", "text": "Pas de toux. " * 40, "label": 0}]
+    tokenizer, prompt = tokenizers["chat"], prompts.find(recipe)
+    length = len(tokenizer(generation.text_of(tokenizer, f"{examples[0]['text']}\nRéponds par une classe : negation, neutral.", "Tu es un assistant.")[0])["input_ids"])
+    # A model that reads the short examples whole, and not the long one: it has no answer, which is a wrong prediction
+    model = Writer(tokenizer("neutral", add_special_tokens=False)["input_ids"], n_positions=length + 40)
+    predictions, answers = in_context.read_answers(model, tokenizer, prompt, task, examples, ["negation", "neutral"], described="Test set of other-cls")
+    assert predictions == ["neutral", "neutral", None] and answers == {"texts": ["neutral", "neutral", None], "unread": 1, "too_long": 1}
+    assert [record.getMessage() for record in caplog.records] == [
+        f"1 of the 3 examples have a prompt that the model cannot read whole: it reads {length + 40} tokens, with the ones of its answer. They have no answer."]
+
+
+def test_computed_run_says_what_it_reads_with_before_its_model_is_loaded(monkeypatch, synthetic_data, tmp_path):
+    """A computed run that is asked again: its task and the names of its classes are known at once, from what it kept or from its corpus, which is the one that it read."""
+    import json
+    from types import SimpleNamespace as Arguments
+
+    from drbenchmark.corpus import store as corpus_store
+    from drbenchmark.model.decoders import elsewhere
+    from drbenchmark.predict import evaluation
+    from drbenchmark.task import registry
+
+    task, data = registry.load("cas-cls"), f"{synthetic_data}/"
+    monkeypatch.setattr(elsewhere.registry, "load_script", lambda script: task)
+    monkeypatch.setattr(elsewhere.prompts, "of_a_run", lambda args: "the prompt")
+    fingerprint = corpus_store.manifest_of(corpus_store.directory("DrBenchmark/CAS", "cls", data))["fingerprint"]
+    path = tmp_path / "runs" / "cas-cls" / "DrBenchmark-cas-cls-0123.json"
+    path.parent.mkdir(parents=True)
+    kept = tmp_path / "models" / "DrBenchmark-cas-cls-0123"
+    removed = f"The run is computed again, and tested, once its results are removed: {path}"
+
+    def results(kept=None, fingerprint=fingerprint):
+        path.write_text(json.dumps({"model_name": kept, "sources": {"corpus": {"fingerprint": fingerprint}}}))
+
+    def arguments(method, data_dir=data):
+        return Arguments(task="cas-cls", subset="cls", data_dir=data_dir, offline=True, method=method)
+
+    # A run that shows examples reads its corpus again: the one that it read, by the fingerprint of its examples
+    results()
+    run = elsewhere.computed(arguments("few_shot"), str(path))
+    assert (run.task, run.labels, run.prompt, run.columns) == (task, synthetic.NEGATION_CLASSES, "the prompt", {"tokens": "words"})
+    assert len(run.dataset["train"]) == synthetic.SPLIT_SIZES["train"] and run.results["model_name"] is None and run.path == str(path)
+    results(fingerprint="sha256:another")
+    with pytest.raises(evaluation.NotTested) as error:
+        elsewhere.computed(arguments("few_shot"), str(path))
+    assert str(error.value) == f"The corpus of cas-cls is not the one that the run read: its examples changed since the run. {removed}"
+    # Results that do not say it, or a corpus that does not: nothing is known to have changed
+    results(fingerprint=None)
+    assert elsewhere.computed(arguments("few_shot"), str(path)).labels == synthetic.NEGATION_CLASSES
+    assert [elsewhere.changed(read, now) for read, now in ((None, "a"), ("a", None), (None, None), ("a", "a"), ("a", "b"), ([], None), ({"name": "a"}, {"name": "a", "revision": None}))] == [
+        False, False, False, False, True, False, True]
+    # A corpus that is not saved is what is wrong, with the command that saves it
+    with pytest.raises(evaluation.NotTested, match="python -m drbenchmark.corpus.cli download"):
+        elsewhere.computed(arguments("few_shot", f"{tmp_path}/"), str(path))
+
+    # A run that trained its model and kept nothing, or whose directory is not there: the classes of its corpus tell the tasks that it leaves
+    for kept_as in (None, "../../models/DrBenchmark-cas-cls-0123"):
+        results(kept_as)
+        run = elsewhere.computed(arguments("lora"), str(path))
+        assert run.labels == synthetic.NEGATION_CLASSES and run.dataset is not None
+    assert elsewhere.kept_directory({"model_name": None}, str(path)) is None and elsewhere.kept_directory(json.loads(path.read_text()), str(path)) == str(kept)
+    # Results that are given from the current directory: the directory is a whole path, which does not depend on where the run goes afterwards
+    monkeypatch.chdir(tmp_path)
+    assert elsewhere.kept_directory(json.loads(path.read_text()), f"runs/cas-cls/{path.name}") == str(kept)
+    # What it kept names the classes that the model learnt to answer: its corpus is not read again, and does not have to be there
+    kept.mkdir(parents=True)
+    (kept / "drbenchmark.json").write_text(json.dumps({"labels": ["neutral", "negation"], "kept": "adapter"}))
+    run = elsewhere.computed(arguments("lora", f"{tmp_path}/"), str(path))
+    assert run.labels == ["neutral", "negation"] and run.dataset is None and run.columns == {"tokens": "words"}
+    (kept / "drbenchmark.json").write_text(json.dumps({"labels": None}))
+    assert elsewhere.computed(arguments("full_finetuning", f"{tmp_path}/"), str(path)).labels is None
+    # A description that cannot be read, or that names no class, as the one of another program: the corpus tells
+    for content in ("{", json.dumps({"kept": "adapter"}), json.dumps(["labels"])):
+        (kept / "drbenchmark.json").write_text(content)
+        assert elsewhere.computed(arguments("lora"), str(path)).labels == synthetic.NEGATION_CLASSES
+    # A run that trains nothing has nothing of its own in a directory that has its name: its corpus is read
+    (kept / "drbenchmark.json").write_text(json.dumps({"labels": ["neutral", "negation"]}))
+    assert elsewhere.computed(arguments("one_shot"), str(path)).labels == synthetic.NEGATION_CLASSES
+
+    # A prompt that cannot be read any more is what is wrong
+    def no_prompt(args):
+        raise elsewhere.prompts.PromptError("no prompt `clinical` in the file")
+
+    monkeypatch.setattr(elsewhere.prompts, "of_a_run", no_prompt)
+    with pytest.raises(evaluation.NotTested, match="^no prompt `clinical` in the file$"):
+        elsewhere.computed(arguments("few_shot"), str(path))
+
+
+def test_computed_run_is_asked_again_with_what_it_asked_with(monkeypatch, tmp_path):
+    """What a computed run loads to be asked again: its model as it is, after the examples that it shows, or what it kept of its training; the model that is read again is the one that the run read."""
+    from types import SimpleNamespace as Arguments
+
+    from drbenchmark.model.decoders import elsewhere, fine_tuning
+    from drbenchmark.predict import evaluation
+
+    done, now = [], {"revision": "0a1b"}
+    shown = [{"identifier": "3", "asked": "A question.", "answer": "neutral"}, {"identifier": "8", "asked": "Another one.", "answer": "negation"}]
+    task, labels = Arguments(dataset="DrBenchmark/CAS", inputs={"tokens": "words"}), ["negation", "neutral"]
+    monkeypatch.setattr(elsewhere.in_context, "shown_to_the_model", lambda *given: done.append(("examples", *given)) or shown)
+    monkeypatch.setattr(elsewhere.training, "check_copies", lambda args, dataset, **more: done.append(("copies", dataset, more)))
+    monkeypatch.setattr(elsewhere.generation, "load", lambda args: done.append(("model",)) or ("tokenizer", "model", {"device": "mps", "dtype": "float16"}))
+    monkeypatch.setattr(fine_tuning, "kept_by", lambda args, directory: done.append(("kept", directory)) or ("its tokenizer", "what it kept", {"device": "cpu", "dtype": "float32"}))
+    monkeypatch.setattr(elsewhere.model_store, "revision_of", lambda model, loaded: done.append(("revision", model.name, loaded)) or now["revision"])
+    path = tmp_path / "runs" / "cas-cls" / "DrBenchmark-cas-cls-0123.json"
+    kept = tmp_path / "models" / "DrBenchmark-cas-cls-0123"
+    removed = f"The run is computed again, and tested, once its results are removed: {path}"
+
+    def run(method, kept=None, **more):
+        args = Arguments(**{"task": "cas-cls", "method": method, "shots": None, "shot_selection": None, "seed": 4, "thinking": None, "model": "some/writer",
+                            "model_name": "models/some-writer", "hub_model_name": "some/writer", **more})
+        results = {"model_name": kept, "sources": {"model": {"name": "some/writer", "revision": "0a1b"}},
+                   "shots": {"identifiers": ["3", "8"], "answers": ["neutral", "negation"]}}
+        return elsewhere.Computed(args, str(path), results, task, labels, "the prompt", {"train": "the training set"})
+
+    # A run that shows examples: the ones of its seed, then its model as it is, at the revision that the run read
+    asked = run("few_shot", shots=2, shot_selection="balanced", thinking=16).asked(["essai-cls"])
+    assert asked == elsewhere.Asked(task, labels, "model", "tokenizer", "the prompt", shown, None, 16, {"device": "mps", "dtype": "float16"})
+    assert done == [("examples", task, "the prompt", "the training set", 2, 4, labels, "balanced"), ("copies", "DrBenchmark/CAS", {}), ("model",), ("revision", "some/writer", "model")]
+    now["revision"] = "9f8e"
+    with pytest.raises(evaluation.NotTested) as error:
+        run("few_shot", shots=2).asked(["essai-cls"])
+    assert str(error.value) == f"The model of the run, some/writer, is not the one that the run read: its revision was 0a1b, and it is 9f8e now. {removed}"
+    # A run that only asks has no example to show
+    now["revision"] = "0a1b"
+    done.clear()
+    assert run("zero_shot").asked(["essai-cls"]) == elsewhere.Asked(task, labels, "model", "tokenizer", "the prompt", [], None, None, {"device": "mps", "dtype": "float16"})
+    assert [what for what, *_ in done] == ["copies", "model", "revision"]
+
+    # A run that trained small matrices: they are added to the model that it read, which is looked for without its corpus, and is at its revision
+    kept.mkdir(parents=True)
+    (kept / "drbenchmark.json").write_text("{}")
+    (kept / "adapter_config.json").write_text("{}")
+    done.clear()
+    asked = run("lora", "../../models/DrBenchmark-cas-cls-0123").asked(["essai-cls"])
+    assert asked == elsewhere.Asked(task, labels, "what it kept", "its tokenizer", "the prompt", [], None, None, {"device": "cpu", "dtype": "float32"})
+    assert done == [("copies", "DrBenchmark/CAS", {"of_the_corpus": False}), ("kept", str(kept)), ("revision", "some/writer", "what it kept")]
+    now["revision"] = "9f8e"
+    with pytest.raises(evaluation.NotTested, match="^The model of the run, some/writer, is not the one that the run read: "):
+        run("lora", "../../models/DrBenchmark-cas-cls-0123").asked(["essai-cls"])
+    # All the weights that a run trained are in its directory: no other model is read, at any revision
+    (kept / "adapter_config.json").unlink()
+    done.clear()
+    assert run("full_finetuning", "../../models/DrBenchmark-cas-cls-0123").asked(["essai-cls"]).model == "what it kept" and done == [("kept", str(kept))]
+    # A directory that lost what describes it, and a run that kept nothing: the tasks that it would be asked about are named
+    (kept / "drbenchmark.json").unlink()
+    for kept_as, said in (("../../models/DrBenchmark-cas-cls-0123", f"What the run kept of its training is not in {kept} any more: its model cannot be asked about essai-cls, diamed-cls."),
+                          (None, f"The run kept nothing of what it trained, which cannot be asked about essai-cls, diamed-cls: `--keep_model true` keeps it. {removed}")):
+        with pytest.raises(evaluation.NotTested) as error:
+            run("dora", kept_as).asked(["essai-cls", "diamed-cls"])
+        assert str(error.value) == said
+
+
+def test_model_that_is_asked_again_is_at_the_revision_that_the_run_read(monkeypatch):
+    """The model of a run of the HuggingFace Hub changes with its repository: a computed run is not asked again with another revision of it than the one of its results."""
+    from types import SimpleNamespace as Arguments
+
+    from drbenchmark.model.decoders import elsewhere
+    from drbenchmark.predict import evaluation
+
+    asked, now = [], {"revision": "0a1b"}
+    monkeypatch.setattr(elsewhere.model_store, "revision_of", lambda model, loaded: asked.append((model.name, model.location, model.hub_name, loaded)) or now["revision"])
+    args = Arguments(model="some/writer", model_name="models/some-writer", hub_model_name="some/writer")
+    elsewhere.check_revision(args, {"sources": {"model": {"name": "some/writer", "revision": "0a1b"}}}, "loaded", "runs/results.json")
+    assert asked == [("some/writer", "models/some-writer", "some/writer", "loaded")]
+    with pytest.raises(evaluation.NotTested) as error:
+        elsewhere.check_revision(args, {"sources": {"model": {"name": "some/writer", "revision": "9f8e"}}}, "loaded", "runs/results.json")
+    assert str(error.value) == ("The model of the run, some/writer, is not the one that the run read: its revision was 9f8e, and it is 0a1b now. "
+                                "The run is computed again, and tested, once its results are removed: runs/results.json")
+    # A revision that is not known, for a model that is a directory or for results that do not say it: nothing is known to have changed
+    for results in ({}, {"sources": None}, {"sources": {"model": None}}, {"sources": {"model": {"revision": None}}}):
+        elsewhere.check_revision(args, results, "loaded", "runs/results.json")
+    now["revision"] = None
+    elsewhere.check_revision(args, {"sources": {"model": {"revision": "9f8e"}}}, "loaded", "runs/results.json")
+    assert elsewhere.named_at({"name": "some/encoder", "revision": "0a1b"}) == "some/encoder at the revision 0a1b"
+    assert elsewhere.named_at({"name": "models/encoder", "revision": None}) == "models/encoder without a revision"
+
+
 def test_prompts_are_read_without_the_libraries_that_train():
     """The arguments of a run read its prompt, before the libraries are loaded: neither the prompts nor what reads an answer load them."""
     modules = ", ".join(f"drbenchmark.model.decoders.{name}" for name in ("prompts", "shots", *KINDS))

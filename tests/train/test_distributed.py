@@ -61,6 +61,29 @@ def test_processes_share_the_cpu_when_it_is_asked(monkeypatch):
     assert distributed.on_cpu() and distributed.ON_CPU == "DRBENCHMARK_DISTRIBUTED_ON_CPU"
 
 
+def test_task_that_a_run_leaves_is_said_once_by_a_training_that_is_shared(trainer, monkeypatch):
+    """The processes of a shared training are the script of the run too: the run says the tasks of `--test` that it leaves, and not each of them."""
+    from drbenchmark.predict import evaluation
+
+    left = "left-pos is not tested with a model of mine-pos: the classes of its corpus and the ones of the model have no name in common."
+
+    def test_set(name, *others, **more):
+        if name == "left-pos":
+            raise evaluation.NothingInCommon(left)
+
+    said = []
+    monkeypatch.setattr(evaluation, "test_set", test_set)
+    monkeypatch.setattr(trainer.display, "write", said.append)
+    task = types.SimpleNamespace(inputs={"tokens": "words"}, label_names=lambda dataset: ["B-NOM"])
+    for worker, lines in ((False, [left]), (True, [])):
+        monkeypatch.setattr(distributed.arguments, "is_distributed_worker", lambda worker=worker: worker)
+        args = argparse.Namespace(test=["left-pos", "essai-pos"], task="mine-pos", data_dir="corpora/", offline=True, architecture="encoder")
+        trainer.check_tests(args, task, "the corpus")
+        # Each process leaves the task, as the run does: they are given the same ones to test
+        assert args.test == ["essai-pos"] and said == lines
+        said.clear()
+
+
 def test_run_stops_when_its_processes_fail(monkeypatch, tmp_path):
     run = types.SimpleNamespace(args=args_of(), checkpoints=str(tmp_path / "run.checkpoints"))
     monkeypatch.setattr(distributed, "command", lambda args: [sys.executable, "-c", "import sys; sys.exit(3)"])

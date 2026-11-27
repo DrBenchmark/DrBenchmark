@@ -17,6 +17,9 @@ A model that may think before its answer is asked for its answer alone, unless t
 tokens to think with, `--thinking`: it then writes its thoughts first, within this number of
 tokens, and its answer after them (`generation.answer_after_thoughts`). The results of the run
 also have the thoughts of each answer.
+
+A run that shows examples is also asked about the test set of other tasks, `--test`: with its
+prompt and after its examples, see `elsewhere`.
 """
 
 import logging
@@ -96,16 +99,27 @@ def shown_to_each(task, prompt, train, test, number, labels, args):
     that are the closest to it for the encoder of the run, the closest one last. See `shots.closest_examples`,
     which stops the run when the training set does not have this number of examples.
     """
+    of_each, encoder = shown_to_each_of(task, prompt, train, [test], number, labels, args)
+    return of_each[0], encoder
+
+
+def shown_to_each_of(task, prompt, train, tests, number, labels, args):
+    """`shown_to_each` for several test sets: what is shown before each example of each of them, and what describes the encoder.
+
+    The encoder is loaded once, and what a test set is shown does not depend on the other ones:
+    see `shots.closest_examples_of_each`. The test sets of the other tasks that a run is asked
+    about, `--test`, are read with its own.
+    """
     if number > len(train):
         sys.exit(f"`--shots {number}`: the training set of the task has {len(train)} examples.")
-    closest, encoder = shots.closest_examples(task, train, test, number, args)
+    closest, encoder = shots.closest_examples_of_each(task, train, tests, number, args)
     shown = as_shown(task, prompt, train, labels)
     # An example of the training set is often among the closest ones of several examples: it is written once
-    written = {index: shown(index) for index in sorted({index for of_an_example in closest for index in of_an_example})}
-    return [[written[index] for index in of_an_example] for of_an_example in closest], encoder
+    written = {index: shown(index) for index in sorted({index for of_a_set in closest for of_an_example in of_a_set for index in of_an_example})}
+    return [[[written[index] for index in of_an_example] for of_an_example in of_a_set] for of_a_set in closest], encoder
 
 
-def answers_of(model, tokenizer, prompt, task, examples, labels, shown=(), of_each=None, thinking=None, thoughts=None):
+def answers_of(model, tokenizer, prompt, task, examples, labels, shown=(), of_each=None, thinking=None, thoughts=None, described="Test set"):
     """What the model answers for each example: its text, None for an example whose prompt the model cannot read whole.
 
     `shown` are the examples that the model reads before each of them, as `shown_to_the_model` gives
@@ -114,9 +128,10 @@ def answers_of(model, tokenizer, prompt, task, examples, labels, shown=(), of_ea
     `thinking` is the number of tokens that the model is given to think with before each answer,
     for a run that gives it some: the list `thoughts` then gets, for each example, what the model
     wrote before its answer, None when it wrote no thought, and whether its thoughts were ended for it.
+    `described` is what the examples are, for what shows how far the model is.
     """
     template = prompts.compiled(prompt)
-    bar = tqdm(total=len(examples), desc="Test set", unit=" examples", disable=None)
+    bar = tqdm(total=len(examples), desc=described, unit=" examples", disable=None)
     answers = []
     for number, example in enumerate(examples, start=1):
         before = [(one["asked"], one["answer"]) for one in (shown if of_each is None else of_each[number - 1])]
@@ -172,10 +187,21 @@ def answer(task, args=None):
     selection, shown, of_each, written = getattr(args, "shot_selection", None), [], None, {}
     examples = f"{args.shots} example{'s' if args.shots and args.shots > 1 else ''} of the training set"
     after = ""
+    # What a `semantic` run shows before each example of the test set of the other tasks that it is asked about, `--test`
+    elsewhere = None
     try:
         if args.shots and selection == methods.SEMANTIC:
-            # The encoder reads the two sets before the model of the run is loaded: it leaves the memory of the device to it
-            of_each, encoder = shown_to_each(task, prompt, dataset["train"], test, args.shots, labels, args)
+            from . import elsewhere as tested_elsewhere
+
+            # The encoder reads the sets before the model of the run is loaded: it leaves the memory of the device to it. The
+            # test sets of the other tasks are read with the one of the run: the encoder is loaded once
+            others = tested_elsewhere.examples_of(args, task, labels)
+            if others:
+                elsewhere, encoder = tested_elsewhere.shown_to_each_of(task, prompt, dataset["train"], {None: test, **others}, args.shots, labels, args)
+                of_each = elsewhere.pop(None)
+            else:
+                of_each, encoder = shown_to_each(task, prompt, dataset["train"], test, args.shots, labels, args)
+            elsewhere = tested_elsewhere.Semantic(elsewhere or {}, encoder)
             written = {"shots": {"encoder": encoder, "identifiers": [[example["identifier"] for example in of_one] for of_one in of_each]}}
             after = f"each after the {examples} that {'are' if args.shots > 1 else 'is'} the closest to it for {args.shot_encoder}, "
         elif args.shots:
@@ -193,26 +219,23 @@ def answer(task, args=None):
     # Which examples are shown is in the results of the run: an identifier may be as long as a line
     thoughts = f", after at most {thinking} tokens of thoughts" if thinking else ""
     display.write(f"{NAMES.get(args.shots, 'Few-shot')}: {len(test)} examples of the test set, {after}prompt `{prompt.name}` of {display.shown_path(prompt.file)}{thoughts}")
-    write_answers(run, task, model, tokenizer, prompt, test, labels, shown, of_each=of_each, **written)
+    write_answers(run, task, model, tokenizer, prompt, test, labels, shown, of_each=of_each, elsewhere=elsewhere, **written)
 
 
-def write_answers(run, task, model, tokenizer, prompt, test, labels, shown=(), kept=None, of_each=None, **more):
-    """Ask a model for its answer to each example of the test set, read and score its answers, and write the results of the run.
+def read_answers(model, tokenizer, prompt, task, examples, labels, shown=(), of_each=None, thinking=None, described="Test set"):
+    """Ask a model for its answer to each example and read its answers: the prediction of each example, and what the results have of the answers.
 
-    `shown` are the examples that the model reads before each of them, or `of_each` the ones of each
-    example, and `more` what the run has of its own in its results: the examples that it showed, or
-    the state of its training. `kept` is the directory where a run that trained its model wrote what
-    it trained: what describes it is written there, with the scores of the run.
+    A prediction is None for an example that has no answer, and for an answer that cannot be read.
+    The results have every answer as the model wrote it, `texts`, the number of the ones that could
+    not be read, `unread`, and of the examples whose prompt the model cannot read whole, `too_long`;
+    with the thoughts of each answer, for a run that gives its model tokens to think with. The run
+    says how many examples have no answer, and how many thoughts were ended for the model.
+
+    `PromptError` for a prompt that cannot be written for an example.
     """
-    # A run that trains its model teaches it to write its answer after its prompt: only a run that asks a model as it is gives it tokens to think with
-    thinking, thoughts = getattr(run.args, "thinking", None), []
-    try:
-        answers = answers_of(model, tokenizer, prompt, task, test, labels, shown, of_each, thinking, thoughts)
-    except prompts.PromptError as error:
-        sys.exit(str(error))
-
-    references = [task.reference(example, labels, test.features) for example in test]
-    predictions = predictions_of(task, answers, labels, test)
+    thoughts = []
+    answers = answers_of(model, tokenizer, prompt, task, examples, labels, shown, of_each, thinking, thoughts, described)
+    predictions = predictions_of(task, answers, labels, examples)
     too_long = sum(answer is None for answer in answers)
     unread = sum(prediction is None for prediction in predictions)
     of_the_thoughts = {}
@@ -221,17 +244,44 @@ def write_answers(run, task, model, tokenizer, prompt, test, labels, shown=(), k
         of_the_thoughts = {"thoughts": [thought for thought, _ in thoughts], "thoughts_ended_for_the_model": ended_for_the_model}
         if ended_for_the_model:
             logging.warning(
-                f"{ended_for_the_model} of the {len(test)} examples have thoughts that the model did not end within their tokens, {thinking} at most: they were "
+                f"{ended_for_the_model} of the {len(examples)} examples have thoughts that the model did not end within their tokens, {thinking} at most: they were "
                 "ended for it, and it answered after them. `--thinking` gives them more tokens, and a prompt that is long for the model leaves them fewer.")
     if too_long:
         logging.warning(
-            f"{too_long} of the {len(test)} examples have a prompt that the model cannot read whole: it reads {generation.context_of(model)} tokens, "
+            f"{too_long} of the {len(examples)} examples have a prompt that the model cannot read whole: it reads {generation.context_of(model)} tokens, "
             f"with the ones of its {'thoughts and of its ' if thinking else ''}answer. They have no answer.")
+    return predictions, {"texts": answers, "unread": unread, "too_long": too_long, **of_the_thoughts}
 
+
+def write_answers(run, task, model, tokenizer, prompt, test, labels, shown=(), kept=None, of_each=None, elsewhere=None, **more):
+    """Ask a model for its answer to each example of the test set, read and score its answers, and write the results of the run.
+
+    `shown` are the examples that the model reads before each of them, or `of_each` the ones of each
+    example, and `more` what the run has of its own in its results: the examples that it showed, or
+    the state of its training. `kept` is the directory where a run that trained its model wrote what
+    it trained: what describes it is written there, with the scores of the run.
+
+    The model is then asked about the test set of the other tasks that the run names, `--test`,
+    before the results of the run are written: a run whose results are there is tested. `elsewhere`
+    has what a `semantic` run shows before each of their examples. See `elsewhere`.
+    """
+    from . import elsewhere as tested_elsewhere
+
+    # A run that trains its model teaches it to write its answer after its prompt: only a run that asks a model as it is gives it tokens to think with
+    thinking = getattr(run.args, "thinking", None)
+    try:
+        predictions, of_the_answers = read_answers(model, tokenizer, prompt, task, test, labels, shown, of_each, thinking)
+    except prompts.PromptError as error:
+        sys.exit(str(error))
+
+    references = [task.reference(example, labels, test.features) for example in test]
     metrics = task.metrics(references, predictions, labels)
     described = {**prompt.described(), "chat_template": tokenizer.chat_template is not None}
     if kept is not None:
-        training.describe_decoder(run, model, described, metrics, kept, validation=more.get("validation"), answers={"examples": len(test), "unread": unread})
+        training.describe_decoder(
+            run, model, described, metrics, kept, validation=more.get("validation"), answers={"examples": len(test), "unread": of_the_answers["unread"]})
+    # What the evaluations of the model on the other tasks show comes after the scores of the run
+    shown_after = []
     training.write_results(
         run,
         metrics=metrics,
@@ -240,7 +290,10 @@ def write_answers(run, task, model, tokenizer, prompt, test, labels, shown=(), k
         real_labels=[in_results(task, reference, labels) for reference in references],
         system_predictions=[in_results(task, prediction, labels) for prediction in predictions],
         loaded=model,
-        answers={"texts": answers, "unread": unread, "too_long": too_long, **of_the_thoughts},
+        before=tested_elsewhere.during(run, task, model, tokenizer, prompt, labels, shown, elsewhere, shown_after.append),
+        answers=of_the_answers,
         prompt=described,
         **more,
     )
+    for line in shown_after:
+        display.write(line)

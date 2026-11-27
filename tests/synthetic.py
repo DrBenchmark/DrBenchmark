@@ -115,12 +115,16 @@ E3C_LANGUAGES = ("French", "Basque", "English", "Italian", "Spanish")
 MANTRAGSC_SUBSETS = {"fr": ("emea", "medline", "patents"), "de": ("emea", "medline", "patents"), "en": ("emea", "patents"), "es": ("emea", "medline"), "nl": ("emea", "medline")}
 
 
-def cas_like(negation_tags, speculation_tags):
-    """CAS and ESSAI share their schema: only the scope labels differ."""
+def cas_like(negation_tags, speculation_tags, first=0):
+    """CAS and ESSAI share their schema: the scope labels differ, and the sentences that are classified, which begin at the sentence `first`.
+
+    A model that is asked about the test set of the other corpus reads other sentences than the ones of its own, under
+    other identifiers: the number of their sentence.
+    """
     return {
         "pos": token_classification(POS_TAGS, tag_column="pos_tags"),
         "cls": build(
-            {"id": str, "tokens": sentence, "label": lambda i: i % len(NEGATION_CLASSES)},
+            {"id": lambda i: str(first + i), "tokens": lambda i: sentence(first + i), "label": lambda i: i % len(NEGATION_CLASSES)},
             {"id": Value("string"), "tokens": Sequence(Value("string")), "label": ClassLabel(names=NEGATION_CLASSES)},
         ),
         "ner_neg": token_classification(negation_tags),
@@ -246,6 +250,7 @@ def build_all():
         "essai": cas_like(
             ["O", "B_cue_neg", "B_scope_neg", "I_scope_neg"],
             ["O", "B_cue_spec", "B_scope_spec", "I_scope_spec"],
+            first=4,
         ),
         "quaero": {subset: token_classification(UMLS_TAGS) for subset in ("emea", "medline")},
         "e3c": {

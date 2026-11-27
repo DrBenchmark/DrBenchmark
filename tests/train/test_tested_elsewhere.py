@@ -173,11 +173,10 @@ def test_task_that_a_model_cannot_be_tested_on_stops_its_run_before_it_trains(ru
         run = run_recipe(*arguments)
         assert run.returncode == 1 and said in run.log.strip().splitlines()[-1] and "Traceback" not in run.log, run.log[-2000:]
         assert run.run_files == [] and "Training: " not in run.log
-    # A decoder: the model that is tested is the one of a run that fine-tunes an encoder
+    # A decoder that is only asked has nothing of its own to test: see tests/train/test_decoders.py for the ones that show examples, or that are trained
     run = run_recipe("frenchmedmcqa-mcqa", tiny_decoder, "--architecture", "decoder", "--test", "mediqal-mcqa_mcqm")
     assert run.returncode == 1 and run.run_files == []
-    assert run.log.strip().splitlines()[-1].startswith("`--test mediqal-mcqa_mcqm`: ")
-    assert run.log.strip().splitlines()[-1].endswith(" is a decoder, and the model that is evaluated on the test set of another task is the one of a run that fine-tunes an encoder.")
+    assert run.log.strip().splitlines()[-1] == "`--test mediqal-mcqa_mcqm`: a `zero_shot` run shows no example to its model and trains nothing. It has nothing of its own to test on another task: a run of this task asks the same model. A decoder is tested on another task after the examples that its run shows, `one_shot` and `few_shot`, or once it is trained."
 
 
 def test_try_is_tested_on_as_many_examples(run_recipe, tiny_bert):
@@ -201,11 +200,39 @@ def test_model_that_is_not_kept_is_tested_by_its_run(run_recipe, tiny_bert, synt
                  "--epochs", "1", "--keep_model", "false", "--test", "essai-pos"]
     again = run_command(run.task.command(tiny_bert) + arguments, cwd=run.directory)
     assert again.returncode == 0 and "This configuration was already computed" in again.stdout and "Test set of essai-pos: " in again.stdout, again.stdout + again.stderr
-    again = run_command(run.task.command(tiny_bert) + arguments + ["quaero-ner_emea"], cwd=run.directory)
-    assert again.returncode == 1 and "Traceback" not in again.stderr
-    assert again.stderr.strip().splitlines()[-1].startswith(
-        "The run did not keep its model (`--keep_model false`), which cannot be evaluated on quaero-ner_emea. The run is computed again, and tested, once its results are removed: ")
+    # A task that is not one for this model, as a list that several runs are given has: the run leaves it without its model, each time it is started
+    left = "quaero-ner_emea is not tested with a model of cas-pos: the classes of its corpus ("
+    for _ in range(2):
+        again = run_command(run.task.command(tiny_bert) + arguments + ["quaero-ner_emea"], cwd=run.directory)
+        assert again.returncode == 0 and "Traceback" not in again.stderr, again.stdout + again.stderr
+        assert [line.startswith(left) for line in again.stdout.splitlines()].count(True) == 1 and "Test set of essai-pos: " in again.stdout
     assert sorted(run.evaluations) == ["essai-pos"]
+    # An evaluation that is missing cannot be computed: the run says which one, after the task that it leaves
+    [written] = [path for path in (run.directory / "runs").glob("*.json") if path != run.run_files[0]]
+    written.unlink()
+    again = run_command(run.task.command(tiny_bert) + arguments[:-1] + ["quaero-ner_emea", "essai-pos"], cwd=run.directory)
+    assert again.returncode == 1 and "Traceback" not in again.stderr and not written.exists()
+    assert any(line.startswith(left) for line in again.stdout.splitlines())
+    assert again.stderr.strip().splitlines()[-1].startswith(
+        "The run did not keep its model (`--keep_model false`), which cannot be evaluated on essai-pos. The run is computed again, and tested, once its results are removed: ")
+
+
+def test_model_that_a_run_kept_is_enough_to_test_it(run_recipe, tiny_bert, synthetic_data, tmp_path):
+    """A computed run is tested from the directory of the model that it kept, which names its classes: its corpus does not have to be there any more."""
+    run = run_recipe("cas-pos", tiny_bert, "--test", "essai-pos")
+    [written] = [path for path in (run.directory / "runs").glob("*.json") if path != run.run_files[0]]
+    before = read_json(written)
+    written.unlink()
+    # Corpora that have the ones of the tasks that are tested, and not the one of CAS
+    for corpus in ("essai", "quaero"):
+        os.symlink(synthetic_data / corpus, tmp_path / corpus)
+    arguments = ["--data_dir", f"{tmp_path}/", "--output_dir", f"{run.directory / 'models'}/", "--run_dir", f"{run.directory / 'runs'}/", "--offline", "True", "--seed", "0",
+                 "--epochs", "1", "--test", "quaero-ner_emea", "essai-pos"]
+    again = run_command(run.task.command(tiny_bert) + arguments, cwd=run.directory)
+    assert again.returncode == 0 and "This configuration was already computed" in again.stdout and "Traceback" not in again.stderr, again.stdout + again.stderr
+    assert "quaero-ner_emea is not tested with a model of cas-pos: the classes of its corpus (" in again.stdout
+    after = read_json(written)
+    assert after["predictions"] == before["predictions"] and close(after["metrics"], before["metrics"]) and after["evaluation"] == before["evaluation"]
 
 
 # ---------------------------------------------------------------------------------------------

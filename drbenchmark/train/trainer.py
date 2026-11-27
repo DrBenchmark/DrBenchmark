@@ -75,7 +75,7 @@ class Trainer(TrainerOfTheLibrary):
             torch.set_rng_state(state)
 
 
-def check_copies(args, dataset=None):
+def check_copies(args, dataset=None, of_the_corpus=True):
     """Stop the script when the corpus or the model of its run cannot be read, and say what to do.
 
     A corpus of the HuggingFace Hub that is not saved is downloaded and saved, and a model
@@ -85,12 +85,15 @@ def check_copies(args, dataset=None):
     one of its files stops the script too, as a model that the libraries which are installed
     are too old to load and a model whose own code may not be executed. A copy that an earlier
     version saved is said.
+
+    The model alone is looked at without `of_the_corpus`: a computed run that is asked again with
+    what it kept of its training does not read its corpus.
     """
     dataset = dataset or args.dataset
     missing, downloaded = [], []
     corpus = corpus_registry.find(dataset)
     on_the_hub = corpus is not None and corpus.source is not None
-    if corpus_store.saved_directory(dataset, args.subset, args.data_dir) is None and (args.offline or not on_the_hub):
+    if of_the_corpus and corpus_store.saved_directory(dataset, args.subset, args.data_dir) is None and (args.offline or not on_the_hub):
         missing.append(corpus_store.not_saved(dataset, args.subset, args.data_dir))
         if on_the_hub:
             downloaded.append("the corpus")
@@ -163,6 +166,8 @@ def check_tests(args, task, dataset):
     not once the model is trained. A task whose corpus has no class of the corpus of the run is not
     one that this model is tested on: it is said, and left. A command gives one list of tasks to
     the runs of several tasks of one kind, and each of them tests its model on the ones that it can.
+    The run of a decoder asks with its prompt: a task that does not give the columns that this
+    prompt reads is said and left too.
     """
     names = getattr(args, "test", None)
     if not names or task is None:
@@ -170,13 +175,16 @@ def check_tests(args, task, dataset):
     from ..predict import evaluation
 
     tested = []
+    columns = task.inputs if getattr(args, "architecture", None) == methods.DECODER else None
     try:
         for name in names:
             try:
-                evaluation.test_set(name, task, task.label_names(dataset), args.task, args.data_dir, args.offline, max_test_samples=1)
+                evaluation.test_set(name, task, task.label_names(dataset), args.task, args.data_dir, args.offline, max_test_samples=1, columns=columns)
                 tested.append(name)
-            except evaluation.NothingInCommon as nothing:
-                display.write(str(nothing))
+            except evaluation.Unsuited as unsuited:
+                # The processes that share a training are this script too: the run says it once, and not each of them
+                if not distributed.is_worker():
+                    display.write(str(unsuited))
     except evaluation.NotTested as error:
         sys.exit(str(error))
     args.test = tested or None

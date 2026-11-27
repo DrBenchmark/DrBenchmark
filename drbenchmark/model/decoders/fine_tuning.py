@@ -29,6 +29,7 @@ as large as the model, when `--keep_model true` is given. See `keep`.
 import dataclasses
 import importlib.util
 import logging
+import os
 import sys
 
 import torch
@@ -46,6 +47,8 @@ OF_THE_MODEL = ("input_ids", "attention_mask", "labels")
 CHECKPOINT = "loss"
 # The methods whose small matrices are added to weights that stay as they are saved: on a GPU of NVIDIA, in half precision for most decoders
 ON_WEIGHTS_AS_SAVED = (methods.LORA, methods.DORA)
+# The file that says which model small matrices are added to, in the directory where a run keeps them
+OF_ADAPTERS = "adapter_config.json"
 
 
 def four_bits():
@@ -62,6 +65,20 @@ def four_bits():
     return BitsAndBytesConfig(load_in_4bit=True, bnb_4bit_quant_type="nf4", bnb_4bit_use_double_quant=True, bnb_4bit_compute_dtype=torch.bfloat16)
 
 
+def in_four_bits(args, options):
+    """The model of a `qlora` run: its weights are loaded in 4 bits, and the library prepares it for its training.
+
+    What is not in 4 bits, as the weights that normalise, is then in single precision. A run that
+    is asked again with the small matrices that it kept loads its model in the same way: it
+    computes with the weights that the run computed with.
+    """
+    import peft
+
+    # The weights are loaded on the GPU itself: the ones of 4 bits are not moved
+    model = generation.MODEL_CLASS.from_pretrained(args.model_name, quantization_config=four_bits(), device_map={"": 0}, **options)
+    return peft.prepare_model_for_kbit_training(model)
+
+
 def load(args):
     """The tokenizer and the model that a run trains, with the small matrices of its method when it has some: (tokenizer, model).
 
@@ -73,11 +90,7 @@ def load(args):
     options = training.code_options(args)
     tokenizer = AutoTokenizer.from_pretrained(args.model_name, use_fast=True, **options)
     if args.method == methods.QLORA:
-        # The weights are loaded on the GPU itself: the ones of 4 bits are not moved
-        model = generation.MODEL_CLASS.from_pretrained(args.model_name, quantization_config=four_bits(), device_map={"": 0}, **options)
-        import peft
-
-        model = peft.prepare_model_for_kbit_training(model)
+        model = in_four_bits(args, options)
     else:
         precision = "auto" if device == "cuda" and args.method in ON_WEIGHTS_AS_SAVED else torch.float32
         model = generation.MODEL_CLASS.from_pretrained(args.model_name, **{generation.PRECISION: precision}, low_cpu_mem_usage=True, **options)
@@ -91,6 +104,34 @@ def load(args):
             use_dora=args.method == methods.DORA)
         model = with_adapters(args, model, adapters)
     return tokenizer, model
+
+
+def kept_by(args, directory):
+    """The tokenizer and the model of a run that trained a decoder, from what it kept of its training in a directory, and what describes what the model is on: (tokenizer, model, hardware).
+
+    The small matrices of the run are given back to the model that they were added to, which is
+    loaded as the run loaded it, or the directory has all the weights that the run trained. The
+    model is on what the run is computed on, to answer as the run asked it. `OSError` or
+    `ValueError` from the libraries when the directory does not have what the run kept there.
+    """
+    device = generation.device_of(args)
+    options = training.code_options(args)
+    tokenizer = AutoTokenizer.from_pretrained(directory, use_fast=True, **options)
+    matrices = os.path.isfile(os.path.join(directory, OF_ADAPTERS))
+    if args.method == methods.QLORA:
+        model = in_four_bits(args, options)
+    else:
+        precision = "auto" if device == "cuda" and args.method in ON_WEIGHTS_AS_SAVED else torch.float32
+        model = generation.MODEL_CLASS.from_pretrained(args.model_name if matrices else directory, **{generation.PRECISION: precision}, low_cpu_mem_usage=True, **options)
+    if matrices:
+        import peft
+
+        model = peft.PeftModel.from_pretrained(model, directory)
+    if args.method != methods.QLORA:
+        # The weights of 4 bits are loaded on the GPU itself, and are not moved
+        model.to(device)
+    model.eval()
+    return tokenizer, model, generation.hardware_of(device, model)
 
 
 def with_adapters(args, model, adapters):

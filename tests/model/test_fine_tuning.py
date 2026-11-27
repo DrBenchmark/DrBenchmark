@@ -283,6 +283,63 @@ def test_weights_of_four_bits_are_loaded_on_the_gpu(fine_tuning, generation, loa
     ]
 
 
+def test_what_a_run_kept_is_given_back_to_the_model_as_the_run_loaded_it(fine_tuning, generation, monkeypatch, tmp_path):
+    """A computed run is asked again with what it kept: its small matrices on the model as the run loaded it, or the weights of the directory. The model of `qlora` is prepared as its training prepared it."""
+    import peft
+    import torch
+
+    asked, device = [], {"name": "cpu"}
+
+    class Model:
+        """What stands for a model: it says its name and its precision, and what is done with it."""
+
+        def __init__(self, name, dtype=torch.float32):
+            self.name, self.dtype = name, dtype
+
+        def to(self, where):
+            asked.append(("moved", self.name, where))
+
+        def eval(self):
+            asked.append(("evaluates", self.name))
+
+    monkeypatch.setattr(generation, "device_of", lambda args: device["name"])
+    monkeypatch.setattr(torch.cuda, "device_count", lambda: 0)
+    monkeypatch.setattr(fine_tuning.AutoTokenizer, "from_pretrained", lambda name, **options: asked.append(("tokenizer", name, options)) or "tokenizer")
+    monkeypatch.setattr(generation.MODEL_CLASS, "from_pretrained", lambda name, **options: asked.append(("model", name, options)) or Model("model"))
+    monkeypatch.setattr(peft.PeftModel, "from_pretrained", lambda model, directory: asked.append(("matrices", model.name, directory)) or Model("with matrices", torch.bfloat16))
+    monkeypatch.setattr(peft, "prepare_model_for_kbit_training", lambda model: asked.append(("for 4 bits", model.name)) or Model("of 4 bits"))
+    monkeypatch.setattr(fine_tuning, "four_bits", lambda: "4 bits")
+    matrices, whole = tmp_path / "matrices", tmp_path / "whole"
+    for directory in (matrices, whole):
+        directory.mkdir()
+    (matrices / fine_tuning.OF_ADAPTERS).write_text("{}")
+    assert fine_tuning.OF_ADAPTERS == "adapter_config.json"
+    code = {"trust_remote_code": False}
+
+    def kept_by(method, directory, on):
+        asked.clear()
+        device["name"] = on
+        tokenizer, model, hardware = fine_tuning.kept_by(arguments(method), str(directory))
+        assert tokenizer == "tokenizer" and asked[0] == ("tokenizer", str(directory), {"use_fast": True, **code})
+        assert hardware == {"device": on, "gpus": [], "processes": 1, "strategy": None, "dtype": str(model.dtype).replace("torch.", "")}
+        return model.name, asked[1:]
+
+    # The small matrices are added to the model of the run, in the precision of the run: the one of its files on a GPU of NVIDIA
+    for method in ("lora", "dora"):
+        for on, precision in (("cpu", torch.float32), ("mps", torch.float32), ("cuda", "auto")):
+            assert kept_by(method, matrices, on) == ("with matrices", [
+                ("model", "some/writer", {generation.PRECISION: precision, "low_cpu_mem_usage": True, **code}),
+                ("matrices", "model", str(matrices)), ("moved", "with matrices", on), ("evaluates", "with matrices")])
+    # All the weights that a run trained are the ones of its directory, in single precision
+    for on in ("cpu", "cuda"):
+        assert kept_by("full_finetuning", whole, on) == ("model", [
+            ("model", str(whole), {generation.PRECISION: torch.float32, "low_cpu_mem_usage": True, **code}), ("moved", "model", on), ("evaluates", "model")])
+    # The model of 4 bits is loaded on the GPU and prepared as for its training, before its matrices are added: it is not moved
+    assert kept_by("qlora", matrices, "cuda") == ("with matrices", [
+        ("model", "some/writer", {"quantization_config": "4 bits", "device_map": {"": 0}, **code}),
+        ("for 4 bits", "model"), ("matrices", "of 4 bits", str(matrices)), ("evaluates", "with matrices")])
+
+
 def test_qlora_stops_where_the_weights_cannot_be_loaded_in_four_bits(fine_tuning, monkeypatch):
     """Without the library that loads them, or without a GPU of NVIDIA: the run says which, and what trains the same matrices."""
     import importlib.util

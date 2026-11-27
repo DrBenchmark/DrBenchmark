@@ -62,14 +62,18 @@ def load(args):
     model = MODEL_CLASS.from_pretrained(args.model_name, **{PRECISION: torch.float32 if device == "cpu" else "auto"}, low_cpu_mem_usage=True, **options)
     model.to(device)
     model.eval()
-    hardware = {
+    return tokenizer, model, hardware_of(device, model)
+
+
+def hardware_of(device, model):
+    """What describes, for the results, what a model that is asked is computed on: its device, the GPUs of the machine, and the precision of its weights."""
+    return {
         "device": device,
         "gpus": [torch.cuda.get_device_name(index) for index in range(torch.cuda.device_count())] if device == "cuda" else [],
         "processes": 1,
         "strategy": None,
         "dtype": str(model.dtype).replace("torch.", ""),
     }
-    return tokenizer, model, hardware
 
 
 def context_of(model):
