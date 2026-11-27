@@ -397,7 +397,7 @@ def test_run_shows_a_line_for_its_epoch_then_the_scores_of_its_test_set(task, ru
     assert cells["method"] == ("full_finetuning", "implicit: the first method of an encoder")
     assert cells["devices"] == ("1", "implicit: one GPU, the first one that is visible, or the CPU")
     assert cells["max_position_embeddings"] == ("512", str(REPO / "config.yaml")) and cells["keep_model"] == ("true", "implicit: a run keeps its best model")
-    assert cells.get("kept_epoch") == (("lowest rmse", "implicit: the score of a similarity is an error") if task.kind == "regr" else None)
+    assert cells.get("kept_epoch") == (("highest edrm", "implicit: the score of the validation set that chooses the model of a similarity") if task.kind == "regr" else None)
     # The tokenizer of this model says the word of a sub-token: the run has nothing to say of the label of a word
     assert "label_of_a_word" not in cells and "label_of_a_word" not in without and hyperparameters["label_of_a_word"] is None
     assert all(origin == "command line" or origin.startswith("implicit: ") or origin.endswith(".yaml") for _, origin in cells.values())

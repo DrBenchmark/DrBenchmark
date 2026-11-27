@@ -2,6 +2,7 @@
 
 import logging
 
+import numpy as np
 from scipy import stats
 from sklearn.metrics import root_mean_squared_error
 
@@ -10,9 +11,13 @@ LOWEST, HIGHEST = 0, 5
 
 
 def validation(labels, predictions):
-    """The score that a training computes on the validation set: the root of the mean squared error."""
-    rmse = root_mean_squared_error(labels, predictions)
-    return {"rmse": rmse}
+    """The scores that a training computes on the validation set: the EDRM, which chooses the model that a run keeps, and the root of the mean squared error.
+
+    The EDRM is the one of the test set, see `edrm`, computed with the numbers of 32 bits of a run.
+    """
+    expected, predicted = (np.asarray(values, dtype=np.float32).reshape(-1) for values in (labels, predictions))
+    pairs = range(len(expected))
+    return {"edrm": float(edrm(dict(zip(pairs, expected)), dict(zip(pairs, predicted)))), "rmse": float(root_mean_squared_error(expected, predicted))}
 
 
 def bounded(score):

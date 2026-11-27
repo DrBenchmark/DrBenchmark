@@ -451,25 +451,25 @@ def test_gradient_accumulation_given_on_the_command_line(run_recipe, tiny_bert):
 
 
 @pytest.mark.parametrize("task", [task for task in ALL_TASKS if task.kind == "regr"], ids=task_ids)
-def test_regression_keeps_the_checkpoint_with_the_lowest_rmse(task, run_recipe, tiny_bert):
-    """The score of a similarity is an error: the model of a run is the one of the epoch whose RMSE is the lowest on the validation set.
+def test_regression_keeps_the_checkpoint_with_the_highest_edrm(task, run_recipe, tiny_bert):
+    """The model of a run of a similarity task is the one of the epoch whose EDRM, the score of the task, is the highest on the validation set.
 
-    The library that trains takes the highest value of a score for the best one, unless it is a loss: until it was
-    told otherwise, a run kept the model of the epoch whose RMSE was the highest.
+    It was chosen on the RMSE of this set: the highest one, which the library that trains took for the best, then the lowest one.
     """
-    # A high learning rate makes the RMSE clearly different from one epoch to the next
+    # A high learning rate makes the scores clearly different from one epoch to the next
     run = run_recipe(task.name, tiny_bert, "--epochs", "3", "--learning_rate", "0.01")
     result, state = run.result, run.result["trainer_state"]
-    rmse = [log["eval_rmse"] for log in state["log_history"] if "eval_rmse" in log][:3]
-    assert len(rmse) == 3 and max(rmse) > min(rmse)
-    assert state["best_metric"] == pytest.approx(min(rmse)) and state["best_metric"] != pytest.approx(max(rmse))
-    assert result["validation"] == {"metric": "rmse", "score": state["best_metric"]}
+    epochs = [log for log in state["log_history"] if "eval_edrm" in log][:3]
+    edrm, rmse = [log["eval_edrm"] for log in epochs], [log["eval_rmse"] for log in epochs]
+    assert len(edrm) == 3 and max(edrm) > min(edrm) and all(0 <= value <= 1 for value in edrm) and all(value > 0 for value in rmse)
+    assert state["best_metric"] == pytest.approx(max(edrm)) and state["best_metric"] != pytest.approx(min(edrm))
+    assert result["validation"] == {"metric": "edrm", "score": state["best_metric"]}
     # The checkpoint of this epoch is the one that the run read again, and what it shows says which epoch it is
-    best = rmse.index(min(rmse)) + 1
+    best = edrm.index(max(edrm)) + 1
     assert state["best_model_checkpoint"].endswith(f"checkpoint-{best * state['global_step'] // 3}")
-    assert f"* The model of epoch {best} is kept: rmse {min(rmse):.4f} on the validation set." in run.log.splitlines()
+    assert f"* The model of epoch {best} is kept: edrm {max(edrm):.4f} on the validation set." in run.log.splitlines()
     # The run says which epoch it keeps: it is not a run of before, which kept another one
-    assert result["hyperparameters"]["kept_epoch"] == "lowest rmse"
+    assert result["hyperparameters"]["kept_epoch"] == "highest edrm"
 
 
 @pytest.fixture(scope="module")

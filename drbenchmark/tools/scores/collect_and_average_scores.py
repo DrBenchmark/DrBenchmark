@@ -151,15 +151,16 @@ def normalise(value):
 
 
 def earlier_similarity(hyperparameters):
-    """Whether a run fine-tuned an encoder for a similarity task before such a run kept the epoch of its lowest error.
+    """Whether a run fine-tuned an encoder for a similarity task before such a run said which epoch it keeps.
 
-    The checkpoint of these tasks is chosen on the RMSE of the validation set. The library that
+    The checkpoint of these tasks was chosen on the RMSE of the validation set. The library that
     trains took its highest value for the best one: these runs kept the model of the epoch whose RMSE
     is the highest, often the first one, and their scores are the ones of this model. A run that
-    keeps the epoch of the lowest RMSE says so, `kept_epoch`, and has another name.
+    keeps another epoch says which one, `kept_epoch`, and has another name: the one of the lowest
+    RMSE, then the one of the highest EDRM.
     """
     kind = registry.kind_of(hyperparameters.get("task") or "")
-    return (kind is not None and kind.lower_is_better and hyperparameters.get("architecture", ENCODER) == ENCODER
+    return (kind is registry.SIMILARITY and hyperparameters.get("architecture", ENCODER) == ENCODER
             and hyperparameters.get(KEPT_EPOCH) is None)
 
 
@@ -367,8 +368,8 @@ def main():
               "or --max_test_samples) is a try, and its scores are not the ones of its task.")
 
     if earlier:
-        print(f"{earlier} run{'s' if earlier > 1 else ''} of a similarity task {'were' if earlier > 1 else 'was'} computed before such a run kept the epoch of its lowest RMSE "
-              "on the validation set: the model of the epoch whose RMSE is the highest was kept, and the scores are the ones of this model. "
+        print(f"{earlier} run{'s' if earlier > 1 else ''} of a similarity task {'were' if earlier > 1 else 'was'} computed before such a run said which epoch it keeps: "
+              "the model of the epoch whose RMSE is the highest on the validation set was kept, and the scores are the ones of this model. "
               "Their EDRM also counts a predicted score outside of 0 to 5 as an answer that is missing. "
               "The command that trains computes these runs again, under other names.")
 

@@ -34,8 +34,9 @@ EARLIER_NAMES = {"train_ratio": "fewshot"}
 # keep their names. `method`, what a run does with its model, was the fine-tuning of all the weights of an encoder: the
 # model was an encoder, had no prompt, was shown no example, and no small matrix was added to its layers.
 # `kept_epoch` is the epoch whose model a run keeps, for the runs that say it: a similarity task, whose runs kept the
-# epoch of the highest error of the validation set until they said that they keep the one of the lowest. These runs
-# are other runs than the ones of before, under other names: see `arguments.read_arguments`.
+# epoch of the highest error of the validation set until they said which one they keep, the one of the lowest error then
+# the one of the highest score of the task. These runs are other runs than the ones of before, under other names: see
+# `arguments.read_arguments`.
 # `label_of_a_word` is the sub-token whose label is the one of its word, for the runs that say it: the ones of a model
 # that is given its words one by one, FlauBERT, on a task that labels words. They scored one label per sub-token
 # until they said that they score the one of the first sub-token of each word: other runs too, under other names.

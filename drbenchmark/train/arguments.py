@@ -578,13 +578,13 @@ def read_arguments(argv=None, origins=None):
         for name in ('prompt', 'prompt_file', 'prompt_digest'):
             decided(name, None)
 
-    # The epoch whose model a run keeps is the one of the best score of its validation set. A similarity is scored by an
-    # error, whose lowest value is the best one: a run that fine-tunes an encoder for it says that it keeps the epoch of
-    # the lowest error. The runs that were computed before kept the one of the highest: they do not say it, are other
-    # runs, and have other names. A decoder that is trained keeps the epoch of its lowest loss, whatever its task
+    # The epoch whose model a run keeps is the one of the best score of its validation set. A run that fine-tunes an encoder
+    # for a similarity task says which one: the one of its highest EDRM, the score of the task. The runs that were computed
+    # before chose it on the RMSE: they kept the epoch of the highest one and do not say it, then the one of the lowest one.
+    # They are other runs, under other names. A decoder that is trained keeps the epoch of its lowest loss, whatever its task
     kind = scores_registry.kind_of(args['task'] or "")
-    lowest = args['architecture'] != DECODER and kind is not None and kind.lower_is_better
-    decided('kept_epoch', f"lowest {kind.checkpoint}" if lowest else None, "the score of a similarity is an error")
+    said = kind.kept_epoch if args['architecture'] != DECODER and kind is not None else None
+    decided('kept_epoch', said, "the score of the validation set that chooses the model of a similarity")
 
     # The label of a word is the one that the model gives to its first sub-token. FlauBERT is given the words of a sentence
     # one by one, and each sub-token of a word learns the label of the word: a run that fine-tunes it for a task that labels

@@ -806,7 +806,7 @@ def similarity_run(runs, name, kept_epoch=None, scores=(0.6, 0.3), **hyperparame
     (directory / f"{name}.json").write_text(json.dumps(run))
 
 
-BEFORE_THE_LOWEST_RMSE = (" computed before such a run kept the epoch of its lowest RMSE on the validation set: the model of the epoch whose RMSE is the highest "
+BEFORE_THE_LOWEST_RMSE = (" computed before such a run said which epoch it keeps: the model of the epoch whose RMSE is the highest on the validation set "
                           "was kept, and the scores are the ones of this model. Their EDRM also counts a predicted score outside of 0 to 5 as an answer that is missing. "
                           "The command that trains computes these runs again, under other names.")
 
@@ -830,21 +830,26 @@ def test_similarity_runs_of_before_are_said_to_have_kept_another_epoch(runs):
 
 
 def test_similarity_runs_of_before_are_not_averaged_with_the_ones_that_keep_their_best_epoch(runs):
-    """A run that keeps the epoch of its lowest RMSE says so: its scores are the ones of another model than the ones of a run of before, and they are not averaged together."""
+    """A run that keeps the epoch of its highest EDRM says so: its scores are the ones of another model than the ones of a run of before, and they are not averaged together."""
     similarity_run(runs, "before", scores=(0.5, 0.2), seed=0)
     similarity_run(runs, "before_too", scores=(0.6, 0.3), seed=1)
-    similarity_run(runs, "now", kept_epoch="lowest rmse", scores=(0.7, 0.8), seed=0)
+    similarity_run(runs, "now", kept_epoch="highest edrm", scores=(0.7, 0.8), seed=0)
+    # A run that chose its epoch on the lowest RMSE of its validation set is neither a run of before nor one of today
+    similarity_run(runs, "between", kept_epoch="lowest rmse", scores=(0.65, 0.7), seed=2)
     completed = runs.collect_and_average_scores()
     assert completed.returncode == 1 and not (runs.reports / "results.json").exists()
     assert ("some/model | clister-regr | 1.0 of the training set\n"
             "    kept_epoch (the epoch whose model a run of a similarity task keeps: a run that does not say it kept the one of the highest RMSE of the validation set)\n"
             "        not set: 2 run(s)\n") in completed.stderr
-    assert "        lowest rmse: 1 run(s)\n            runs/clister-regr/now.json\n" in completed.stderr and "--ignore kept_epoch" in completed.stderr
+    assert "        highest edrm: 1 run(s)\n            runs/clister-regr/now.json\n" in completed.stderr and "--ignore kept_epoch" in completed.stderr
+    assert "        lowest rmse: 1 run(s)\n            runs/clister-regr/between.json\n" in completed.stderr
+    # The runs of before are the ones that say nothing: two, and not the one that kept the epoch of its lowest RMSE
+    assert "2 runs of a similarity task were" + BEFORE_THE_LOWEST_RMSE in completed.stdout
 
-    # Once the runs of before are moved away, the ones of today are averaged, and nothing is said of them
-    for name in ("before", "before_too"):
+    # Once the other runs are moved away, the ones of today are averaged, and nothing is said of them
+    for name in ("before", "before_too", "between"):
         (runs.repository / "runs" / "clister-regr" / f"{name}.json").unlink()
-    similarity_run(runs, "now_too", kept_epoch="lowest rmse", scores=(0.9, 0.6), seed=1)
+    similarity_run(runs, "now_too", kept_epoch="highest edrm", scores=(0.9, 0.6), seed=1)
     completed = runs.collect_and_average_scores()
     assert completed.returncode == 0, completed.stderr[-3000:]
     assert "of a similarity task" not in completed.stdout

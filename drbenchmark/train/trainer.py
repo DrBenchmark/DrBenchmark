@@ -185,8 +185,8 @@ def training_arguments(run, metric_for_best_model, **kwargs):
     """Arguments of the Trainer: one evaluation per epoch, and the best checkpoint is kept.
 
     The best checkpoint is the one of the highest score of the validation set, unless the lowest
-    value of this score is the best one: an error, as the RMSE of a similarity. The library takes
-    every score for one whose highest value is the best, but a loss: it is told otherwise.
+    value of this score is the best one: an error, as the RMSE that the script of a task may name.
+    The library takes every score for one whose highest value is the best, but a loss: it is told otherwise.
 
     The batch size is the one of the task on one device. The processes of a distributed
     training share each batch: each of them reads its part of it.

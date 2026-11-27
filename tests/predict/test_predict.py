@@ -264,6 +264,20 @@ def test_lowest_error_is_the_best_similarity_run(recent, runs, predict):
     assert not predict.read_runs("cas-pos")[0].lower_is_better
 
 
+def test_highest_edrm_is_the_best_similarity_run_of_today(runs, predict):
+    """A similarity run chooses its epoch on the EDRM of its validation set, which is better when it is higher: the run of the highest one is taken."""
+    scores = {"EDRM": 0.5, "spearman_correlation_coef": 0.25, "spearman_correlation_p": 0.01}
+    runs.write(task="clister-regr", seed=0, validation=0.6, metric="edrm", metrics=scores)
+    best = runs.write(task="clister-regr", seed=1, validation=0.8, metric="edrm", metrics=scores)
+    runs.write(task="clister-regr", seed=2, validation=0.7, metric="edrm", metrics=scores)
+    read = predict.read_runs()
+    assert not any(run.lower_is_better for run in read) and predict.best_run(read).path == str(best)
+    # A run that chose its epoch on the RMSE is not taken in its place, however low its error: an EDRM is not compared with an error
+    runs.write(task="clister-regr", seed=3, validation=0.01, metric="rmse", metrics=scores)
+    read = predict.read_runs()
+    assert [run.lower_is_better for run in read] == [False, False, False, True] and predict.best_run(read).path == str(best)
+
+
 def test_no_best_run_without_a_kept_model(runs, predict):
     runs.write(seed=0, kept=False)
     assert predict.best_run(predict.read_runs()) is None

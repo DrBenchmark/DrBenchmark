@@ -43,8 +43,8 @@ class Kind:
     table: tuple
     # The score of the validation set that chooses the checkpoint, when the script of a task does not name another one
     checkpoint: str
-    # Whether the lowest score of the validation set is the best one
-    lower_is_better: bool = False
+    # What a run of this kind says of the epoch whose model it keeps, when the runs of the kind did not always keep this one
+    kept_epoch: str = None
     # The scores of the validation set that a training shows at each epoch, by their names: every score that it computes when none is named
     validation: tuple = ()
 
@@ -70,19 +70,24 @@ MULTIPLE_CHOICE = Kind(
     checkpoint="accuracy",
     validation=("hamming_score", "exact_match"),
 )
+# The model that a run keeps is the one of the epoch whose EDRM, the first score of the table, is the highest on the
+# validation set. It was chosen on the RMSE of this set before: the highest one, which the library that trains took for the
+# best, then the lowest one. A run says which epoch it keeps: the runs of these three choices are other runs, under other names
 SIMILARITY = Kind(
     words=("regr",),
     scores=(Score("edrm", ("EDRM",), "edrm"), Score("spearman_correlation_coef", ("spearman_correlation_coef",), "spearman")),
     table=("edrm", "spearman_correlation_coef"),
-    checkpoint="rmse",
-    lower_is_better=True,
+    checkpoint="edrm",
+    kept_epoch="highest edrm",
 )
 
 # In the order their words are looked for in the name of a task
 KINDS = (TOKEN_CLASSIFICATION, CLASSIFICATION, MULTIPLE_CHOICE, SIMILARITY)
 
-# The scores of the validation set whose lowest value is the best one
-LOWER_IS_BETTER = frozenset(kind.checkpoint for kind in KINDS if kind.lower_is_better)
+# The scores of a validation set whose lowest value is the best one: an error. No kind chooses its checkpoint with one any
+# more. The results of the runs of a similarity task that chose it with the RMSE still name it, and the script of a task
+# may name one for its checkpoint
+LOWER_IS_BETTER = frozenset({"rmse"})
 
 
 def kind_of(task):

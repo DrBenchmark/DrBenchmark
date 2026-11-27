@@ -28,14 +28,15 @@ def not_a_process_of_a_shared_training(monkeypatch):
     monkeypatch.delenv(script_arguments.DISTRIBUTED_WORKER, raising=False)
 
 
-def test_best_checkpoint_is_the_one_of_the_lowest_error(trainer, tmp_path):
-    """The RMSE of a similarity is an error: the Trainer is told that its lowest value is the best. It takes the highest value of any score for the best one, but a loss."""
+def test_best_checkpoint_is_the_one_of_the_best_score(trainer, tmp_path):
+    """The Trainer takes the highest value of any score for the best one, but a loss: it is told that the lowest value of an error is the best."""
     of_a_similarity = arguments_of(trainer, tmp_path, registry.SIMILARITY.checkpoint)
-    assert (of_a_similarity.metric_for_best_model, of_a_similarity.greater_is_better, of_a_similarity.load_best_model_at_end) == ("rmse", False, True)
-    assert registry.LOWER_IS_BETTER == {"rmse"}
-    # The scores of the other kinds of tasks: the highest one is the best
-    for kind in (registry.TOKEN_CLASSIFICATION, registry.CLASSIFICATION, registry.MULTI_LABEL_CLASSIFICATION, registry.MULTIPLE_CHOICE):
-        assert not kind.lower_is_better and arguments_of(trainer, tmp_path, kind.checkpoint).greater_is_better is True, kind.checkpoint
+    assert (of_a_similarity.metric_for_best_model, of_a_similarity.greater_is_better, of_a_similarity.load_best_model_at_end) == ("edrm", True, True)
+    # The scores of every kind of task: the highest one is the best
+    for kind in (registry.TOKEN_CLASSIFICATION, registry.CLASSIFICATION, registry.MULTI_LABEL_CLASSIFICATION, registry.MULTIPLE_CHOICE, registry.SIMILARITY):
+        assert arguments_of(trainer, tmp_path, kind.checkpoint).greater_is_better is True, kind.checkpoint
+    # An error, which the script of a task may name, as the similarity tasks did with the RMSE: the lowest one is the best
+    assert registry.LOWER_IS_BETTER == {"rmse"} and arguments_of(trainer, tmp_path, "rmse").greater_is_better is False
     # The loss of the answers that a decoder learns to write: the library knows it
     assert arguments_of(trainer, tmp_path, "loss").greater_is_better is False
     # What trains says of its own score is kept, and what else it gives to the Trainer changes nothing to it

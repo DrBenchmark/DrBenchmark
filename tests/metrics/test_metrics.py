@@ -104,7 +104,13 @@ def test_scores_of_similarity(caplog):
     coefficient, p_value = similarity.spearman_correlation({"a": 0.0, "b": 2.5, "c": 5.0}, {"a": 1.0, "b": 2.0, "c": 4.0})
     assert coefficient == pytest.approx(1.0) and p_value == pytest.approx(0.0)
     assert similarity.spearman_correlation({"a": 0.0}, {}) == ["error", "error"]
-    assert similarity.validation([0.0, 4.0], [0.0, 2.0]) == {"rmse": pytest.approx(2 ** 0.5)}
+    # What a training computes on the validation set: the EDRM, which chooses the model that a run keeps, and the error
+    assert similarity.validation([0.0, 4.0], [0.0, 2.0]) == {"edrm": pytest.approx((1 + 1 - 2 / 3) / 2), "rmse": pytest.approx(2 ** 0.5)}
+    # As a model gives them: one score for each pair, numbers of 32 bits. The EDRM is the one of the test set, with a score that is brought back to 5
+    expected, predicted = np.asarray([0.0, 4.0, 5.0], dtype=np.float32), np.asarray([[0.5], [2.0], [5.4]], dtype=np.float32)
+    of_the_validation = similarity.validation(expected, predicted)
+    assert of_the_validation["edrm"] == similarity.scores(["a", "b", "c"], expected, predicted.reshape(-1))["EDRM"] == pytest.approx((1 - 0.5 / 4.5 + 1 - 2 / 3 + 1) / 3)
+    assert of_the_validation["rmse"] == pytest.approx(((0.25 + 4 + 0.16) / 3) ** 0.5) and all(type(value) is float for value in of_the_validation.values())
 
     # The scores of a run are computed without a message in its log: the run writes them with the ones of its test set
     caplog.clear()
@@ -297,8 +303,11 @@ def test_score_that_chooses_the_checkpoint():
     assert token_classification.Task(dataset="DrBenchmark/Corpus").metric_for_best_model == registry.TOKEN_CLASSIFICATION.checkpoint == "f1"
     assert (registry.CLASSIFICATION.checkpoint, registry.MULTI_LABEL_CLASSIFICATION.checkpoint) == ("accuracy", "f1_weighted")
     assert registry.MULTI_LABEL_CLASSIFICATION.scores == registry.CLASSIFICATION.scores
-    # The error of a similarity score: the lowest one is the best one
-    assert registry.SIMILARITY.checkpoint == "rmse" and registry.LOWER_IS_BETTER == {"rmse"}
+    # The EDRM of a similarity, the score of its table: the runs of this kind say that they keep the epoch of the highest one, which the other kinds always kept
+    assert (registry.SIMILARITY.checkpoint, registry.SIMILARITY.kept_epoch) == ("edrm", "highest edrm") and registry.SIMILARITY.checkpoint in registry.SIMILARITY.table
+    assert [kind.kept_epoch for kind in registry.KINDS] == [None, None, None, "highest edrm"] and registry.MULTI_LABEL_CLASSIFICATION.kept_epoch is None
+    # An error is better when it is lower: no kind chooses its checkpoint with one, and the results of the runs that did still name it
+    assert registry.LOWER_IS_BETTER == {"rmse"} and not any(kind.checkpoint in registry.LOWER_IS_BETTER for kind in registry.KINDS)
 
 
 @pytest.mark.e2e

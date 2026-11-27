@@ -1360,7 +1360,7 @@ def test_every_argument_of_a_run_says_where_its_value_comes_from(models_file, tm
 
     # A similarity run says which epoch it keeps
     args, origins = origins_of("clister-regr", "--seed", "1")
-    assert origins["kept_epoch"] == "implicit: the score of a similarity is an error" and "kept_epoch" not in origins_of("cas-pos", "--seed", "1")[1]
+    assert origins["kept_epoch"] == "implicit: the score of the validation set that chooses the model of a similarity" and "kept_epoch" not in origins_of("cas-pos", "--seed", "1")[1]
     # A run of FlauBERT on a task that labels words says which label it scores for a word
     args, origins = origins_of("cas-pos", "--seed", "1", model="flaubert/flaubert_base_uncased")
     assert origins["label_of_a_word"] == "implicit: every sub-token of a word has a label for this model"
@@ -1413,14 +1413,17 @@ def test_run_of_a_similarity_that_keeps_its_best_epoch_is_not_a_run_of_before():
     arguments = {"task": "clister-regr", "seed": 0, "epochs": 30, "train_ratio": 1.0}
     earlier = "DrBenchmark-clister-regr-61694c8ff253148d"
     assert run_module.create_run_name(arguments) == run_module.create_run_name({**arguments, "kept_epoch": None}) == earlier
+    # The epoch of the lowest error, then the one of the highest score of the task: each choice has its runs, and its names
     assert run_module.create_run_name({**arguments, "kept_epoch": "lowest rmse"}) == "DrBenchmark-clister-regr-3497c55e2b616ede"
+    assert run_module.create_run_name({**arguments, "kept_epoch": "highest edrm"}) == "DrBenchmark-clister-regr-4216549fddce0770"
 
 
-def test_run_of_a_similarity_says_that_it_keeps_the_epoch_of_its_lowest_error(parse, models_file):
-    """The checkpoint of a similarity is chosen on an error, whose lowest value is the best: the run that fine-tunes an encoder for it says so, and is named with it."""
+def test_run_of_a_similarity_says_that_it_keeps_the_epoch_of_its_highest_score(parse, models_file):
+    """The checkpoint of a similarity is chosen on the EDRM of its validation set, after it was on an error: the run that fine-tunes an encoder for it says which epoch it keeps, and is named with it."""
     for task in ("clister-regr", "deft2020-regr"):
         args = parse(task, "--seed", "1")
-        assert args.kept_epoch == "lowest rmse"
+        assert args.kept_epoch == "highest edrm"
+        assert run_module.create_run_name(args) != run_module.create_run_name({**vars(args), "kept_epoch": "lowest rmse"})
         # The name of before is the one of the same arguments, without what the run says of its epoch
         earlier = run_module.create_run_name({**vars(args), "kept_epoch": None})
         assert run_module.create_run_name(args) != earlier and earlier == run_module.create_run_name(but(args, "kept_epoch"))
