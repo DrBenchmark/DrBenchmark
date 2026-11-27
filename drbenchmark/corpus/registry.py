@@ -11,7 +11,7 @@ ORGANISATION = "DrBenchmark"
 
 @dataclasses.dataclass(frozen=True)
 class Corpus:
-    """A corpus: a dataset with the three splits of a task, or several of them, its subsets."""
+    """A corpus: a dataset with the splits of a task, or several of them, its subsets."""
     # Its name. Its directory has this name in lower case
     name: str
     # Its subsets: None for a corpus that has no subset

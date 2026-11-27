@@ -1,6 +1,6 @@
 """Where a corpus comes from: the HuggingFace Hub, an address of the web, or files that are already on the disk.
 
-A source gives the corpus with its three splits (`fetch`), and says what it is (`describe`): what
+A source gives the corpus with its splits (`fetch`), and says what it is (`describe`): what
 is written in the manifest of the corpus. Whatever the source, the corpus is then saved in the
 same format, which is the only one that the runs read: see `store`.
 """
@@ -17,7 +17,10 @@ from . import formats
 
 HUB = "on a machine that has access to the HuggingFace Hub"
 WEB = "on a machine that has access to the web"
+# The splits of a corpus, in their order, and the ones that it cannot do without. A corpus has a validation set or not: the
+# model that a run keeps is chosen on it, and is the one of its last epoch for a corpus that has none
 SPLITS = ("train", "validation", "test")
+REQUIRED = ("train", "test")
 
 
 class SourceError(Exception):
@@ -119,21 +122,25 @@ class Files:
         path = self.files[split]
         return path if self.directory is None else os.path.join(self.directory, path)
 
+    def splits(self):
+        """The splits that the corpus has a file for, in their order: a validation set is not one of them for a corpus that has none."""
+        return [split for split in SPLITS if self.files.get(split)]
+
     def examples(self):
         """The examples of each split: {split: [example]}."""
-        missing = [split for split in SPLITS if split not in self.files]
+        missing = [split for split in REQUIRED if not self.files.get(split)]
         if missing:
-            raise SourceError(f"A corpus has three splits, train, validation and test: no file for {', '.join(missing)}")
-        for split in SPLITS:
+            raise SourceError(f"A corpus has a training set and a test set, and a validation set when there is one: no file for {', '.join(missing)}")
+        for split in self.splits():
             if not os.path.isfile(self.path_of(split)):
                 raise SourceError(f"{self.path_of(split)} does not exist")
         try:
-            return {split: self.reader(self.path_of(split)) for split in SPLITS}
+            return {split: self.reader(self.path_of(split)) for split in self.splits()}
         except formats.FormatError as error:
             raise SourceError(str(error))
 
     def describe(self):
-        files = {split: {"name": os.path.basename(self.files[split]), "sha256": sha256_of(self.path_of(split))} for split in SPLITS}
+        files = {split: {"name": os.path.basename(self.files[split]), "sha256": sha256_of(self.path_of(split))} for split in self.splits()}
         return {"type": self.kind, "format": self.file_format, "files": files}, None
 
 
@@ -167,8 +174,8 @@ class Url(Files):
                 unpack(archive, unpacked, self.url)
                 self.directory = unpacked
             else:
-                # One address for each split
-                self.files = {split: self.download(address, directory) for split, address in self.files.items()}
+                # One address for each split that the corpus has
+                self.files = {split: self.download(address, directory) for split, address in self.files.items() if address}
             examples = super().examples()
             self.described = super().describe()[0]["files"]
             return examples

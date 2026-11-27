@@ -130,16 +130,34 @@ def at_most(split, number, option, name):
     return split.select(range(min(len(split), number)))
 
 
+def has_validation(run):
+    """Whether the corpus of a run has a validation set. The model that the run keeps is chosen on it: without one, it is the model of its last epoch."""
+    return "validation" in run.dataset
+
+
+def as_tensors(splits, removed):
+    """The splits of a run as a model reads them: without the columns that it does not read, in the tensors of the library that trains.
+
+    The validation set of a corpus that has none stays None.
+    """
+    kept = [None if split is None else split.remove_columns(removed) for split in splits]
+    for split in kept:
+        if split is not None:
+            split.set_format("torch")
+    return kept
+
+
 def prepare_splits(run, function, scored=None, **map_kwargs):
-    """Apply `function` to the three splits and select the examples that are used.
+    """Apply `function` to the splits and select the examples that are used.
 
     `scored` is the function of the validation and test sets, when what a model is scored on is
-    not built as what it learns: `function` is applied to the three splits without it.
+    not built as what it learns: `function` is applied to every split without it.
 
     The training set is shuffled, always in the same way, then cut according to
     `--train_ratio` and `--max_train_samples`: its first examples are kept. The validation
     and test sets are cut by `--max_val_samples` and `--max_test_samples`, in their order.
-    The run stops when `--train_ratio` keeps no example of the training set.
+    The run stops when `--train_ratio` keeps no example of the training set. The validation
+    set is None for a corpus that has none.
     """
     args, dataset = run.args, run.dataset
 
@@ -154,9 +172,11 @@ def prepare_splits(run, function, scored=None, **map_kwargs):
     if args.max_train_samples:
         train = at_most(train, args.max_train_samples, "max_train_samples", "training")
 
-    validation = dataset["validation"].map(scored or function, **map_kwargs)
-    if args.max_val_samples:
-        validation = at_most(validation, args.max_val_samples, "max_val_samples", "validation")
+    validation = None
+    if has_validation(run):
+        validation = dataset["validation"].map(scored or function, **map_kwargs)
+        if args.max_val_samples:
+            validation = at_most(validation, args.max_val_samples, "max_val_samples", "validation")
 
     test = dataset["test"].map(scored or function, **map_kwargs)
     if args.max_test_samples:
@@ -183,6 +203,9 @@ def half_precision(args):
 
 def training_arguments(run, metric_for_best_model, **kwargs):
     """Arguments of the Trainer: one evaluation per epoch, and the best checkpoint is kept.
+
+    A corpus may have no validation set: nothing is then evaluated while the model is trained, no
+    checkpoint is written, and the model that the run keeps is the one of its last epoch.
 
     The best checkpoint is the one of the highest score of the validation set, unless the lowest
     value of this score is the best one: an error, as the RMSE that the script of a task may name.
@@ -217,10 +240,13 @@ def training_arguments(run, metric_for_best_model, **kwargs):
 
 def arguments_of_the_trainer(run, args, metric_for_best_model, train_batch_size, kwargs):
     """The arguments of the Trainer of a run, with the ones of its kind of run."""
+    evaluated = has_validation(run)
+    # Each epoch is evaluated and saved, or none is: the model of the last epoch is the one that the run has when its training ends
+    each = "epoch" if evaluated else "no"
     return TrainingArguments(
         run.checkpoints,
-        **{'eval_strategy' if transformers_version >= parse_version('4.41') else 'evaluation_strategy': 'epoch'},
-        save_strategy="epoch",
+        **{'eval_strategy' if transformers_version >= parse_version('4.41') else 'evaluation_strategy': each},
+        save_strategy=each,
         # The loss of the training is logged with each evaluation: a line of what the run shows, see `progress`
         logging_strategy="epoch",
         learning_rate=args.learning_rate,
@@ -231,8 +257,8 @@ def arguments_of_the_trainer(run, args, metric_for_best_model, train_batch_size,
         gradient_accumulation_steps=args.gradient_accumulation_steps,
         num_train_epochs=args.epochs,
         weight_decay=args.weight_decay,
-        load_best_model_at_end=True,
-        metric_for_best_model=metric_for_best_model,
+        load_best_model_at_end=evaluated,
+        metric_for_best_model=metric_for_best_model if evaluated else None,
         push_to_hub=False,
         save_only_model=True,
         save_total_limit=1,
@@ -312,7 +338,9 @@ def train(run, trainer, saved=True):
         # what they are does not depend on what the libraries do with a model once they have loaded its best weights
         left = distributed.trained(trainer.model) if distributed.is_worker() and not saved else None
         trainer.train()
-        trainer.evaluate()
+        if has_validation(run):
+            # The model that is kept, on the validation set that chose it
+            trainer.evaluate()
 
         if saved:
             trainer.save_model(run.model_path)
@@ -321,7 +349,9 @@ def train(run, trainer, saved=True):
             # The processes of a distributed training only train: the run that started them evaluates and writes
             distributed.leave(run, trainer, run.hardware, left)
             sys.exit(0)
-    shutil.rmtree(run.checkpoints)
+    # A run that evaluated nothing wrote no checkpoint: its directory is only there when the library made it
+    if os.path.isdir(run.checkpoints):
+        shutil.rmtree(run.checkpoints)
 
 
 def np_encoder(object):
@@ -330,7 +360,9 @@ def np_encoder(object):
 
 
 def validation_score(trainer):
-    """The score that chose the checkpoint which is kept: it is computed on the validation set."""
+    """The score that chose the checkpoint which is kept: it is computed on the validation set. None for a run whose corpus has none, which keeps the model of its last epoch."""
+    if trainer.args.metric_for_best_model is None:
+        return None
     return {"metric": trainer.args.metric_for_best_model, "score": trainer.state.best_metric}
 
 
@@ -412,6 +444,12 @@ def describe_model(run, trainer, metrics, directory):
         a_try = (f"\n**This run is a try**: it was given a number of examples of its corpus ({described_limits(limits)}), "
                  "and its scores are not the ones of the task.\n")
     newline = "\n"
+    if validation is None:
+        chosen = (f"It is the model that one run kept, with the seed {args.seed}: the one of its last epoch, since its corpus has no validation set\n"
+                  "to choose a checkpoint on.")
+    else:
+        chosen = (f"It is the checkpoint that one run kept, with the seed {args.seed}: the one that has the best `{validation['metric']}`\n"
+                  f"on the validation set ({validation['score']:.4f}).")
     card = f"""---
 {newline.join(header)}
 ---
@@ -421,8 +459,7 @@ def describe_model(run, trainer, metrics, directory):
 This model is `{shown_model}` fine-tuned on the task `{args.task}` of [DrBenchmark](https://github.com/DrBenchmark/DrBenchmark),
 a benchmark of French biomedical language understanding: {task.kind}, on the dataset `{args.dataset}`{f" (subset `{args.subset}`)" if args.subset else ""}.
 
-It is the checkpoint that one run kept, with the seed {args.seed}: the one that has the best `{validation['metric']}`
-on the validation set ({validation['score']:.4f}).
+{chosen}
 {a_try}
 ## Scores on the test set
 
@@ -515,7 +552,10 @@ def describe_decoder(run, model, prompt, metrics, directory, validation=None, an
     if answers:
         unread = f"\nAnswers that could not be read as predictions, which are wrong ones: {answers['unread']} of {answers['examples']}.\n"
     best = ""
-    if validation and validation.get("score") is not None:
+    if validation is None:
+        # A corpus that has no validation set: nothing chose an epoch
+        best = ": the ones of its last epoch, since its corpus has no validation set to choose another one on"
+    elif validation.get("score") is not None:
         best = f": the ones of the epoch whose {validation['metric']} on the validation set is the lowest ({validation['score']:.4f})"
     a_try = ""
     if limits:

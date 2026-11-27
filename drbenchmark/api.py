@@ -91,7 +91,7 @@ def predict(task, model, texts, seed=None, words=False):
 
 
 def load_corpus(corpus, subset=None, offline=None):
-    """A corpus, with its three splits, read where it is saved: `load_corpus("CAS", "pos")["test"]`.
+    """A corpus, with its splits, read where it is saved: `load_corpus("CAS", "pos")["test"]`.
 
     - `corpus` is the name of a corpus of the benchmark (`python -m drbenchmark.corpus.cli list`),
       of a corpus that was imported, or of a dataset of the HuggingFace Hub (`organisation/dataset`).

@@ -25,7 +25,7 @@ __version__ = "0.1.0"
 
 
 def load_corpus(corpus, subset=None, offline=None):
-    """A corpus, with its three splits, read where it is saved: see `drbenchmark.api.load_corpus`."""
+    """A corpus, with its splits, read where it is saved: see `drbenchmark.api.load_corpus`."""
     from . import api
 
     return api.load_corpus(corpus, subset, offline)

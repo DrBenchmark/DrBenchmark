@@ -75,7 +75,7 @@ python -m drbenchmark.train.cli --tasks all
 `full_finetuning`, `lora`, `qlora` and `dora` train the model before they ask it for its answers. [drbenchmark/model/decoders/fine_tuning.py](../drbenchmark/model/decoders/fine_tuning.py) does it.
 
 - **What the model learns**: for each example of the training set, it reads what a `zero_shot` run gives it, the prompt of the run, and learns to write the answer of the example, as a `few_shot` run shows one. The loss is the one of the tokens of the answer: the model does not learn to write the prompts. An example that the model cannot read whole, with its answer, is left out, and the run says how many are.
-- **The model of the run** is the one of the epoch whose loss on the validation set is the lowest: the scores of the task are not computed at each epoch. It then answers the test set as a model that is not trained does, with the same prompt, and its answers are read and scored in the same way.
+- **The model of the run** is the one of the epoch whose loss on the validation set is the lowest, or of the last epoch for a corpus that has no validation set: the scores of the task are not computed at each epoch. It then answers the test set as a model that is not trained does, with the same prompt, and its answers are read and scored in the same way.
 - **The hyper-parameters** of the YAML file of a task are the ones of the fine-tuning of an encoder. A decoder has the ones of its method, unless `config.yaml` or the command line gives others:
 
 | Value                          | `full_finetuning` | `lora`, `qlora`, `dora` | Option                  |

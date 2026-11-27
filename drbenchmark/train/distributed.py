@@ -8,7 +8,8 @@ The processes only train. They are the script of the run, started N times by
 `torch.distributed.run`: they evaluate on the validation set after each epoch, together, keep
 the best model and the state of the training, and stop. The run that started them then reads
 this model, evaluates it on the test set and writes its results as a run on one GPU does: one
-process evaluates on the test set and writes.
+process evaluates on the test set and writes. For a corpus that has no validation set, they
+evaluate nothing, and the model that they leave is the one of their last epoch.
 
 The run of a decoder is left the weights that the processes trained: its small matrices, or all
 its weights. It gives them to the model that it loaded, which then answers the test set as the
@@ -111,6 +112,8 @@ def leave(run, trainer, hardware, weights=None):
     model: they are left too, as the processes trained them.
     """
     if trainer.is_world_process_zero():
+        # A training that evaluated nothing wrote no checkpoint there
+        os.makedirs(run.checkpoints, exist_ok=True)
         if weights is not None:
             import torch
 

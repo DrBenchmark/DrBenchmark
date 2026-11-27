@@ -310,13 +310,48 @@ def test_fingerprint_is_the_one_of_the_examples_and_of_their_classes():
     assert store.fingerprint(DatasetDict({split: dataset.select(reversed(range(len(dataset)))) for split, dataset in small_corpus().items()})) != reference
 
 
-def test_corpus_needs_its_three_splits(tmp_path):
+def test_corpus_needs_a_training_set_and_a_test_set(tmp_path, caplog):
+    """A corpus has a training set and a test set. It may have no validation set: the model that a run keeps is then the one of its last epoch."""
+    for missing in ("test", "train"):
+        dataset = small_corpus()
+        del dataset[missing]
+        with pytest.raises(store.CorpusError) as error:
+            store.save(dataset, str(tmp_path / "mycorpus" / "default"), "mycorpus")
+        assert str(error.value) == f"The corpus mycorpus has no split {missing}: a corpus has the splits train and test, and a split validation when it has a validation set"
+        assert not (tmp_path / "mycorpus").exists()
+    dataset = small_corpus()
+    del dataset["validation"], dataset["test"]
+    with pytest.raises(store.CorpusError, match="^The corpus mycorpus has no split test: "):
+        store.save(dataset, str(tmp_path / "mycorpus" / "default"), "mycorpus")
+
+    # Without a validation set: the corpus is saved with its two splits, which its manifest says
     dataset = small_corpus()
     del dataset["validation"]
-    with pytest.raises(store.CorpusError) as error:
-        store.save(dataset, str(tmp_path / "mycorpus" / "default"), "mycorpus")
-    assert str(error.value) == "The corpus mycorpus has no split validation: a corpus has the splits train, validation, test"
-    assert not (tmp_path / "mycorpus").exists()
+    manifest = store.save(dataset, str(tmp_path / "mycorpus" / "default"), "mycorpus")
+    assert manifest["splits"] == {"train": 4, "test": 2} and store.is_saved(str(tmp_path / "mycorpus" / "default"))
+    saved = store.load_saved(str(tmp_path / "mycorpus" / "default"))
+    assert list(saved) == ["train", "test"] and manifest["fingerprint"] == store.fingerprint(saved) != store.fingerprint(small_corpus())
+    assert sources.REQUIRED == ("train", "test") and sources.SPLITS == ("train", "validation", "test")
+    assert not caplog.records
+
+    # A validation set that has another name is not read as one: the corpus is saved, and what saves it says which sets are not read
+    for others, said in ((("dev",), "Its split dev is not read"), (("dev", "unlabelled"), "Its splits dev, unlabelled are not read")):
+        dataset = small_corpus()
+        del dataset["validation"]
+        for other in others:
+            dataset[other] = small_corpus()["validation"]
+        caplog.clear()
+        manifest = store.save(dataset, str(tmp_path / "named" / "default"), "named")
+        assert list(manifest["splits"]) == ["train", "test", *others]
+        assert [record.getMessage() for record in caplog.records] == [
+            f"The corpus named has no split validation: a run keeps the model of its last epoch. {said}: the validation set of a corpus is its split `validation`."]
+        assert caplog.records[0].levelname == "WARNING"
+    # A corpus that has its validation set says nothing of the other sets that it has
+    dataset = small_corpus()
+    dataset["unlabelled"] = small_corpus()["train"]
+    caplog.clear()
+    store.save(dataset, str(tmp_path / "more" / "default"), "more")
+    assert not caplog.records
 
 
 def test_corpus_is_saved_when_it_has_its_manifest(tmp_path):
@@ -426,7 +461,7 @@ def test_corpus_adopts_a_dataset_that_is_already_saved(tmp_path):
     assert (manifest["saved"], manifest["source"], manifest["subset"]) == ("2025-01-31", {"type": "unknown"}, "pos")
     assert store.verify(str(path)) == [] and manifest["fingerprint"] == store.fingerprint(small_corpus())
 
-    # A dataset that has not the three splits is left where it is
+    # A dataset that has no test set is left where it is
     incomplete = small_corpus()
     del incomplete["test"]
     incomplete.save_to_disk(str(saved))
@@ -575,8 +610,23 @@ def test_files_of_the_disk_are_a_source(tmp_path):
     os.remove(files["test"])
     with pytest.raises(sources.SourceError, match="test.csv does not exist"):
         source.examples()
-    with pytest.raises(sources.SourceError, match="no file for validation, test"):
+    with pytest.raises(sources.SourceError) as error:
         sources.Files({"train": files["train"]}, "csv").examples()
+    assert str(error.value) == "A corpus has a training set and a test set, and a validation set when there is one: no file for test"
+    with pytest.raises(sources.SourceError, match="no file for train, test$"):
+        sources.Files({"validation": files["validation"]}, "csv").examples()
+
+    # A corpus that has no validation set has no file for it: its two splits are read, and described
+    files = corpus_files(tmp_path / "two")
+    for given in ({"train": files["train"], "test": files["test"]}, {"train": files["train"], "validation": None, "test": files["test"]}):
+        source = sources.Files(given, "csv")
+        examples = source.examples()
+        assert {split: len(examples[split]) for split in examples} == {"train": 4, "test": 2} and source.splits() == ["train", "test"]
+        assert list(source.describe()[0]["files"]) == ["train", "test"]
+    # A file that is named has to be there
+    os.remove(files["validation"])
+    with pytest.raises(sources.SourceError, match="validation.csv does not exist"):
+        sources.Files(files, "csv").examples()
 
 
 @pytest.mark.parametrize("kind", ["zip", "gztar"])
@@ -609,6 +659,10 @@ def test_one_address_for_each_split_is_a_source(tmp_path):
     source = sources.Url({split: "file://" + path for split, path in files.items()}, "csv")
     assert len(source.examples()["train"]) == 4
     assert source.describe()[0]["files"]["validation"]["name"] == "validation.csv"
+    # A corpus that has no validation set has no address for it
+    for given in ({split: "file://" + files[split] for split in ("train", "test")}, {"train": "file://" + files["train"], "validation": None, "test": "file://" + files["test"]}):
+        source = sources.Url(given, "csv")
+        assert sorted(source.examples()) == ["test", "train"] and list(source.describe()[0]["files"]) == ["train", "test"]
 
 
 def test_what_cannot_be_downloaded_or_unpacked_is_said(tmp_path):
@@ -946,6 +1000,31 @@ def test_import_saves_a_corpus_of_labelled_words(corpus_command, repository, tmp
     assert manifest["columns"] == {"tokens": "list of string", "ner_tags": "list of class", "id": "string"}
     dataset = store.load("mycorpus", offline=True)
     assert dataset["test"][0] == {"tokens": ["Marie", "Dupont"], "ner_tags": [2, 3], "id": "0"}
+
+
+def test_import_saves_a_corpus_that_has_no_validation_set(corpus_command, repository, tmp_path):
+    """`--validation` is the file of the validation set of a corpus that has one: a training set and a test set are a corpus."""
+    files = conll_files(tmp_path / "files")
+    printed = corpus_command("import", "--name", "mycorpus", "--train", files["train"], "--test", files["test"])
+    path = repository / "corpora" / "mycorpus" / "default"
+    assert printed.splitlines()[0] == f"mycorpus is saved in {path}: 2 train, 1 test"
+    manifest = read_json(path / "corpus.json")
+    assert manifest["splits"] == {"train": 2, "test": 1} and list(manifest["source"]["files"]) == ["train", "test"]
+    dataset = store.load("mycorpus", offline=True)
+    assert list(dataset) == ["train", "test"] and dataset["test"][0] == {"tokens": ["Marie", "Dupont"], "ner_tags": [2, 3], "id": "0"}
+    # Where the corpora are listed, it has no size for a validation set
+    listed = [line.split() for line in corpus_command("list").splitlines() if line.startswith("mycorpus")]
+    assert listed and listed[0][-3:] == ["2", "-", "1"]
+    # The files of the two sets, without a name that says their format: it is asked for, as it is for three files
+    assert refused(corpus_command, "import", "--name", "other", "--train", tmp_path / "train", "--test", tmp_path / "test") == (
+        "Give the format of the files with --format: the ends of their names do not say one format")
+    # The corpus is written back in two files
+    corpus_command("export", "mycorpus", "--format", "conll", "--output", tmp_path / "exported")
+    assert sorted(file.name for file in (tmp_path / "exported").iterdir()) == ["mycorpus-test.conll", "mycorpus-train.conll"]
+    # A training set and a test set are what a corpus cannot do without
+    with pytest.raises(SystemExit) as error:
+        corpus_command("import", "--name", "another", "--train", files["train"], "--validation", files["validation"])
+    assert error.value.code == 2 and not (repository / "corpora" / "another").exists()
 
 
 def test_import_gives_the_columns_their_types(corpus_command, repository, tmp_path):

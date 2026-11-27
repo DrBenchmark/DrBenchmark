@@ -73,12 +73,7 @@ def fine_tune(task, args=None):
         res["labels"] = e["specialities_one_hot"]
         return res
 
-    dataset_train, dataset_val, dataset_test = [
-        split.remove_columns([text_column, "id", "specialities"])
-        for split in training.prepare_splits(run, preprocess_function, batched=False)
-    ]
-    for split in (dataset_train, dataset_val, dataset_test):
-        split.set_format("torch")
+    dataset_train, dataset_val, dataset_test = training.as_tensors(training.prepare_splits(run, preprocess_function, batched=False), [text_column, "id", "specialities"])
 
     training_args = training.training_arguments(run, registry.MULTI_LABEL_CLASSIFICATION.checkpoint)
 

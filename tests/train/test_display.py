@@ -80,6 +80,32 @@ def test_each_epoch_is_a_line_with_its_losses_and_its_scores():
     assert len(written) == 9
 
 
+def test_epochs_of_a_training_that_evaluates_nothing_are_the_losses_of_the_training():
+    """A corpus that has no validation set: each epoch is a line with the loss of its training, and the run says that it keeps the model of the last one."""
+    epochs, written = epochs_of(evaluated=False)
+    args, state = arguments(chosen_by=None), state_of()
+    epochs.on_train_begin(args, state, None)
+    epochs.on_log(args, state, None, logs={"loss": 2.997, "grad_norm": 3.1, "learning_rate": 1e-5, "epoch": 1.0})
+    epochs.on_log(args, state, None, logs={"loss": 2.3701, "epoch": 2.0})
+    epochs.on_log(args, state, None, logs={"loss": 1.3295, "epoch": 3.0})
+    assert written == ["Training: 3 epochs, 6 steps", "", " epoch  train loss", "     1      2.9970", "     2      2.3701", "     3      1.3295"]
+    # What the Trainer logs when the training ends is not the loss of an epoch
+    epochs.on_log(args, state, None, logs={"train_runtime": 373.69, "train_loss": 1.3769, "epoch": 3.0})
+    epochs.on_train_end(args, state, None)
+    assert written[6:] == ["", "* The model of the last epoch is kept: the corpus has no validation set to choose another one on."]
+    # Another process of a shared training writes nothing
+    epochs, written = epochs_of(evaluated=False)
+    epochs.on_log(args, state_of(first_process=False), None, logs={"loss": 2.997, "epoch": 1.0})
+    epochs.on_train_end(args, state_of(first_process=False), None)
+    assert written == []
+    # A training that evaluates writes its lines when it does, and says nothing of a last epoch
+    epochs, written = epochs_of()
+    epochs.on_log(arguments(), state, None, logs={"loss": 2.997, "epoch": 1.0})
+    assert written == [] and epochs.evaluated is True
+    epochs.on_train_end(arguments(), state, None)
+    assert written == []
+
+
 def test_star_is_on_the_model_that_the_trainer_keeps():
     """A model takes the place of the one that is kept when its score is better, and not when it is the same: as the Trainer decides."""
     def stars(scores, **kwargs):

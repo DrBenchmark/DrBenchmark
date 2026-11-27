@@ -15,7 +15,7 @@ import sys
 import pytest
 
 import synthetic
-from helpers import ALL_TASKS, RECIPES, REPO, Task, close, half_precision_of_the_library, load_module, named, read_json, run_command
+from helpers import ALL_TASKS, RECIPES, REPO, Task, close, half_precision_of_the_library, load_module, named, python_m, read_json, run_command
 
 from drbenchmark.train import run as run_module
 
@@ -493,6 +493,89 @@ def test_classification_keeps_the_checkpoint_with_the_highest_weighted_f1(task, 
     assert f"* The model of epoch {best['epoch']:g} is kept: weighted f1 {max(weighted):.4f} on the validation set." in run.log.splitlines()
     # The run says which epoch it keeps: it is not a run of before, which chose it on its accuracy
     assert result["hyperparameters"]["kept_epoch"] == "highest weighted_f1"
+
+
+@pytest.fixture(scope="module")
+def without_validation(tmp_path_factory):
+    """The corpora of a few tasks, each with its training set and its test set alone: a directory of corpora, as `--data_dir` reads one."""
+    from datasets import DatasetDict
+
+    root = tmp_path_factory.mktemp("without_validation")
+    for task_name in WITHOUT_VALIDATION:
+        task = Task(task_name)
+        subset = None if task.subset in (None, "None") else task.subset
+        dataset = synthetic.dataset_of(task.recipe, task.subset)
+        synthetic.save(DatasetDict({split: dataset[split] for split in ("train", "test")}), root, task.recipe, subset)
+    return root
+
+
+# One task of each kind, and the one whose corpus has a column of classes next to the labels of its words
+WITHOUT_VALIDATION = ("cas-cls", "quaero-ner_emea", "pxcorpus-ner", "clister-regr", "morfitt-cls", "frenchmedmcqa-mcqa")
+
+
+@pytest.mark.parametrize("task_name", WITHOUT_VALIDATION)
+def test_run_of_a_corpus_without_a_validation_set_keeps_the_model_of_its_last_epoch(task_name, run_recipe, tiny_bert, without_validation):
+    """A corpus may have a training set and a test set alone: a run evaluates nothing while it trains, keeps the model of its last epoch, and scores it on the test set."""
+    run = run_recipe(task_name, tiny_bert, "--epochs", "2", "--data_dir", f"{without_validation}/")
+    result, printed = run.result, run.log.splitlines()
+    # No score chose the model, and none of the validation set was computed
+    assert result["validation"] is None
+    history = result["trainer_state"]["log_history"]
+    assert not [entry for entry in history if any(name.startswith("eval_") for name in entry)] and result["trainer_state"]["best_metric"] is None
+    assert [entry["epoch"] for entry in history if "loss" in entry] == [1.0, 2.0]
+    # What the run shows: the loss of each epoch, and which model it keeps
+    header = printed.index(" epoch  train loss")
+    assert [line.split()[0] for line in printed[header + 1:header + 3]] == ["1", "2"] and printed[header + 3] == ""
+    assert printed[header + 4] == "* The model of the last epoch is kept: the corpus has no validation set to choose another one on."
+    assert not [line for line in printed if "validation set (" in line]
+    # The scores of the test set are the ones of any run, and the model is kept where a run keeps its model
+    with_one = run_recipe(task_name, tiny_bert, "--epochs", "2")
+    assert set(result["metrics"]) == set(with_one.result["metrics"]) and result["predictions"]["identifiers"] == with_one.result["predictions"]["identifiers"]
+    assert with_one.result["validation"]["score"] is not None
+    description = read_json(run.model_dir / "drbenchmark.json")
+    assert description["validation"] is None and description["metrics"] == result["metrics"]
+    card = (run.model_dir / "README.md").read_text()
+    assert "the one of its last epoch, since its corpus has no validation set" in card and "on the validation set (" not in card
+    # No checkpoint is left, as for any run
+    assert not list(run.model_dir.parent.glob("*.checkpoints"))
+    # The same arguments: the same name as the run on the corpus that has a validation set, in another directory of runs
+    assert run.run_files[0].name == with_one.run_files[0].name
+
+
+def test_training_on_a_corpus_without_a_validation_set_is_shared_between_processes(run_recipe, tiny_bert, without_validation, monkeypatch):
+    """Two processes train together and evaluate nothing: the run takes the model of their last epoch, and what they left of their training."""
+    monkeypatch.setenv("DRBENCHMARK_DISTRIBUTED_ON_CPU", "1")
+    options = ("--epochs", "2", "--batch_size", "4", "--learning_rate", "0.01", "--data_dir", f"{without_validation}/")
+    shared = run_recipe("cas-cls", tiny_bert, *options, "--devices", "2", "--strategy", "ddp")
+    result = shared.result
+    assert result["hardware"] == {"device": "cpu", "gpus": [], "processes": 2, "strategy": "ddp"} and result["validation"] is None
+    state = result["trainer_state"]
+    assert (state["epoch"], state["train_batch_size"]) == (2, 2) and not [entry for entry in state["log_history"] if "eval_loss" in entry]
+    alone = run_recipe("cas-cls", tiny_bert, *options)
+    assert result["predictions"]["identifiers"] == alone.result["predictions"]["identifiers"] and len(result["predictions"]["system_predictions"]) == N_TEST
+    # The model of the run, and nothing else of its training
+    assert names(shared.directory / "models") == [shared.run_files[0].stem]
+    assert sorted(path.name for path in shared.model_dir.iterdir()) == sorted(path.name for path in alone.model_dir.iterdir())
+
+
+def test_decoder_is_trained_on_a_corpus_without_a_validation_set(run_recipe, tiny_decoder, without_validation):
+    """The small matrices of a decoder are the ones of its last epoch when no validation set chooses another one: they are kept, and the model answers the test set with them."""
+    run = run_recipe("cas-cls", tiny_decoder, "--architecture", "decoder", "--method", "lora", "--epochs", "2", "--data_dir", f"{without_validation}/")
+    result = run.result
+    assert result["validation"] is None and not [entry for entry in result["trainer_state"]["log_history"] if "eval_loss" in entry]
+    assert "* The model of the last epoch is kept: the corpus has no validation set to choose another one on." in run.log.splitlines()
+    assert len(result["answers"]["texts"]) == N_TEST and (run.model_dir / "adapter_config.json").is_file()
+    card = (run.model_dir / "README.md").read_text()
+    assert "These weights are the ones that the run answered its test set with: the ones of its last epoch, since its corpus has no validation set" in card
+    assert "on the validation set" not in card and read_json(run.model_dir / "drbenchmark.json")["validation"] is None
+
+
+def test_predictions_with_the_model_of_a_corpus_without_a_validation_set(run_recipe, tiny_bert, without_validation):
+    """The model of a run that has no validation score is taken as any model that a run kept: by its directory."""
+    run = run_recipe("cas-cls", tiny_bert, "--epochs", "2", "--data_dir", f"{without_validation}/")
+    completed = python_m("drbenchmark.predict.cli", "--model-dir", run.model_dir, "le patient présente une douleur", cwd=run.directory)
+    assert completed.returncode == 0, completed.stderr[-3000:]
+    assert completed.stdout.strip() in synthetic.NEGATION_CLASSES
 
 
 @pytest.mark.parametrize("task, metric, said", [

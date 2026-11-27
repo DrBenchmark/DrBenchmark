@@ -11,8 +11,9 @@
 What the model reads for an example is what a run that trains nothing gives it, the prompt of the
 run, and what it learns to write is the answer of the example, as a `few_shot` run shows one. The
 loss is the one of the tokens of the answer: the model does not learn to write the prompts. The model
-of the run is the one of the epoch whose loss on the validation set is the lowest. It then answers
-the test set as a model that is not trained does: its answers are read and scored in the same way.
+of the run is the one of the epoch whose loss on the validation set is the lowest, or of the last
+epoch for a corpus that has no validation set. It then answers the test set as a model that is not
+trained does: its answers are read and scored in the same way.
 
 `--devices N --strategy ddp` shares the training of `full_finetuning`, `lora` and `dora` between N GPUs:
 N processes train together, each on its part of a batch, and leave the weights that they trained to
@@ -172,8 +173,9 @@ def keep(run, trainer):
 
     The small matrices of a method that trains some are written alone, with what says which model
     they are added to: tens of megabytes for a model of several gigabytes. A model whose weights
-    were all trained is written whole. The weights are the ones of the best epoch of the run,
-    which the run has in memory: the processes of a shared training left them to it.
+    were all trained is written whole. The weights are the ones of the best epoch of the run, or
+    of its last epoch for a corpus that has no validation set, which the run has in memory: the
+    processes of a shared training left them to it.
     """
     trainer.save_model(run.model_path)
     return run.model_path
@@ -207,6 +209,10 @@ def fine_tune(task, args=None):
         sys.exit(str(error))
     learned = []
     for name, split in (("training", train), ("validation", validation)):
+        if split is None:
+            # A corpus that has no validation set: the model of the last epoch is the one that the run asks
+            learned.append(None)
+            continue
         fits = split.select([number for number, whole in enumerate(split["fits"]) if whole])
         # The processes that share a training are this script too: the run says it once, and not each of them
         if len(fits) < len(split) and not distributed.is_worker():

@@ -16,6 +16,9 @@ The scores are the ones of the kind of the task when it names some (`metrics.reg
 ones that the training computes. A star marks an epoch whose model is the one that the run keeps so
 far: the one that the score of `metric_for_best_model` chooses, as the Trainer does.
 
+A corpus may have no validation set: a line is then the loss of the training of its epoch, and the
+run says at the end that it keeps the model of the last one.
+
 Nothing that is computed changes: the lines are written from what the Trainer logs. Where no
 progress bar is drawn, in the log of a job, the step of the training is written from time to time.
 """
@@ -50,13 +53,16 @@ class Epochs(TrainerCallback):
         write: what prints a line.
         steps: the step of the training is written every `steps` steps, between the lines of two epochs: never when it is 0.
         validation: the number of examples of the validation set, which the table says when it is known.
+        evaluated: whether the training evaluates each epoch. It does not for a corpus that has no validation set: a line
+            then has the loss of the training alone, and the model that is kept is the one of the last epoch.
     """
 
-    def __init__(self, shown=(), write=write, steps=0, validation=None):
+    def __init__(self, shown=(), write=write, steps=0, validation=None, evaluated=True):
         self.shown = tuple(shown)
         self.write = write
         self.steps = steps
         self.validation = validation
+        self.evaluated = evaluated
         # The loss of the training that was logged last: the one of the epoch that ends, with `logging_strategy="epoch"`
         self.loss = None
         # The names of the scores of the table and the widths of its columns, once the first evaluation gave them
@@ -87,6 +93,14 @@ class Epochs(TrainerCallback):
     def on_log(self, args, state, control, logs=None, **kwargs):
         if state.is_world_process_zero and logs and "loss" in logs:
             self.loss = logs["loss"]
+            if not self.evaluated and not self.trained:
+                # No evaluation follows the epoch: its line is the loss of the training
+                if self.widths is None:
+                    titles = ["epoch", "train loss"]
+                    self.widths = [max(len(text), 6) for text in titles]
+                    self.write("")
+                    self.write(row(titles, self.widths))
+                self.write(row([epoch_number(logs.get("epoch", state.epoch)), number(self.loss)], self.widths))
 
     def is_kept(self, args, metrics):
         """Whether the model of an evaluation takes the place of the one that is kept: as the Trainer decides it."""
@@ -130,6 +144,9 @@ class Epochs(TrainerCallback):
             chosen_by = args.metric_for_best_model
             self.write("")
             self.write(f"{KEPT} The model of epoch {epoch_number(self.kept_epoch)} is kept: {title(chosen_by)} {number(self.kept)} on the validation set.")
+        elif not self.evaluated:
+            self.write("")
+            self.write(f"{KEPT} The model of the last epoch is kept: the corpus has no validation set to choose another one on.")
 
 
 def follow(trainer, shown=()):
@@ -148,4 +165,4 @@ def follow(trainer, shown=()):
     except TypeError:
         # A training that is given no validation set, or one whose size is not known
         validation = None
-    trainer.add_callback(Epochs(shown, steps=0 if on_a_terminal else STEPS, validation=validation))
+    trainer.add_callback(Epochs(shown, steps=0 if on_a_terminal else STEPS, validation=validation, evaluated=trainer.eval_dataset is not None))

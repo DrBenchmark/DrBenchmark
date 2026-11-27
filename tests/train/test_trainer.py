@@ -19,8 +19,53 @@ def arguments_of(trainer, tmp_path, metric, devices="cpu", half_precision=None, 
     """The arguments that the Trainer of a run is given, for a score that chooses its checkpoint."""
     args = argparse.Namespace(output_dir=str(tmp_path / "models"), batch_size=4, learning_rate=2e-5, gradient_accumulation_steps=1, epochs=2,
                               weight_decay=0.01, devices=devices, strategy=strategy, half_precision=half_precision)
-    run = types.SimpleNamespace(args=args, checkpoints=str(tmp_path / "models" / "run.checkpoints"))
+    # The splits of the corpus of the run: it has a validation set, unless a test takes it away
+    splits = more.pop("splits", ("train", "validation", "test"))
+    run = types.SimpleNamespace(args=args, checkpoints=str(tmp_path / "models" / "run.checkpoints"), dataset=dict.fromkeys(splits))
     return trainer.training_arguments(run, metric, **more)
+
+
+def test_run_of_a_corpus_without_a_validation_set_keeps_its_last_model(trainer, tmp_path):
+    """A corpus may have a training set and a test set alone: nothing is evaluated while the model is trained, no checkpoint is written, and no score chooses a model."""
+    with_one = arguments_of(trainer, tmp_path, "weighted_f1")
+    assert (str(strategy_of(with_one)), str(with_one.save_strategy.value), with_one.load_best_model_at_end, with_one.metric_for_best_model) == ("epoch", "epoch", True, "weighted_f1")
+    for metric, more in (("weighted_f1", {}), ("overall_f1", {"greater_is_better": True}), ("rmse", {}), ("loss", {"prediction_loss_only": True})):
+        without = arguments_of(trainer, tmp_path, metric, splits=("train", "test"), **more)
+        assert (str(strategy_of(without)), str(without.save_strategy.value), without.load_best_model_at_end, without.metric_for_best_model) == ("no", "no", False, None), metric
+        # The loss of the training is still logged at each epoch: a run shows it
+        assert str(without.logging_strategy.value) == "epoch" and without.num_train_epochs == with_one.num_train_epochs
+    # What reads the score of the model that is kept finds none
+    assert trainer.validation_score(types.SimpleNamespace(args=without, state=types.SimpleNamespace(best_metric=None))) is None
+    assert trainer.validation_score(types.SimpleNamespace(args=with_one, state=types.SimpleNamespace(best_metric=0.5))) == {"metric": "weighted_f1", "score": 0.5}
+    assert trainer.has_validation(types.SimpleNamespace(dataset={"train": None, "test": None})) is False
+    assert trainer.has_validation(types.SimpleNamespace(dataset={"train": None, "validation": None, "test": None})) is True
+
+
+def strategy_of(arguments):
+    """When a Trainer evaluates, as its arguments say it: the name of this argument changed with a version of the library."""
+    strategy = getattr(arguments, "eval_strategy", None) or getattr(arguments, "evaluation_strategy")
+    return strategy.value
+
+
+def test_splits_of_a_corpus_without_a_validation_set(trainer, tmp_path):
+    """The validation set of a run is None for a corpus that has none: the two other sets are prepared as they are for any corpus."""
+    from datasets import Dataset, DatasetDict
+
+    def corpus(*splits):
+        return DatasetDict({split: Dataset.from_dict({"id": [str(number) for number in range(4)], "text": [f"texte {number}" for number in range(4)]}) for split in splits})
+
+    args = argparse.Namespace(train_ratio=1.0, max_train_samples=None, max_val_samples=2, max_test_samples=3)
+
+    def with_a_length(example):
+        return {"length": len(example["text"])}
+
+    train, validation, test = trainer.prepare_splits(types.SimpleNamespace(args=args, dataset=corpus("train", "test")), with_a_length, batched=False)
+    assert validation is None and (len(train), len(test)) == (4, 3) and "length" in test.column_names
+    train, validation, test = trainer.prepare_splits(types.SimpleNamespace(args=args, dataset=corpus("train", "validation", "test")), with_a_length, batched=False)
+    assert (len(train), len(validation), len(test)) == (4, 2, 3)
+    # As a model reads them: without what it does not read, and the set that is not there stays so
+    kept = trainer.as_tensors((train, None, test), ["text", "id"])
+    assert kept[1] is None and kept[0].column_names == ["length"] == kept[2].column_names and kept[0].format["type"] == "torch"
 
 
 @pytest.fixture(autouse=True)

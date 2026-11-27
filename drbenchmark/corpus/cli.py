@@ -9,7 +9,7 @@
     python -m drbenchmark.corpus.cli import --name mycorpus --format conll --train train.conll --validation dev.conll --test test.conll
     python -m drbenchmark.corpus.cli export QUAERO medline --format conll --output exported/
 
-A corpus is saved in `corpora/<corpus>/<subset>/`, in one format whatever it comes from: its three
+A corpus is saved in `corpora/<corpus>/<subset>/`, in one format whatever it comes from: its
 splits, and a manifest, `corpus.json`, which says where it comes from, the size of its splits, its
 columns, the names of its classes and a fingerprint of its examples. The runs read the corpora there.
 
@@ -68,7 +68,8 @@ def arguments():
     imported.add_argument("--subset", default=None, help="Subset of the corpus that the files are (default: the corpus has none).")
     imported.add_argument("--format", default=None, choices=formats.FORMATS, help="Format of the files (default: from the end of their names).")
     for split in sources.SPLITS:
-        imported.add_argument(f"--{split}", required=True, metavar="FILE", help=f"File of the {split} set.")
+        without = "" if split in sources.REQUIRED else " A corpus may have none: the model that a run keeps is then the one of its last epoch."
+        imported.add_argument(f"--{split}", required=split in sources.REQUIRED, default=None, metavar="FILE", help=f"File of the {split} set.{without}")
     imported.add_argument("--url", default=None, help="Address of an archive that has the files: they are then given by their paths in it.")
     imported.add_argument("--sha256", default=None, help="SHA-256 that the archive of --url has to have.")
     imported.add_argument("--tags-column", default="ner_tags", metavar="NAME", help="CoNLL: name of the column of the labels of the words (default: ner_tags).")
@@ -198,7 +199,7 @@ def format_of(args):
     """The format of the files of an import: the one that is given, or the one that the ends of their names say."""
     if args.format is not None:
         return args.format
-    found = {formats.EXTENSIONS.get(os.path.splitext(getattr(args, split))[1].lower()) for split in sources.SPLITS}
+    found = {formats.EXTENSIONS.get(os.path.splitext(getattr(args, split))[1].lower()) for split in sources.SPLITS if getattr(args, split)}
     if len(found) != 1 or None in found:
         raise store.CorpusError("Give the format of the files with --format: the ends of their names do not say one format")
     return found.pop()
@@ -211,7 +212,8 @@ def import_corpus(args):
         raise store.CorpusError(f"{named(args.name, args.subset)} is already saved in {path}: give --force to replace it")
     if registry.is_of_the_benchmark(args.name):
         raise store.CorpusError(f"{args.name} is the name of a corpus of the benchmark: give another name to yours")
-    files = {split: getattr(args, split) for split in sources.SPLITS}
+    # A corpus that has no validation set has no file for it
+    files = {split: getattr(args, split) for split in sources.SPLITS if getattr(args, split)}
 
     def reader(file):
         return formats.read(file, file_format, args.tags_column)

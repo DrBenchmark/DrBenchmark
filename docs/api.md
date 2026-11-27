@@ -44,7 +44,7 @@ Returns the predictions, for texts, of the model that a run of a task kept for a
 
 ## `load_corpus(corpus, subset=None, offline=None)`
 
-Returns a corpus, with its three splits, read where it is saved: a `DatasetDict` of the library `datasets`.
+Returns a corpus, with its splits, read where it is saved: a `DatasetDict` of the library `datasets`.
 
 - `corpus` is the name of a corpus of the benchmark (`python -m drbenchmark.corpus.cli list`), of a corpus that was imported, or of a dataset of the HuggingFace Hub (`organisation/dataset`).
 - A corpus of the Hub that is not saved yet is downloaded and saved first, unless `offline` forbids it: without a value, the one of `config.yaml`. A corpus that cannot be read raises `drbenchmark.corpus.store.CorpusError`, whose message says which command saves it.

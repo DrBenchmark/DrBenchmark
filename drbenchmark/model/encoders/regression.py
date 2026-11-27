@@ -58,12 +58,7 @@ def fine_tune(task, args=None):
 
         return res
 
-    dataset_train, dataset_val, dataset_test = [
-        split.remove_columns(["text"])
-        for split in training.prepare_splits(run, preprocess_function, batched=False)
-    ]
-    for split in (dataset_train, dataset_val, dataset_test):
-        split.set_format("torch")
+    dataset_train, dataset_val, dataset_test = training.as_tensors(training.prepare_splits(run, preprocess_function, batched=False), ["text"])
     dataset_test_ids = list(dataset["test"]["id"])
 
     training_args = training.training_arguments(run, registry.SIMILARITY.checkpoint)

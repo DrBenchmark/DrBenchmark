@@ -1,6 +1,6 @@
 # Corpora
 
-A corpus is a dataset with the three splits of a task, `train`, `validation` and `test`, or several of them: its subsets. The runs and the tools read every corpus in one format, where it is saved, whatever it comes from: the HuggingFace Hub, the files that its authors distribute, files that you have, or an archive of the web.
+A corpus is a dataset with the splits of a task, `train` and `test`, and `validation` when it has a validation set, or several of them: its subsets. The runs and the tools read every corpus in one format, where it is saved, whatever it comes from: the HuggingFace Hub, the files that its authors distribute, files that you have, or an archive of the web.
 
 ```bash
 python -m drbenchmark.corpus.cli list                    # the corpora, their subsets and whether they are saved
@@ -14,7 +14,7 @@ python -m drbenchmark.corpus.cli verify                  # are the saved corpora
 
 A subset of a corpus is saved in `corpora/<corpus>/<subset>/`:
 
-- `dataset/`: its three splits, as the library `datasets` saves them. The classes of a column have their names there;
+- `dataset/`: its splits, as the library `datasets` saves them. The classes of a column have their names there;
 - `corpus.json`: its manifest.
 
 ```json
@@ -36,7 +36,7 @@ A subset of a corpus is saved in `corpora/<corpus>/<subset>/`:
 - The source of a corpus that is read where its authors distribute it has the address and the SHA-256 of each of its files, and the converter that read them: `{"type": "web", "converter": ..., "files": {...}}`. The licence is the one that its authors give.
 - `<corpus>` is the name of the dataset in lower case, without `DrBenchmark/`: `quaero`. The dataset of another organisation keeps its organisation, `someone__quaero`: it is not the corpus of the benchmark that has the same name.
 - `<subset>` is `default` for a corpus that has no subset. The only subset of MORFITT and of CLISTER, `source`, is the one that is meant when none is given.
-- The fingerprint is the SHA-256 of the examples of the three splits, in their order, with the names of their classes: it does not depend on the version of `datasets`. `verify` computes it again, and says which corpora are not as their manifests say.
+- The fingerprint is the SHA-256 of the examples of the splits, in their order, with the names of their classes: it does not depend on the version of `datasets`. `verify` computes it again, and says which corpora are not as their manifests say.
 - A corpus is written next to its directory, which then gets it at once: a corpus that is there is whole, even when several runs save it at the same time, as the jobs of a job array do.
 
 ## Where a corpus comes from
@@ -46,7 +46,7 @@ A subset of a corpus is saved in `corpora/<corpus>/<subset>/`:
 | The HuggingFace Hub            | `download`, or the first run that reads it when the network is used (`offline: False`, `--offline false`) |
 | Where its authors distribute it | `download`, or the first run that reads it when the network is used: its files are downloaded, checked and converted |
 | The files of its distribution  | `prepare DEFT2019 --from <directory>`: DEFT-2019, whose access is restricted ([its README](../recipes/deft2019/README.md)) |
-| Files of your own              | `import --name <name> --train ... --validation ... --test ...`                                           |
+| Files of your own              | `import --name <name> --train ... --validation ... --test ...` (`--validation` for a corpus that has one) |
 | An archive of the web          | `import ... --url <address> --sha256 <digest>`: the files are then the ones of the archive               |
 
 With `offline: True` in `config.yaml`, the default value, nothing is downloaded: a corpus has to be saved already. A run is the same one with and without the network: it reads the same directory, and has the same name.
@@ -60,7 +60,11 @@ With `offline: True` in `config.yaml`, the default value, nothing is downloaded:
 ```bash
 python -m drbenchmark.corpus.cli import --name mycorpus --train train.conll --validation dev.conll --test test.conll
 python -m drbenchmark.corpus.cli import --name mycorpus --subset v2 --train train.csv --validation dev.csv --test test.csv --class-column label
+# A corpus that has no validation set
+python -m drbenchmark.corpus.cli import --name mycorpus --subset v3 --train train.csv --test test.csv --class-column label
 ```
+
+**A corpus without a validation set** is a training set and a test set: `--validation` is not given, or the dataset of the Hub has no split `validation`. The model that a run keeps is chosen on the validation set of its corpus: without one, a run evaluates nothing while it trains, and keeps the model of its last epoch ([train.md](./train.md)). The number of epochs is then what decides when the training stops: the one of the YAML file of the task, or `--epochs`. A set that has another name, as the split `dev` of a dataset of the Hub, is not read as a validation set: what saves the corpus says so.
 
 | Format                     | What a file has                                                                                                       |
 |:---------------------------|:----------------------------------------------------------------------------------------------------------------------|

@@ -60,12 +60,7 @@ def fine_tune(task, args=None):
 
         return res
 
-    dataset_train, dataset_val, dataset_test = [
-        split.remove_columns(["text"])
-        for split in training.prepare_splits(run, preprocess_function, batched=False)
-    ]
-    for split in (dataset_train, dataset_val, dataset_test):
-        split.set_format("torch")
+    dataset_train, dataset_val, dataset_test = training.as_tensors(training.prepare_splits(run, preprocess_function, batched=False), ["text"])
 
     # The score that the task names, among the ones that its validation computes: the weighted F1 of a classification, and the
     # Hamming score of the questions that are answered as classes are

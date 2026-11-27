@@ -3,8 +3,9 @@
 A corpus is saved, for each of its subsets, in `corpora/<corpus>/<subset>/` (`default` for a corpus
 that has no subset):
 
-- `dataset/`: its three splits, as the library `datasets` saves them (`save_to_disk`). The classes
-  of a column have their names there;
+- `dataset/`: its splits, as the library `datasets` saves them (`save_to_disk`): a training set and
+  a test set, and a validation set when the corpus has one. The classes of a column have their
+  names there;
 - `corpus.json`: its manifest. It says where the corpus comes from (the source and its revision,
   or the files and their SHA-256), when it was saved, its licence when the source gives it, the
   size of its splits, its columns, the names of its classes, and a fingerprint of its examples.
@@ -17,6 +18,7 @@ use the network.
 import datetime
 import hashlib
 import json
+import logging
 import os
 import shutil
 import sys
@@ -113,9 +115,21 @@ def load_saved(path):
 
 
 def check_splits(dataset, corpus):
-    missing = [split for split in sources.SPLITS if split not in dataset]
+    """Stop on a corpus that has no training set, or no test set.
+
+    A corpus may have no validation set: the model that a run keeps is then the one of its last
+    epoch. A set that has another name, as `dev`, is not read as one: the corpus is saved, and
+    what saves it says that this set is not read.
+    """
+    missing = [split for split in sources.REQUIRED if split not in dataset]
     if missing:
-        raise CorpusError(f"The corpus {corpus} has no split {', '.join(missing)}: a corpus has the splits {', '.join(sources.SPLITS)}")
+        raise CorpusError(f"The corpus {corpus} has no split {', '.join(missing)}: a corpus has the splits {' and '.join(sources.REQUIRED)}, "
+                          "and a split validation when it has a validation set")
+    others = [split for split in dataset if split not in sources.SPLITS]
+    if "validation" not in dataset and others:
+        logging.warning(
+            f"The corpus {corpus} has no split validation: a run keeps the model of its last epoch. "
+            f"Its split{'s' if len(others) > 1 else ''} {', '.join(others)} {'are' if len(others) > 1 else 'is'} not read: the validation set of a corpus is its split `validation`.")
 
 
 def write_manifest(path, corpus, subset=None, source=None, licence=None, saved=None):

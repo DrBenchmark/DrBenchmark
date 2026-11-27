@@ -193,7 +193,8 @@ def fine_tune(task, args=None):
     if "label" in dataset["train"].column_names:
         # A column of labels for another task (PxCorpus) would be taken for the tags of the tokens
         train_tokenized_datasets = train_tokenized_datasets.remove_columns(["label"])
-        validation_tokenized_datasets = validation_tokenized_datasets.remove_columns(["label"])
+        if validation_tokenized_datasets is not None:
+            validation_tokenized_datasets = validation_tokenized_datasets.remove_columns(["label"])
         test_tokenized_datasets = test_tokenized_datasets.remove_columns(["label"])
 
     training_args = training.training_arguments(run, task.metric_for_best_model, greater_is_better=True)

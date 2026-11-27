@@ -122,7 +122,7 @@ def get_model_path(args):
 class Run:
     """What a script needs to know about the run it is doing."""
     args: object
-    # Dataset with its three splits: train, validation and test
+    # Dataset with its splits: train and test, and validation for a corpus that has a validation set
     dataset: object
     # Name of the run, built from its arguments
     name: str

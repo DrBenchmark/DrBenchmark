@@ -5,6 +5,7 @@ The trainings themselves are in `test_recipes.py`, with two processes that share
 
 import argparse
 import os
+import shutil
 import sys
 import types
 
@@ -124,6 +125,12 @@ def test_processes_leave_the_weights_that_they_trained_to_a_run_that_keeps_no_mo
     assert sorted(os.listdir(tmp_path)) == sorted([distributed.STATE, distributed.HARDWARE, distributed.WEIGHTS])
     assert sorted(torch.load(tmp_path / distributed.WEIGHTS, weights_only=True)) == ["1.bias", "1.weight"]
 
+    # A training that evaluated nothing, on a corpus without a validation set, wrote no checkpoint: the directory is made for what is left
+    without = types.SimpleNamespace(args=args_of(), checkpoints=str(tmp_path / "not" / "there"))
+    distributed.leave(without, process(trained), {"device": "cpu", "processes": 2}, names)
+    assert sorted(os.listdir(tmp_path / "not" / "there")) == sorted([distributed.STATE, distributed.HARDWARE, distributed.WEIGHTS])
+    shutil.rmtree(tmp_path / "not")
+
     # The model of the run, as it was before the training: it gets the weights that were trained, the state of the training and what it was computed on
     of_the_run = types.SimpleNamespace(model=frozen_and_trained(0.0), state=None)
     assert distributed.take(run, of_the_run, saved=False) == {"device": "cpu", "processes": 2}
@@ -211,11 +218,18 @@ def test_run_leaves_its_gpu_to_its_processes_then_takes_what_they_trained(saved,
     assert done == ["model to cpu", "memory given back", "processes", "model to its GPU", f"taken (saved: {saved})"]
     # What the processes were computed on is what the run was trained on, and nothing is left of the training
     assert run.hardware == {"processes": 2} and not checkpoints.exists()
+    # A training that evaluated nothing, on a corpus without a validation set, wrote no checkpoint: there may be no directory to remove
+    training.train(run, types.SimpleNamespace(model=Model()), saved=saved)
+    assert run.hardware == {"processes": 2} and not checkpoints.exists()
 
 
 @pytest.mark.parametrize("saved", [True, False])
-def test_process_names_the_weights_that_it_trains_before_it_trains(saved, monkeypatch, tmp_path):
-    """A process of the training of a run that keeps no model leaves the weights that it had to train when it began, whatever the training does of them once it has loaded its best ones."""
+@pytest.mark.parametrize("splits", [("train", "validation", "test"), ("train", "test")])
+def test_process_names_the_weights_that_it_trains_before_it_trains(saved, splits, monkeypatch, tmp_path):
+    """A process of the training of a run that keeps no model leaves the weights that it had to train when it began, whatever the training does of them once it has loaded its best ones.
+
+    The model that it keeps is evaluated on the validation set that chose it: nothing is evaluated for a corpus that has none.
+    """
     from drbenchmark.train import progress, trainer as training
 
     model, done, left = frozen_and_trained(1.0), [], []
@@ -230,11 +244,13 @@ def test_process_names_the_weights_that_it_trains_before_it_trains(saved, monkey
     monkeypatch.setattr(training, "hardware", lambda run, trainer: {"processes": 2})
     monkeypatch.setattr(distributed, "leave", lambda run, trainer, hardware, weights=None: left.append((hardware, weights)))
     run = types.SimpleNamespace(
-        args=argparse.Namespace(devices=2, strategy="ddp", seed=7, task="cas-cls"), checkpoints=str(tmp_path / "run.checkpoints"), model_path=str(tmp_path / "run"), hardware=None)
+        args=argparse.Namespace(devices=2, strategy="ddp", seed=7, task="cas-cls"), checkpoints=str(tmp_path / "run.checkpoints"), model_path=str(tmp_path / "run"), hardware=None,
+        dataset=dict.fromkeys(splits))
     # The process only trains: it stops once it has left what the run needs
     with pytest.raises(SystemExit) as stopped:
         training.train(run, trainer, saved=saved)
     assert stopped.value.code == 0
-    assert done == ["trained", "evaluated"] + ([f"saved in {tmp_path / 'run'}"] if saved else [])
+    evaluated = ["evaluated"] if "validation" in splits else []
+    assert done == ["trained", *evaluated] + ([f"saved in {tmp_path / 'run'}"] if saved else [])
     # A run that keeps its model reads it where its processes saved it: it is left no weights
     assert left == [({"processes": 2}, None if saved else ["1.weight", "1.bias"])]
