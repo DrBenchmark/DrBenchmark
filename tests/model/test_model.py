@@ -2526,7 +2526,7 @@ def test_run_reads_the_copy_of_its_model_and_writes_its_revision(tiny_bert, synt
     manifest = read_json(synthetic_data / "cas" / "pos" / "corpus.json")
     assert written["sources"] == {
         "model": {"name": "Tiny-Org/Tiny-BERT", "revision": COMMIT},
-        "corpus": {"corpus": "cas", "subset": "pos", "source": {"type": "synthetic"}, "fingerprint": manifest["fingerprint"], "saved": manifest["saved"]},
+        "corpus": {"corpus": "cas", "subset": "pos", "language": "fr", "source": {"type": "synthetic"}, "fingerprint": manifest["fingerprint"], "saved": manifest["saved"]},
     }
     # The model that the run kept says the same, and its card names the model of the Hub
     kept = repository / "models" / "fine_tuned" / "cas-pos" / results.stem

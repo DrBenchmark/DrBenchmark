@@ -174,8 +174,8 @@ def scores(task, predictions, references, file_format=None, column=PREDICTION):
 @dependencies.said
 def main():
     args = arguments()
-    if args.task not in registry.TASKS:
-        raise ScoreError(f"{args.task} is not a task of the benchmark. Its tasks are: {', '.join(sorted(registry.TASKS))}")
+    if not registry.is_task(args.task):
+        raise ScoreError(f"{args.task} is not a task of the benchmark. {registry.its_tasks([args.task])}")
     metrics, labels, examples = scores(registry.load(args.task), args.predictions, args.references, args.format, args.column)
     print(f"{examples} examples of {args.predictions}")
     print(as_text(metrics, labels))

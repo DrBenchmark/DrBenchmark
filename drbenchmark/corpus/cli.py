@@ -2,6 +2,7 @@
 
     python -m drbenchmark.corpus.cli download
     python -m drbenchmark.corpus.cli download QUAERO CAS
+    python -m drbenchmark.corpus.cli download E3C --languages en it
     python -m drbenchmark.corpus.cli list
     python -m drbenchmark.corpus.cli info QUAERO medline
     python -m drbenchmark.corpus.cli verify
@@ -10,15 +11,17 @@
     python -m drbenchmark.corpus.cli export QUAERO medline --format conll --output exported/
 
 A corpus is saved in `corpora/<corpus>/<subset>/`, in one format whatever it comes from: its
-splits, and a manifest, `corpus.json`, which says where it comes from, the size of its splits, its
-columns, the names of its classes and a fingerprint of its examples. The runs read the corpora there.
+splits, and a manifest, `corpus.json`, which says where it comes from, its language, the size of its
+splits, its columns, the names of its classes and a fingerprint of its examples. The runs read the
+corpora there.
 
 - `download` saves the corpora of the benchmark that are downloaded, from the HuggingFace Hub or
   from where their authors distribute them: the ones that are named, or all of them. A corpus
   that is saved is not downloaded again without `--force`. `--revision` saves another revision
-  of one corpus of the Hub than the last one.
-- `list` shows the corpora, their subsets and whether they are saved; `info` prints the manifest of
-  a corpus; `verify` checks that the saved corpora are as their manifests say.
+  of one corpus of the Hub than the last one. The benchmark is in French: `--languages` saves the
+  subsets that a corpus has in other languages, which the tasks named `<task>@<language>` read.
+- `list` shows the corpora, their subsets, their language and whether they are saved; `info`
+  prints the manifest of a corpus; `verify` checks that the saved corpora are as their manifests say.
 - `prepare` saves a corpus from the files of its distribution, which are on the disk: DEFT-2019,
   whose access is restricted, or a corpus that is read where its authors distribute it.
 - `import` saves a corpus of your own, from one file for each split: CoNLL for the labels of words,
@@ -47,10 +50,13 @@ def arguments():
                           help=f"Corpora to save (default: all the ones of the benchmark that are downloaded). The corpora: {names}. "
                                "Another dataset of the Hub is given by the name of its repository: `organisation/dataset`.")
     download.add_argument("--subset", default=None, help="Subset to save of a dataset that is not a corpus of the benchmark (default: it has none).")
+    download.add_argument("--languages", nargs="+", default=None, metavar="LANGUAGE",
+                          help="Languages to save of the corpora, by their codes: `--languages en it` (default: fr, the subsets of the benchmark). "
+                               f"The corpora that have other languages: {other_languages()}. For a dataset that is not a corpus of the benchmark: the language that it is in.")
     download.add_argument("--revision", default=None, help="Branch, tag or commit to save of one corpus of the Hub (default: the last commit of its main branch).")
-    download.add_argument("--force", action="store_true", help="Download again the corpora that are saved.")
+    download.add_argument("--force", action="store_true", help="Download again the corpora that are saved: their French subsets, or the ones of --languages.")
 
-    commands.add_parser("list", help="List the corpora, their subsets and whether they are saved.")
+    commands.add_parser("list", help="List the corpora, their subsets, their language and whether they are saved.")
 
     info = commands.add_parser("info", help="Print the manifest of a saved corpus.")
     info.add_argument("corpus", metavar="CORPUS")
@@ -66,6 +72,7 @@ def arguments():
     imported = commands.add_parser("import", help="Save a corpus of your own, from one file for each split.")
     imported.add_argument("--name", required=True, help="Name of the corpus: the one that the YAML file of a task gives as its dataset.")
     imported.add_argument("--subset", default=None, help="Subset of the corpus that the files are (default: the corpus has none).")
+    imported.add_argument("--language", default=None, metavar="LANGUAGE", help="Language of the corpus, by its code: fr, en, it... (default: its manifest does not say it).")
     imported.add_argument("--format", default=None, choices=formats.FORMATS, help="Format of the files (default: from the end of their names).")
     for split in sources.SPLITS:
         without = "" if split in sources.REQUIRED else " A corpus may have none: the model that a run keeps is then the one of its last epoch."
@@ -102,46 +109,95 @@ def named(corpus, subset):
     return corpus + (f" ({subset})" if subset else "")
 
 
-def download(names, force, only_subset=None, revision=None):
+def other_languages():
+    """The corpora of the benchmark that have other languages than French, with them: a text."""
+    return ", ".join(f"{corpus.name} ({', '.join(corpus.languages()[1:])})" for corpus in registry.CORPORA.values() if corpus.others)
+
+
+def to_save(asked, are_named, only_subset, languages):
+    """What is saved of each corpus that is asked for: [(corpus, its subsets to save, the language that is given for them)].
+
+    Without languages, the subsets of the benchmark: the French ones. With languages, the
+    subsets that a corpus of the benchmark has in them: a corpus that is named has to have
+    each of them, and when every corpus is asked for, the ones that have none of them have
+    nothing to save. A dataset that is not a corpus of the benchmark is in the one language
+    that is given.
+    """
+    if languages is None:
+        return [(corpus, corpus.subsets if only_subset is None else (only_subset,), None) for corpus in asked]
+    languages = list(dict.fromkeys(store.code_of(language) for language in languages))
+    others = f". The corpora that have other languages than {registry.FRENCH}: {other_languages()}"
+    saved = []
+    for corpus in asked:
+        if not registry.is_of_the_benchmark(corpus.name):
+            if len(languages) != 1:
+                raise store.CorpusError(f"{corpus.name} is not a corpus of the benchmark: --languages is then the one language that it is in")
+            saved.append((corpus, corpus.subsets if only_subset is None else (only_subset,), languages[0]))
+            continue
+        missing = [language for language in languages if language not in corpus.languages()]
+        if missing and are_named:
+            raise store.CorpusError(f"{corpus.name} has no subset in {', '.join(missing)}: its subsets are in {', '.join(corpus.languages())}" + others)
+        saved.append((corpus, corpus.in_languages(languages), None))
+    nowhere = [language for language in languages if not any(language in corpus.languages() for corpus, _, _ in saved)]
+    if nowhere and not are_named:
+        raise store.CorpusError(f"No corpus of the benchmark has a subset in {', '.join(nowhere)}" + others)
+    return saved
+
+
+def download(names, force, only_subset=None, revision=None, languages=None):
     asked = [corpus_of(name) for name in names] or [corpus for corpus in registry.CORPORA.values() if corpus.source is not None]
     if only_subset is not None and (len(asked) != 1 or registry.is_of_the_benchmark(asked[0].name)):
-        raise store.CorpusError("--subset is the subset of one dataset that is not a corpus of the benchmark: the subsets of its corpora are all saved")
+        raise store.CorpusError("--subset is the subset of one dataset that is not a corpus of the benchmark: the French subsets of its corpora are all saved, "
+                                "and the ones of other languages with --languages")
     if revision is not None and len(names) != 1:
         raise store.CorpusError("--revision is the revision of one corpus: give this corpus")
-    for corpus in asked:
+    for corpus, subsets, language in to_save(asked, bool(names), only_subset, languages):
         if corpus.source is None:
             raise store.CorpusError(f"{corpus.name}: " + store.how_to_save(corpus.name, None))
         if revision is not None:
             if not isinstance(corpus.source, sources.Hub):
                 raise store.CorpusError(f"--revision is the revision of a corpus of the HuggingFace Hub: the files of {corpus.name} are the ones that their SHA-256 say")
             corpus = dataclasses.replace(corpus, source=sources.Hub(corpus.source.repository, revision))
-        for subset in corpus.subsets if only_subset is None else (only_subset,):
+        for subset in subsets:
             path = store.directory(corpus.name, subset)
             if store.is_saved(path) and not force:
                 logging.info(f">> {named(corpus.name, subset)} is saved in {path}")
                 continue
             logging.info(f">> Downloading {named(corpus.name, subset)}")
-            store.fetch(corpus, subset, path)
+            store.fetch(corpus, subset, path, language=language)
+        # What is downloaded again is what the command saves: the subsets of the other languages are the ones of `--languages`
+        for subset in corpus.in_languages(corpus.languages()[1:]) if force and languages is None else ():
+            if store.is_saved(store.directory(corpus.name, subset)):
+                logging.info(f">> {named(corpus.name, subset)} is left as it is saved: `--languages {corpus.language_of(subset)}` downloads it again")
 
 
 def listed():
-    """The corpora of the benchmark, then the other ones that are saved: a table."""
+    """The corpora of the benchmark, then the other ones that are saved: a table, and the other languages that can be saved.
+
+    The subsets of a corpus of the benchmark are the French ones, saved or not, then the ones
+    of its other languages that are saved.
+    """
     saved = {(corpus, subset): manifest for corpus, subset, manifest in store.saved_corpora()}
     rows = []
     for corpus in registry.CORPORA.values():
+        source = corpus.source.label if corpus.source is not None else "its files (prepare)"
         for subset in corpus.subsets:
             manifest = saved.pop((registry.name_of(corpus.name), subset or store.DEFAULT), None)
-            source = corpus.source.label if corpus.source is not None else "its files (prepare)"
-            rows.append((corpus.name, subset or "-", source, manifest))
+            rows.append((corpus.name, subset or "-", corpus.language_of(subset), source, manifest))
+        for subset in corpus.in_languages(corpus.languages()[1:]):
+            manifest = saved.pop((registry.name_of(corpus.name), subset), None)
+            if manifest is not None:
+                rows.append((corpus.name, subset, store.language_of(manifest), source, manifest))
     for (corpus, subset), manifest in saved.items():
-        rows.append((manifest.get("corpus") or corpus, manifest.get("subset") or "-", (manifest.get("source") or {}).get("type", "?"), manifest))
+        rows.append((manifest.get("corpus") or corpus, manifest.get("subset") or "-", store.language_of(manifest), (manifest.get("source") or {}).get("type", "?"), manifest))
 
-    table = [["corpus", "subset", "source", "saved", "train", "validation", "test"]]
-    for corpus, subset, source, manifest in rows:
+    table = [["corpus", "subset", "language", "source", "saved", "train", "validation", "test"]]
+    for corpus, subset, language, source, manifest in rows:
         sizes = [str((manifest or {}).get("splits", {}).get(split, "-")) for split in sources.SPLITS]
-        table.append([corpus, subset, source, manifest["saved"] if manifest else "no", *sizes])
+        table.append([corpus, subset, language or "-", source, manifest["saved"] if manifest else "no", *sizes])
     widths = [max(len(row[column]) for row in table) for column in range(len(table[0]))]
-    return "\n".join("  ".join(cell.ljust(width) for cell, width in zip(row, widths)).rstrip() for row in table)
+    lines = ["  ".join(cell.ljust(width) for cell, width in zip(row, widths)).rstrip() for row in table]
+    return "\n".join(lines + ["", f"Other languages, which `download <corpus> --languages <language> ...` saves: {other_languages()}."])
 
 
 def saved_subsets(name, subset=None):
@@ -207,6 +263,7 @@ def format_of(args):
 
 def import_corpus(args):
     file_format = format_of(args)
+    language = store.code_of(args.language) if args.language else None
     path = store.directory(args.name, args.subset)
     if store.is_saved(path) and not args.force:
         raise store.CorpusError(f"{named(args.name, args.subset)} is already saved in {path}: give --force to replace it")
@@ -227,7 +284,7 @@ def import_corpus(args):
         examples, tags_column=args.tags_column if file_format == "conll" else None, class_columns=args.class_column,
         labels_columns=args.labels_column, score_columns=args.score_column, words_columns=args.words_column,
     )
-    manifest = store.save(dataset, path, args.name, args.subset, source.describe()[0])
+    manifest = store.save(dataset, path, args.name, args.subset, source.describe()[0], language=language)
     print(f"{named(args.name, args.subset)} is saved in {path}: " + ", ".join(f"{size} {split}" for split, size in manifest["splits"].items()))
     for column, names in manifest["classes"].items():
         print(f"    {column}: {len(names)} classes ({', '.join(names[:8])}{', ...' if len(names) > 8 else ''})")
@@ -282,7 +339,7 @@ def main():
         level=logging.INFO
     )
     if args.command == "download":
-        download(args.corpora, args.force, args.subset, args.revision)
+        download(args.corpora, args.force, args.subset, args.revision, args.languages)
     elif args.command == "list":
         print(listed())
     elif args.command == "info":

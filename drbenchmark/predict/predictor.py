@@ -39,8 +39,8 @@ def split_words(text):
 
 def script_of(task):
     """Path of the script that trains the models of a task of the benchmark."""
-    if task not in registry.TASKS:
-        raise PredictError(f"{task} is not a task of the benchmark. Its tasks are: {', '.join(sorted(registry.TASKS))}")
+    if not registry.is_task(task):
+        raise PredictError(f"{task} is not a task of the benchmark. {registry.its_tasks([task])}")
     return registry.script_of(task)
 
 

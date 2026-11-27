@@ -143,6 +143,11 @@ CHECKPOINTS = {
 }
 
 
+def of_the_benchmark(task):
+    """The task of the benchmark that a task is, whatever its language: what is said of `e3c-ner_clinical` is said of `e3c-ner_clinical@en`. See `task.registry`."""
+    return task.partition("@")[0]
+
+
 def kind_of(task):
     """The kind of a task, from its name (`cas-ner_neg`) or from what follows its recipe (`ner_neg`): None when it does not say it."""
     detail = task.split("-")[-1]
@@ -154,7 +159,7 @@ def kind_of(task):
 
 def kind_for(task):
     """The kind of a task by what its runs train on: the one of `kind_of`, and the one of several labels for the tasks of the benchmark that have some."""
-    return MULTI_LABEL_CLASSIFICATION if task in SEVERAL_LABELS else kind_of(task)
+    return MULTI_LABEL_CLASSIFICATION if of_the_benchmark(task) in SEVERAL_LABELS else kind_of(task)
 
 
 def kept_epoch_of(task):
@@ -167,7 +172,7 @@ def kept_epoch_of(task):
     their right answers.
     """
     kind = kind_for(task)
-    return None if kind is None or task in ONE_ANSWER else kind.kept_epoch
+    return None if kind is None or of_the_benchmark(task) in ONE_ANSWER else kind.kept_epoch
 
 
 def checkpoint_of(task):
@@ -176,7 +181,7 @@ def checkpoint_of(task):
     The one of the kind of the task, or the one that its script names: see `CHECKPOINTS`. The score
     of a task of one's own is the one of its script, which is not known here.
     """
-    return CHECKPOINTS.get(task)
+    return CHECKPOINTS.get(of_the_benchmark(task))
 
 
 def same_score(one, other):
@@ -205,7 +210,7 @@ def selections_of(task):
     if kind is None:
         return None
     computed = kind.computed
-    if kind is CLASSIFICATION and task not in CHECKPOINTS:
+    if kind is CLASSIFICATION and of_the_benchmark(task) not in CHECKPOINTS:
         computed += tuple(score for score in MULTI_LABEL_CLASSIFICATION.computed if score not in computed)
     return computed + (LOSS,)
 

@@ -419,6 +419,7 @@ def test_what_cannot_be_drawn_is_said(results):
         return completed.stderr.strip()
 
     assert refused("--task", "cas-something").startswith("cas-something is not a task of the benchmark. Its tasks are: cas-cls, ")
+    assert refused("--task", "e3c-ner_clinical@de").strip().endswith("as e3c-ner_clinical@en: e3c-ner_clinical is in fr, eu, en, it, es")
     assert refused("--task", "quaero-ner_emea") == "No run of quaero-ner_emea on the whole sets of its corpus: nothing to draw again."
     references = sentences_of(20)
     results.write("first", references, references, model="some/model")

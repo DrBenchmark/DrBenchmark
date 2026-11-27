@@ -46,11 +46,11 @@ def train(task, model, seed=0, quiet=False, **options):
     The run has its scores (`metrics`), the score of its checkpoint on the validation set, the
     file of its results (`path`) and the directory of the model that it kept (`model_dir`).
     """
-    from .task.registry import TASKS, command
+    from .task.registry import command, is_task, its_tasks
     from .train import arguments, run as run_module, runs
 
-    if task not in TASKS:
-        raise ValueError(f"{task} is not a task of the benchmark. Its tasks are: {', '.join(sorted(TASKS))}")
+    if not is_task(task):
+        raise ValueError(f"{task} is not a task of the benchmark. {its_tasks([task])}")
     # An option that is given under its earlier name is read, `fewshot` for `train_ratio`: a line says its name of today
     options = arguments.renamed(options, "the options of the run")
     unknown = sorted(set(options) - set(options_of_a_run()))

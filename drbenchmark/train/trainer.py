@@ -25,6 +25,7 @@ from .. import paths
 from ..corpus import registry as corpus_registry, sources as corpus_sources, store as corpus_store
 from ..metrics import registry as scores_registry
 from ..model import methods, store as model_store
+from ..task import registry as task_registry
 from ..task.base import model_of
 from .run import COMPUTED, DESCRIPTION, Run, create_run_name, environment, get_model_path, get_run_path, report_status
 from .runs import described_limits, limits_of, main_scores, shown_scores
@@ -149,7 +150,7 @@ def start(dataset_name, task=None, args=None):
     except corpus_store.CorpusError as error:
         sys.exit(str(error))
     manifest = corpus_store.manifest_of(corpus_store.directory(dataset_name, args.subset, args.data_dir)) or {}
-    corpus = {name: manifest.get(name) for name in ("corpus", "subset", "source", "fingerprint", "saved")}
+    corpus = corpus_store.named_in_results(manifest)
     check_tests(args, task, dataset)
 
     return Run(args=args, dataset=dataset, name=name, path=path, model_path=model_path, task=task, corpus=corpus)
@@ -508,6 +509,28 @@ def sources(run, loaded=None):
     }
 
 
+def language_of_the_card(run):
+    """The lines of the card of a kept model that say its language: the one of the corpus of the run, when the corpus says it.
+
+    A code that YAML does not read as a text, as `no` for Norwegian, is quoted.
+    """
+    import yaml
+
+    language = (getattr(run, "corpus", None) or {}).get("language")
+    if not language:
+        return []
+    return [f"language: {language}" if yaml.safe_load(language) == language else f'language: "{language}"']
+
+
+def in_another_language(task):
+    """What the card of a kept model says of a task of the benchmark in another language than French, after what it says of the task: a sentence, or nothing for another task."""
+    of_the_benchmark, language = task_registry.of_the_benchmark(task or ""), task_registry.language_of(task or "")
+    # A task of one's own is named as its author likes: nothing is said of what follows `@` in its name
+    if language == task_registry.FRENCH or not task_registry.is_task(task or ""):
+        return ""
+    return f" `{task}` is the task `{of_the_benchmark}` of the benchmark in another language of its corpus: `{language}`."
+
+
 def describe_model(run, trainer, metrics, directory):
     """Write, next to the model that the run keeps, what it is: for `drbenchmark.predict` and for the reader.
 
@@ -552,7 +575,7 @@ def describe_model(run, trainer, metrics, directory):
     with open(os.path.join(directory, DESCRIPTION), "w", encoding="utf-8") as f:
         json.dump(description, f, ensure_ascii=False, indent=4, default=np_encoder)
 
-    header = ["language: fr", "library_name: transformers", "tags:", "- drbenchmark", "- biomedical"]
+    header = [*language_of_the_card(run), "library_name: transformers", "tags:", "- drbenchmark", "- biomedical"]
     tagging = task.model_class.__name__.endswith("TokenClassification")
     header.append(f"pipeline_tag: {'token-classification' if tagging else 'text-classification'}")
     if args.hub_model_name:
@@ -582,7 +605,7 @@ def describe_model(run, trainer, metrics, directory):
 # {shown_model} fine-tuned on {args.task}
 
 This model is `{shown_model}` fine-tuned on the task `{args.task}` of [DrBenchmark](https://github.com/DrBenchmark/DrBenchmark),
-a benchmark of French biomedical language understanding: {task.kind}, on the dataset `{args.dataset}`{f" (subset `{args.subset}`)" if args.subset else ""}.
+a benchmark of French biomedical language understanding: {task.kind}, on the dataset `{args.dataset}`{f" (subset `{args.subset}`)" if args.subset else ""}.{in_another_language(args.task)}
 
 {chosen}
 {a_try}
@@ -663,7 +686,7 @@ def describe_decoder(run, model, prompt, metrics, directory, validation=None, an
     with open(os.path.join(directory, DESCRIPTION), "w", encoding="utf-8") as f:
         json.dump(description, f, ensure_ascii=False, indent=4, default=np_encoder)
 
-    header = ["language: fr", f"library_name: {'peft' if kept == ADAPTER else 'transformers'}", "tags:", "- drbenchmark", "- biomedical"]
+    header = [*language_of_the_card(run), f"library_name: {'peft' if kept == ADAPTER else 'transformers'}", "tags:", "- drbenchmark", "- biomedical"]
     header += [f"- {args.method}"] if kept == ADAPTER else []
     header.append("pipeline_tag: text-generation")
     if args.hub_model_name:
@@ -716,7 +739,7 @@ This directory has what one run of [DrBenchmark](https://github.com/DrBenchmark/
 language understanding, kept of its training: {what}.
 
 The model learnt to write the answer of each example of the training set of `{args.task}` after the prompt `{prompt['name']}` of the task
-({task.kind if task is not None else 'a task'}, on the dataset `{args.dataset}`{f" (subset `{args.subset}`)" if args.subset else ""}), with the seed {args.seed}.
+({task.kind if task is not None else 'a task'}, on the dataset `{args.dataset}`{f" (subset `{args.subset}`)" if args.subset else ""}), with the seed {args.seed}.{in_another_language(args.task)}
 These weights are the ones that the run answered its test set with{best}.
 {a_try}
 ## Scores on the test set

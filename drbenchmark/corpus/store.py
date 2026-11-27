@@ -7,8 +7,9 @@ that has no subset):
   a test set, and a validation set when the corpus has one. The classes of a column have their
   names there;
 - `corpus.json`: its manifest. It says where the corpus comes from (the source and its revision,
-  or the files and their SHA-256), when it was saved, its licence when the source gives it, the
-  size of its splits, its columns, the names of its classes, and a fingerprint of its examples.
+  or the files and their SHA-256), when it was saved, its language, its licence when the source
+  gives it, the size of its splits, its columns, the names of its classes, and a fingerprint of
+  its examples.
 
 The runs and the tools only read this format: a corpus that is downloaded, from the HuggingFace
 Hub or from where its authors distribute it, is saved first, once, unless it is asked not to
@@ -20,6 +21,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import shutil
 import sys
 import uuid
@@ -132,12 +134,43 @@ def check_splits(dataset, corpus):
             f"Its split{'s' if len(others) > 1 else ''} {', '.join(others)} {'are' if len(others) > 1 else 'is'} not read: the validation set of a corpus is its split `validation`.")
 
 
-def write_manifest(path, corpus, subset=None, source=None, licence=None, saved=None):
-    """Write the manifest of the corpus whose dataset is in a directory: it is written last, a corpus that has one is whole."""
+def code_of(language):
+    """The code of a language as a manifest writes it, `en`: a language is given by its ISO 639 code, of two or three letters."""
+    code = language.strip().lower()
+    if not re.fullmatch("[a-z]{2,3}", code):
+        raise CorpusError(f"{language} is not the code of a language: a language is given by its ISO 639 code, as fr, en or it")
+    return code
+
+
+def language_of(manifest):
+    """The language of a corpus that is saved, from its manifest: an ISO 639 code, `fr`.
+
+    The one that the manifest says, or the one of a subset of a corpus of the benchmark that
+    was saved before a manifest said it. None for a corpus that does not say it: one of your
+    own that was imported without its language.
+    """
+    if not manifest:
+        return None
+    return manifest.get("language") or registry.language_of(manifest.get("corpus") or "", manifest.get("subset"))
+
+
+def named_in_results(manifest):
+    """What the results of a run say of the corpus that it read, from its manifest: which corpus, in which language, from where, and the fingerprint of its examples."""
+    return {**{name: manifest.get(name) for name in ("corpus", "subset")}, "language": language_of(manifest),
+            **{name: manifest.get(name) for name in ("source", "fingerprint", "saved")}}
+
+
+def write_manifest(path, corpus, subset=None, source=None, licence=None, saved=None, language=None):
+    """Write the manifest of the corpus whose dataset is in a directory: it is written last, a corpus that has one is whole.
+
+    `language` is the language of the corpus, when what saves it knows it. The one of a subset of
+    a corpus of the benchmark is the one that the list of the corpora gives it.
+    """
     written = {
         "format": FORMAT,
         "corpus": corpus,
         "subset": subset,
+        "language": language or registry.language_of(corpus, subset),
         "source": source,
         "licence": licence,
         "saved": saved or datetime.date.today().isoformat(),
@@ -150,7 +183,7 @@ def write_manifest(path, corpus, subset=None, source=None, licence=None, saved=N
     return written
 
 
-def save(dataset, path, corpus, subset=None, source=None, licence=None, replace=True):
+def save(dataset, path, corpus, subset=None, source=None, licence=None, replace=True, language=None):
     """Save a corpus in a directory, with its manifest.
 
     The corpus is written next to the directory, which then gets it at once: a corpus that is
@@ -165,7 +198,7 @@ def save(dataset, path, corpus, subset=None, source=None, licence=None, replace=
     os.mkdir(temporary)
     try:
         dataset.save_to_disk(os.path.join(temporary, DATASET))
-        write_manifest(temporary, corpus, subset, source, licence)
+        write_manifest(temporary, corpus, subset, source, licence, language=language)
         if replace and os.path.exists(path):
             shutil.rmtree(path)
         try:
@@ -188,8 +221,8 @@ def adopt(saved_dataset, path, corpus, subset=None, source=None, saved=None):
     return write_manifest(path, corpus, subset, source, saved=saved)
 
 
-def fetch(corpus, subset, path, replace=True):
-    """Read a corpus from its source and save it."""
+def fetch(corpus, subset, path, replace=True, language=None):
+    """Read a corpus from its source and save it. `language` is the one of a dataset that is not a corpus of the benchmark, when it is known."""
     try:
         dataset = corpus.source.fetch(subset)
     except Exception as error:
@@ -198,7 +231,7 @@ def fetch(corpus, subset, path, replace=True):
             raise
         raise CorpusError(f"The corpus {corpus.name}{f' (subset {subset})' if subset else ''} cannot be read from its source: {error}")
     source, licence = corpus.source.describe()
-    return save(dataset, path, corpus.name, subset, source, licence, replace)
+    return save(dataset, path, corpus.name, subset, source, licence, replace, language)
 
 
 def how_to_save(dataset, subset):
@@ -212,7 +245,10 @@ def how_to_save(dataset, subset):
                 f"`python -m drbenchmark.corpus.cli prepare {corpus.name} --from <directory>` (see the README of its recipe).")
     # A dataset of the Hub that is not a corpus of the benchmark is saved by the name of its repository
     of_the_subset = f" --subset {subset}" if subset and not registry.is_of_the_benchmark(dataset) else ""
-    return f"Save it with `python -m drbenchmark.corpus.cli download {corpus.name}{of_the_subset}`, {corpus.source.reached}."
+    # The subsets of a corpus of the benchmark that are saved without their language are the French ones
+    language = registry.language_of(dataset, subset)
+    in_its_language = f" --languages {language}" if language not in (None, registry.FRENCH) else ""
+    return f"Save it with `python -m drbenchmark.corpus.cli download {corpus.name}{of_the_subset}{in_its_language}`, {corpus.source.reached}."
 
 
 def saved_directory(dataset, subset=None, root=None):

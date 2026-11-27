@@ -42,6 +42,11 @@ def test_what_cannot_be_trained_is_said():
         train("cas-pos", "a/model", epoch=2, lr=0.1)
     assert str(error.value).startswith("epoch, lr: not an option of a run. The options of a run are: ")
     assert all(name in str(error.value) for name in ("epochs", "learning_rate", "offline", "devices", "keep_model", "run_dir"))
+    # A task in another language is one when its corpus has this language
+    with pytest.raises(ValueError, match="^e3c-ner_clinical@de is not a task of the benchmark. Its tasks are: cas-cls, .* as e3c-ner_clinical@en: e3c-ner_clinical is in fr, eu, en, it, es$"):
+        train("e3c-ner_clinical@de", "a/model")
+    with pytest.raises(ValueError, match="`--devices 2`: a run uses several GPUs with `--strategy ddp`"):
+        train("e3c-ner_clinical@en", "a/model", devices=2)
     # What says which run it is is given by the arguments of the function
     assert not {"config", "model_name", "seed"} & set(api.options_of_a_run())
     with pytest.raises(ValueError, match="`--devices 2`: a run uses several GPUs with `--strategy ddp`"):

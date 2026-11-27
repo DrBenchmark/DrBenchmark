@@ -50,7 +50,7 @@ from ..metrics import as_text as scores_as_text
 from . import evaluation
 from .files import FORMATS, read_examples, references_of, write_predictions
 from .predictor import PredictError, chosen_run, list_runs, load, what_is_loaded
-from ..task.registry import TASKS
+from ..task.registry import about_languages, is_task
 
 
 # ---------------------------------------------------------------------------------------------
@@ -100,7 +100,7 @@ def arguments():
         parser.error("give texts, or --input, or --evaluate")
     # What is evaluated on: a file or a saved corpus, or the test sets of tasks that are named
     args.tasks = None
-    if args.evaluate is not None and all(name in TASKS for name in args.evaluate):
+    if args.evaluate is not None and all(is_task(name) for name in args.evaluate):
         if args.model_dir is not None:
             parser.error("--evaluate with the names of tasks writes results next to the ones of the runs of the model: give it by --task and --model")
         if args.output or args.format or args.words or args.split:
@@ -108,10 +108,14 @@ def arguments():
                          "--output, --format, --words and --split go with a file or a saved corpus")
         args.tasks, args.evaluate = args.evaluate, None
     elif args.evaluate is not None:
+        unknown = [name for name in args.evaluate if not is_task(name)]
         if len(args.evaluate) > 1:
             parser.error("--evaluate takes one file or saved corpus, or the names of tasks of the benchmark: "
-                         + ", ".join(name for name in args.evaluate if name not in TASKS) + " is not the name of one")
+                         + ", ".join(unknown) + " is not the name of one" + about_languages(unknown))
         args.evaluate = args.evaluate[0]
+        # A task of the benchmark that is named in a language that its corpus does not have is not a file that is missing
+        if about_languages(unknown) and not os.path.exists(args.evaluate):
+            parser.error(f"--evaluate: {args.evaluate} is neither a file, nor a saved corpus, nor a task of the benchmark" + about_languages(unknown))
     # The split of a saved corpus that is read, when none is named
     args.split = args.split or "test"
     return args

@@ -56,7 +56,7 @@ def corpus_of(name):
 
     with open(registry.config_of(name), encoding="utf-8") as f:
         values = yaml.safe_load(f) or {}
-    subset = registry.TASKS[name].subset
+    subset = registry.started_for(name).subset
     return values.get("dataset"), values.get("subset") if subset is None else subset
 
 
@@ -66,9 +66,9 @@ def tested(names, trained_on):
     The test set of the task of a run is the one that the run is evaluated on: it is not tested
     twice. `NotTested` for a name that is not one of a task.
     """
-    unknown = [name for name in names if name not in registry.TASKS]
+    unknown = [name for name in names if not registry.is_task(name)]
     if unknown:
-        raise NotTested(f"{', '.join(unknown)}: not a task of the benchmark. Its tasks are: {', '.join(sorted(registry.TASKS))}")
+        raise NotTested(f"{', '.join(unknown)}: not a task of the benchmark. {registry.its_tasks(unknown)}")
     return [name for name in dict.fromkeys(names) if name != trained_on]
 
 
@@ -161,7 +161,7 @@ def test_set(name, task_of_the_model, labels_of_the_model, trained_on, data_dir=
                               f"({', '.join(of_the_model)}) have no name in common.")
     manifest = corpus_store.manifest_of(corpus_store.directory(dataset_name, subset, data_dir)) or {}
     return TestSet(name=name, task=task, examples=examples, of_the_model=of_the_model, of_the_corpus=of_the_corpus,
-                   corpus={key: manifest.get(key) for key in ("corpus", "subset", "source", "fingerprint", "saved")})
+                   corpus=corpus_store.named_in_results(manifest))
 
 
 def in_common(one, other):

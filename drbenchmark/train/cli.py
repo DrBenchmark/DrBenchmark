@@ -45,7 +45,7 @@ from ..metrics import registry as scores_registry
 from ..model import methods
 from ..model.decoders import prompts
 from ..model.store import DECODER, ModelsFileError, model_of_short_name, models_to_evaluate
-from ..task.registry import TASKS, command, config_of
+from ..task.registry import TASKS, command, config_of, in_other_languages, is_task, its_tasks
 from .run import ALREADY_COMPUTED, STATUS_FILE, get_run_path
 from .runs import shown_scores
 
@@ -59,7 +59,8 @@ def arguments():
     parser = argparse.ArgumentParser(
         description='Run selected DrBenchmark\'s task on selected models.')
     parser.add_argument("--tasks", type=str, nargs='+', required=True, metavar="TASK",
-                        help="Tasks to evaluate or 'all'. Choose from %(choices)s", choices=list(TASKS.keys()) + ['all'])
+                        help="Tasks to evaluate, or 'all' for the ones of the benchmark. Choose from %(choices)s: a task of a corpus that has "
+                             "other languages is also a task in each of them, e3c-ner_clinical@en.", choices=list(TASKS.keys()) + in_other_languages() + ['all'])
     parser.add_argument("--models", type=str, nargs='+', required=False,
                         help="Models to evaluate: their short names of models.yaml, their names on the HuggingFace Hub or the paths "
                              "of their directories (default: the models of models.yaml)", default=None)
@@ -149,9 +150,9 @@ def tested_by(tasks, names):
     that no task of the command has a model for, stops the command.
     """
     names = list(dict.fromkeys(names or ()))
-    unknown = [name for name in names if name not in TASKS]
+    unknown = [name for name in names if not is_task(name)]
     if unknown:
-        sys.exit(f"--test: {', '.join(unknown)}: not a task of the benchmark. Its tasks are: {', '.join(sorted(TASKS))}")
+        sys.exit(f"--test: {', '.join(unknown)}: not a task of the benchmark. {its_tasks(unknown)}")
     of_each = {task: [name for name in names if name != task and scores_registry.kind_for(name) is scores_registry.kind_for(task)] for task in tasks}
     left = [name for name in names if not any(name in tested for tested in of_each.values())]
     if left:
@@ -394,8 +395,9 @@ def main():
         except ModelsFileError as error:
             sys.exit(str(error))
 
-    if args.tasks == ['all']:
-        args.tasks = sorted(list(TASKS.keys()))
+    # `all` is the tasks of the benchmark, in the order of their names: the other names that are given with it follow them
+    if 'all' in args.tasks:
+        args.tasks = list(dict.fromkeys(sorted(TASKS) + [task for task in args.tasks if task != 'all']))
 
     # The tasks that the models of each task are also tested on: a run is given the ones of the kind of its task. The model
     # that is tested is the one of a run that fine-tunes an encoder: the runs of a decoder are not given them, and it is said once

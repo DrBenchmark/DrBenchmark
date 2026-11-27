@@ -564,6 +564,11 @@ def test_labels_of_words_are_scored(score, tmp_path):
     assert score("--task", "cas-pos", "--predictions", spaces, "--references", references, "--format", "conll")[1:5] == [
         "overall_precision: 0.5000", "overall_recall: 0.5000", "overall_f1: 0.5000", "overall_accuracy: 0.8000",
     ]
+    # A task in another language than French is scored as the task of the benchmark, when its corpus has this language
+    assert score("--task", "mantragsc-ner_medline@de", "--predictions", predictions, "--references", references) == score(
+        "--task", "mantragsc-ner_medline", "--predictions", predictions, "--references", references)
+    refused = score("--task", "mantragsc-ner_medline@en", "--predictions", predictions, "--references", references)
+    assert refused.startswith("mantragsc-ner_medline@en is not a task of the benchmark. Its tasks are: cas-cls, ") and refused.endswith(": mantragsc-ner_medline is in fr, de, es, nl")
 
 
 def test_file_that_has_what_was_expected_and_what_is_predicted(score, tmp_path):

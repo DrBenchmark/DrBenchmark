@@ -37,7 +37,7 @@ import numpy as np
 
 from ...metrics import registry, similarity, stored
 from ...model.store import model_of_short_name, short_name
-from ...task.registry import TASKS
+from ...task.registry import is_task, its_tasks
 from ...train.runs import on_the_whole_corpus, read_runs
 from .collect_and_average_scores import configuration, differences, main_metrics, name_of_model, name_of_the_runs, names_on_the_hub, report
 
@@ -366,8 +366,8 @@ def lines_of(found, samples, seed):
 def main(argv=None):
     args = arguments(argv)
     try:
-        if args.task not in TASKS:
-            raise IntervalError(f"{args.task} is not a task of the benchmark. Its tasks are: {', '.join(sorted(TASKS))}")
+        if not is_task(args.task):
+            raise IntervalError(f"{args.task} is not a task of the benchmark. {its_tasks([args.task])}")
         kept = list(registry.may_be_main(args.task))
         scores = list(dict.fromkeys(args.score)) if args.score else list(registry.main_scores_of(args.task, main_metrics([args.task]).get(args.task)))
         unknown = [score for score in scores if score not in kept]

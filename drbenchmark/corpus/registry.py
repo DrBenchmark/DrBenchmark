@@ -1,4 +1,9 @@
-"""The corpora of the benchmark: their subsets, and where each of them comes from."""
+"""The corpora of the benchmark: their subsets, and where each of them comes from.
+
+The benchmark is in French: the subsets of its corpora are French ones. Some corpora have the same
+annotations in other languages, in other subsets of their dataset: they are named here with their
+language, and are saved when they are asked for.
+"""
 
 import dataclasses
 
@@ -7,6 +12,8 @@ from . import sources
 
 # The organisation of the HuggingFace Hub that has the corpora of the benchmark
 ORGANISATION = "DrBenchmark"
+# The language of the subsets of the benchmark, as the manifest of a corpus writes it: an ISO 639-1 code
+FRENCH = "fr"
 
 
 @dataclasses.dataclass(frozen=True)
@@ -20,11 +27,28 @@ class Corpus:
     source: object
     # The module of `converters` that reads its files, for a corpus that is not in the organisation of the benchmark on the HuggingFace Hub
     converter: str = None
+    # The subsets that it has in other languages than French, which are not subsets of the benchmark: ((language, subsets), ...)
+    others: tuple = ()
+
+    def language_of(self, subset):
+        """The language of a subset of the corpus: French for the ones of the benchmark, None for a subset that is not known here."""
+        if subset in self.subsets:
+            return FRENCH
+        return next((language for language, subsets in self.others if subset in subsets), None)
+
+    def in_languages(self, languages):
+        """The subsets of the corpus in languages, in the order of the languages that are asked: the ones of the benchmark for French."""
+        of_each = {FRENCH: self.subsets, **dict(self.others)}
+        return tuple(subset for language in dict.fromkeys(languages) for subset in of_each.get(language, ()))
+
+    def languages(self):
+        """The languages that the corpus has, French first."""
+        return (FRENCH, *(language for language, _ in self.others))
 
 
-def on_the_hub(name, *subsets):
-    """A corpus of the benchmark that is on the HuggingFace Hub: `DrBenchmark/<name>`."""
-    return Corpus(name, subsets or (None,), sources.Hub(f"{ORGANISATION}/{name}"))
+def on_the_hub(name, *subsets, others=None):
+    """A corpus of the benchmark that is on the HuggingFace Hub: `DrBenchmark/<name>`. `others` are its subsets in other languages: {language: subsets}."""
+    return Corpus(name, subsets or (None,), sources.Hub(f"{ORGANISATION}/{name}"), others=tuple((others or {}).items()))
 
 
 def on_the_web(name, files, licence):
@@ -94,13 +118,16 @@ CORPORA = {corpus.name.lower(): corpus for corpus in (
     on_the_hub("DEFT2020", "task_1", "task_2"),
     on_the_hub("DEFT2021", "cls", "ner"),
     on_the_hub("DiaMED"),
-    on_the_hub("E3C", "French_clinical", "French_temporal"),
+    on_the_hub("E3C", "French_clinical", "French_temporal", others={
+        "eu": ("Basque_clinical", "Basque_temporal"), "en": ("English_clinical", "English_temporal"), "it": ("Italian_clinical", "Italian_temporal"),
+        "es": ("Spanish_clinical", "Spanish_temporal")}),
     on_the_hub("ESSAI", "pos", "cls", "ner_neg", "ner_spec"),
     on_the_web("FRACCO", FRACCO_FILES, "cc-by-4.0"),
     on_the_web("FRASIMED", FRASIMED_FILES, "cc-by-4.0"),
     on_the_web("FrBMedQA", FRBMEDQA_FILES, "cc-by-4.0"),
     on_the_hub("FrenchMedMCQA"),
-    on_the_hub("MANTRAGSC", "fr_emea", "fr_medline", "fr_patents"),
+    on_the_hub("MANTRAGSC", "fr_emea", "fr_medline", "fr_patents", others={
+        "de": ("de_emea", "de_medline", "de_patents"), "en": ("en_emea", "en_patents"), "es": ("es_emea", "es_medline"), "nl": ("nl_emea", "nl_medline")}),
     on_the_web("MedExpQA", MEDEXPQA_FILES, "cc-by-4.0"),
     on_the_web("MediQAl", MEDIQAL_FILES, "cc-by-4.0"),
     on_the_hub("MORFITT", "source"),
@@ -133,6 +160,12 @@ def find(dataset):
     if "/" in dataset.strip("/"):
         return Corpus(dataset.strip("/"), (None,), sources.Hub(dataset.strip("/")))
     return None
+
+
+def language_of(dataset, subset=None):
+    """The language of a subset of a corpus of the benchmark, as its manifest writes it: None for a corpus, or a subset, that is not known here."""
+    corpus = CORPORA.get(name_of(dataset))
+    return None if corpus is None else corpus.language_of(subset_of(dataset, subset))
 
 
 def is_of_the_benchmark(dataset):

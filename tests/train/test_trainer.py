@@ -29,6 +29,27 @@ def arguments_of(trainer, tmp_path, metric, devices="cpu", half_precision=None, 
     return trainer.training_arguments(run, metric, **more)
 
 
+def test_card_of_a_kept_model_says_the_language_of_its_corpus(trainer):
+    """The language of the corpus of the run, as YAML reads a text: nothing for a corpus that does not say its language."""
+    import yaml
+
+    def lines(language):
+        return trainer.language_of_the_card(types.SimpleNamespace(corpus={"corpus": "mine", "language": language}))
+
+    assert lines("fr") == ["language: fr"] and lines("en") == ["language: en"] and lines(None) == [] == lines("")
+    assert trainer.language_of_the_card(types.SimpleNamespace(corpus=None)) == [] == trainer.language_of_the_card(types.SimpleNamespace())
+    # Norwegian is not a boolean: every code is read back as it was given
+    assert lines("no") == ['language: "no"']
+    for language in ("fr", "en", "it", "no", "on", "yes", "nan", "eus"):
+        assert yaml.safe_load(lines(language)[0]) == {"language": language}, language
+
+    # A task in another language than French is said to be one, after what the card says of the task
+    assert trainer.in_another_language("e3c-ner_clinical@en") == " `e3c-ner_clinical@en` is the task `e3c-ner_clinical` of the benchmark in another language of its corpus: `en`."
+    assert trainer.in_another_language("e3c-ner_clinical") == "" == trainer.in_another_language("mine-ner") and trainer.in_another_language(None) == ""
+    # A task of one's own, and a language that the corpus of a task does not have: neither is a task of the benchmark in another language
+    assert trainer.in_another_language("mine-ner@it") == "" == trainer.in_another_language("e3c-ner_clinical@de")
+
+
 def test_run_of_a_corpus_without_a_validation_set_keeps_its_last_model(trainer, tmp_path):
     """A corpus may have a training set and a test set alone: nothing is evaluated while the model is trained, no checkpoint is written, and no score chooses a model."""
     with_one = arguments_of(trainer, tmp_path, "weighted_f1")

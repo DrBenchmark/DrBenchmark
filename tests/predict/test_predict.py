@@ -18,7 +18,7 @@ import types
 import pytest
 
 import synthetic
-from helpers import ALL_TASKS, RECIPES, REPO, Runs, Task, close, copy_package, environ_of, named, python_m, read_json, use_stores
+from helpers import ALL_TASKS, IN_OTHER_LANGUAGES, RECIPES, REPO, Runs, Task, close, copy_package, environ_of, named, python_m, read_json, use_stores
 
 from drbenchmark.train import run as run_module
 
@@ -503,8 +503,9 @@ def test_tries_are_not_used(runs, predict):
 # The script of a task
 # ---------------------------------------------------------------------------------------------
 
-@pytest.mark.parametrize("task", ALL_TASKS, ids=task_ids)
+@pytest.mark.parametrize("task", ALL_TASKS + IN_OTHER_LANGUAGES, ids=task_ids)
 def test_script_of_a_task_is_the_one_of_its_launcher(task, predict):
+    """A task in another language than French has the script of the task of the benchmark."""
     assert predict.script_of(task.name) == str(task.scripts_dir / task.script)
 
 
@@ -535,6 +536,9 @@ def test_script_which_is_not_one_of_the_recipes_is_not_loaded(named, predict, tm
 def test_unknown_task(predict):
     with pytest.raises(predict.PredictError, match="^cas-nothing is not a task of the benchmark. Its tasks are: cas-cls, cas-ner_neg, "):
         predict.script_of("cas-nothing")
+    # A task of the benchmark in a language that its corpus does not have: the message says the ones that it has
+    with pytest.raises(predict.PredictError, match="^e3c-ner_clinical@de is not a task of the benchmark. Its tasks are: cas-cls, .*: e3c-ner_clinical is in fr, eu, en, it, es$"):
+        predict.script_of("e3c-ner_clinical@de")
 
 
 def test_description_of_a_model_is_the_file_that_the_runs_write(predict):
@@ -569,11 +573,29 @@ def test_command_does_not_load_torch_to_list_the_runs():
     (["--task", "cas-pos", "--model", MODEL, "--input", "a.txt", "--format", "json"], "argument --format: invalid choice: 'json'"),
     (["--list", "--evaluate", "a.conll"], "--list only goes with --task and --model"),
     (["--task", "cas-pos", "--model", MODEL, "--input", "a.txt", "--evaluate", "b.conll"], "give texts, or --input, or --evaluate"),
+    # A task of the benchmark in a language that its corpus does not have is not taken for a file that is missing
+    (["--task", "e3c-ner_clinical", "--model", MODEL, "--evaluate", "e3c-ner_clinical@de"],
+     "error: --evaluate: e3c-ner_clinical@de is neither a file, nor a saved corpus, nor a task of the benchmark. A task in another language than French "
+     "is named with its language, as e3c-ner_clinical@en: e3c-ner_clinical is in fr, eu, en, it, es\n"),
+    (["--task", "e3c-ner_clinical", "--model", MODEL, "--evaluate", "e3c-ner_clinical@en", "mantragsc-ner_medline@en", "b.conll"],
+     ": mantragsc-ner_medline@en, b.conll is not the name of one. A task in another language than French is named with its language, as e3c-ner_clinical@en: "
+     "mantragsc-ner_medline is in fr, de, es, nl\n"),
+    (["--task", "e3c-ner_clinical", "--model", MODEL, "--evaluate", "e3c-ner_clinical@en", "b.conll"], ": b.conll is not the name of one\n"),
 ], ids=lambda value: " ".join(value) if isinstance(value, list) else None)
 def test_wrong_arguments(arguments, message):
     completed = python_m("drbenchmark.predict.cli", *arguments, timeout=120)
     assert completed.returncode == 2
     assert message in completed.stderr
+
+
+def test_file_that_has_the_name_of_a_task_in_another_language_is_a_file(tmp_path):
+    """`--evaluate` takes the name of a file that exists for a file, whatever it looks like: the command goes on, and looks for the model."""
+    (tmp_path / "e3c-ner_clinical@de").write_text("Le\tO\n")
+    completed = python_m("drbenchmark.predict.cli", "--task", "e3c-ner_clinical", "--model", "no/such-model", "--evaluate", "e3c-ner_clinical@de", cwd=tmp_path, timeout=120)
+    assert completed.returncode == 1 and completed.stderr.strip().splitlines()[0].startswith("No run of e3c-ner_clinical for no/such-model in ")
+    # A file that is missing and names nothing of the benchmark is a file that is missing, as before
+    completed = python_m("drbenchmark.predict.cli", "--task", "e3c-ner_clinical", "--model", "no/such-model", "--evaluate", "missing@de", cwd=tmp_path, timeout=120)
+    assert completed.returncode == 1 and "neither a file" not in completed.stderr
 
 
 def test_error_is_a_message(tmp_path):

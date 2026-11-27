@@ -333,6 +333,46 @@ def test_each_run_is_given_the_tasks_of_its_kind_that_its_model_is_tested_on(fak
         assert completed.returncode == 1 and completed.stderr.strip().splitlines()[-1].startswith(said) and not fake_repository.calls.exists(), completed.stderr
 
 
+def test_task_in_another_language_is_started_with_the_subset_of_its_language(fake_repository):
+    """`--tasks e3c-ner_clinical@en`: the script of `e3c-ner_clinical` with the English subset. `all` is the tasks of the benchmark."""
+    from drbenchmark.train import cli
+
+    names = ["e3c-ner_clinical", "e3c-ner_clinical@en", "e3c-ner_temporal@it", "mantragsc-ner_medline@de"]
+    fake_repository.create_scripts({name: 0 for name in names})
+    completed = fake_repository.run("--tasks", "e3c-ner_clinical@en", "e3c-ner_clinical", "mantragsc-ner_medline@de", "--models", MODEL, "--test", "e3c-ner_clinical@en", "e3c-ner_temporal@it")
+    assert completed.returncode == 0, completed.stderr
+    assert [(call.task, call.arguments) for call in fake_repository.recorded_calls()] == [
+        # Its own task is not one that a model is tested on, and the tasks of the kind of its own in other languages are
+        ("e3c-ner_clinical@en", [MODEL, "English_clinical", "--seed", "0", "--test", "e3c-ner_temporal@it"]),
+        ("e3c-ner_clinical", [MODEL, "French_clinical", "--seed", "0", "--test", "e3c-ner_clinical@en", "e3c-ner_temporal@it"]),
+        ("mantragsc-ner_medline@de", [MODEL, "de_medline", "--seed", "0", "--test", "e3c-ner_clinical@en", "e3c-ner_temporal@it"]),
+    ]
+    assert cli.tested_by(["e3c-ner_clinical", "e3c-ner_clinical@en", "cas-cls"], ["e3c-ner_clinical@it", "e3c-ner_clinical"]) == {
+        "e3c-ner_clinical": ["e3c-ner_clinical@it"], "e3c-ner_clinical@en": ["e3c-ner_clinical@it", "e3c-ner_clinical"], "cas-cls": []}
+
+    # The names of the command: a language that the corpus of a task does not have is not one
+    usage = train("--help").stdout.replace("\n", "").replace(" ", "")
+    assert all(name in usage for name in cli.in_other_languages()) and len(cli.in_other_languages()) == 17
+    for name in ("e3c-ner_clinical@de", "cas-pos@en", "e3c-ner_clinical@fr"):
+        refused = fake_repository.run("--tasks", name, "--models", MODEL)
+        assert refused.returncode == 2 and f"invalid choice: '{name}'" in refused.stderr
+    refused = fake_repository.run("--tasks", "e3c-ner_clinical", "--models", MODEL, "--test", "e3c-ner_clinical@de")
+    assert refused.returncode == 1 and refused.stderr.strip().splitlines()[-1] == "--test: e3c-ner_clinical@de: not a task of the benchmark. " + cli.its_tasks(["e3c-ner_clinical@de"])
+    assert refused.stderr.strip().endswith("as e3c-ner_clinical@en: e3c-ner_clinical is in fr, eu, en, it, es")
+
+    # `all`: the 34 tasks of the benchmark, which are in French
+    fake_repository.calls.unlink()
+    fake_repository.create_scripts({name: 0 for name in TASKS})
+    completed = fake_repository.run("--tasks", "all", "--models", MODEL)
+    assert completed.returncode == 0, completed.stderr
+    assert [call.task for call in fake_repository.recorded_calls()] == sorted(TASKS) and len(TASKS) == 34
+    # With other names: the tasks of the benchmark, then the other ones, each once
+    fake_repository.calls.unlink()
+    completed = fake_repository.run("--tasks", "e3c-ner_temporal@it", "all", "cas-pos", "e3c-ner_clinical@en", "--models", MODEL)
+    assert completed.returncode == 0, completed.stderr
+    assert [call.task for call in fake_repository.recorded_calls()] == sorted(TASKS) + ["e3c-ner_temporal@it", "e3c-ner_clinical@en"]
+
+
 def test_earlier_name_of_an_option_is_given_to_the_runs_under_its_name_of_today(fake_repository):
     """`--fewshot 0.25`, as `--train_ratio` was named: each run is given `--train_ratio 0.25`, and the command says the name of today once."""
     fake_repository.create_scripts({"cas-pos": 0})

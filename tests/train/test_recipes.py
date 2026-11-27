@@ -59,7 +59,7 @@ def test_recipe(task, run_recipe, tiny_bert, synthetic_data):
     manifest = read_json(synthetic.corpus_dir(synthetic_data, task.recipe, task.subset) / "corpus.json")
     assert result["sources"] == {
         "model": {"name": str(tiny_bert), "revision": None},
-        "corpus": {"corpus": task.recipe, "subset": task.subset, "source": {"type": "synthetic"}, "fingerprint": manifest["fingerprint"], "saved": manifest["saved"]},
+        "corpus": {"corpus": task.recipe, "subset": task.subset, "language": "fr", "source": {"type": "synthetic"}, "fingerprint": manifest["fingerprint"], "saved": manifest["saved"]},
     }
     assert manifest["fingerprint"].startswith("sha256:") and len(manifest["fingerprint"]) == 71
 

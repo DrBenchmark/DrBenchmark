@@ -10,7 +10,7 @@ import sys
 import pytest
 import yaml
 
-from helpers import ALL_TASKS, RECIPES, REPO, Task, relative_path, use_stores
+from helpers import ALL_TASKS, IN_OTHER_LANGUAGES, RECIPES, REPO, Task, relative_path, use_stores
 
 from drbenchmark import paths
 from drbenchmark.model import methods
@@ -75,6 +75,32 @@ def test_task_name_and_subset(task, parse):
     assert args.task == task.name
     assert args.subset == task.subset
     assert args.dataset == task.config["dataset"]
+
+
+@pytest.mark.parametrize("task", IN_OTHER_LANGUAGES, ids=task_ids)
+def test_task_in_another_language_has_the_values_of_the_task_of_the_benchmark(task, parse):
+    """A run of `e3c-ner_clinical@en` reads another subset and is written in directories of its own: everything else is a run of `e3c-ner_clinical`."""
+    from drbenchmark.task import registry
+
+    french = Task(registry.of_the_benchmark(task.name))
+    args, of_the_benchmark = parse(task, "--seed", "0"), parse(french, "--seed", "0")
+    assert (args.task, args.subset, args.dataset) == (task.name, task.subset, french.config["dataset"]) and task.subset != french.subset
+    assert (of_the_benchmark.task, of_the_benchmark.subset) == (french.name, french.subset)
+    assert (os.path.basename(args.run_dir), os.path.basename(args.output_dir)) == (task.name, task.name)
+    its_own = ("task", "subset", "run_dir", "output_dir")
+    assert but(args, *its_own) == but(of_the_benchmark, *its_own)
+    assert run_module.create_run_name(args).startswith(f"DrBenchmark-{task.name}-")
+    assert run_module.create_run_name(args).rsplit("-", 1)[1] != run_module.create_run_name(of_the_benchmark).rsplit("-", 1)[1]
+
+
+def test_task_whose_name_has_nothing_after_its_kind_is_named_with_its_language(parse, monkeypatch):
+    """`diamed-cls` in a subset that would be its English one is `diamed-cls@en`: the language follows the name of the task."""
+    monkeypatch.setitem(script_arguments.subset2task_detail, "en", "@en")
+    args = parse("diamed-cls", "--subset", "en", "--seed", "0")
+    assert (args.task, args.subset, os.path.basename(args.run_dir)) == ("diamed-cls@en", "en", "diamed-cls@en")
+    # What follows the kind of a task is what its subset adds, after `_`
+    assert script_arguments.subset2task_detail["English_clinical"] == "clinical@en" and script_arguments.subset2task_detail["French_clinical"] == "clinical"
+    assert parse("e3c-ner_clinical@en", "--seed", "0").task == "e3c-ner_clinical@en" and parse("diamed-cls", "--seed", "0").task == "diamed-cls"
 
 
 def test_yaml_file_gives_the_default_values(parse):
@@ -1737,7 +1763,7 @@ def test_run_of_a_task_of_one_s_own_that_is_given_a_score_says_so(tmp_path, monk
         named[score] = name_with(args)
     # Also once the task is in the table of the tasks, as the guide says to add it: its script is still the only one that knows its score
     monkeypatch.setitem(tasks.TASKS, "mine-ner", tasks.Script("ner.py", "ner.yaml"))
-    assert "mine-ner" in script_arguments.TASKS
+    assert script_arguments.is_task("mine-ner")
     for score, name in named.items():
         assert name_with(arguments_of(*command_line, "--seed", "1", "--selection_metric", score)[0]) == name
     # The same task of the benchmark is known: a run that is given its score is its run
@@ -1852,6 +1878,20 @@ def test_task_is_given_its_main_score(models_file, tmp_path, monkeypatch):
     assert str(refused.value) == ("`main_metric`: 'accuracy' is given to mine-something, whose name does not say its kind (pos, ner, cls, mcqa or regr): "
                                   "the scores of a task are the ones of its kind.")
     assert arguments_of(*command_line, "--seed", "1")[0]["main_metric"] is None
+
+
+def test_main_score_of_a_task_in_another_language_is_the_one_of_its_yaml_file(tmp_path, monkeypatch):
+    """`e3c-ner_clinical@en` has the YAML file of `e3c-ner_clinical`: the main score that this file gives is the one of both."""
+    recipes, config = tmp_path / "recipes", tmp_path / "config.yaml"
+    monkeypatch.setattr(paths, "RECIPES_DIR", str(recipes))
+    monkeypatch.setattr(paths, "CONFIG_FILE", str(config))
+    (recipes / "e3c" / "yaml").mkdir(parents=True)
+    (recipes / "e3c" / "yaml" / "ner.yaml").write_text("task: e3c-ner\nmain_metric: overall_recall\n")
+    names = ("e3c-ner_clinical", "e3c-ner_clinical@en", "e3c-ner_temporal@it", "e3c-ner_clinical@de", "mantragsc-ner_emea@en")
+    assert {task: script_arguments.main_metric_in_the_files(task) for task in names} == {
+        "e3c-ner_clinical": "overall_recall", "e3c-ner_clinical@en": "overall_recall", "e3c-ner_temporal@it": "overall_recall",
+        # A language that the corpus does not have is not a task that has a YAML file, and the file of another recipe is not there
+        "e3c-ner_clinical@de": None, "mantragsc-ner_emea@en": None}
 
 
 def test_main_score_that_the_files_give_to_a_task(tmp_path, monkeypatch):
@@ -2151,6 +2191,8 @@ def test_offline_mode_needs_a_boolean(parse, capsys):
 
 def test_run_is_given_the_tasks_that_its_model_is_tested_on(parse, models_file, tmp_path, monkeypatch):
     """`--test`: tasks of the kind of the one of the run, whose test set its model is also evaluated on. The run is the one that it was, under its name."""
+    from drbenchmark.task import registry as tasks
+
     alone = parse("cas-pos", "--seed", "1")
     tested = parse("cas-pos", "--seed", "1", "--test", "essai-pos", "quaero-ner_emea", "cas-pos", "essai-pos")
     # Each task once, in the order they are named, without the one of the run: its test set is the one that the run is evaluated on
@@ -2166,7 +2208,7 @@ def test_run_is_given_the_tasks_that_its_model_is_tested_on(parse, models_file, 
     assert script_arguments.typed_options() == ["--epochs 2", "--test essai-pos cas-pos"]
 
     for task, options, model, said in (
-        ("cas-pos", ("--test", "essai-pos", "nothing"), MODEL, "`test`: nothing: not a task of the benchmark. Its tasks are: " + ", ".join(sorted(script_arguments.TASKS))),
+        ("cas-pos", ("--test", "essai-pos", "nothing"), MODEL, "`test`: nothing: not a task of the benchmark. Its tasks are: " + ", ".join(sorted(tasks.TASKS))),
         ("cas-pos", ("--test", "essai-pos", "cas-cls"), MODEL,
          "`test`: cas-cls is not a task of the kind of cas-pos. The model of a run is evaluated on the test set of a task of its kind."),
         ("cas-pos", ("--test", "clister-regr", "essai-pos", "frenchmedmcqa-mcqa"), MODEL,

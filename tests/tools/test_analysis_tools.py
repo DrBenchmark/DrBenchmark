@@ -393,6 +393,27 @@ def test_latex_table_has_the_rows_of_the_table_of_the_benchmark(latex):
     assert rows[9].startswith("\\multirow{2}{*}{QUAERO} & ")
 
 
+def test_latex_table_has_a_task_in_other_languages_after_the_one_of_the_benchmark(latex):
+    """`e3c-ner_clinical@en` is a task of its own: its row follows the one of the task of the benchmark, and is named with its language."""
+    latex.write({"second/model": {
+        "e3c|ner_temporal@en|1.0": tagging(0.25), "e3c|ner_clinical@it|1.0": tagging(0.5), "e3c|ner_temporal|1.0": tagging(0.75), "e3c|ner_clinical@en|1.0": tagging(0.125),
+        "e3c|ner_clinical|1.0": tagging(0.5), "mantragsc|ner_medline@de|1.0": tagging(0.5), "mine|ner_x@en|1.0": tagging(0.5), "quaero|ner_emea|1.0": tagging(0.5)}})
+    rows, caption = latex.rows()
+    assert rows == [
+        "QUAERO & NER EMEA & 50.00 \\\\",
+        "\\multirow{5}{*}{E3C} & NER Clinical & 50.00 \\\\", " & NER Clinical (en) & 12.50 \\\\", " & NER Clinical (it) & 50.00 \\\\",
+        " & NER Temporal & 75.00 \\\\", " & NER Temporal (en) & 25.00 \\\\",
+        # The task of a language alone, and one that the benchmark does not have
+        "MantraGSC & NER MEDLINE (de) & 50.00 \\\\",
+        "MINE & NER\\_X (en) & 50.00 \\\\",
+    ]
+    assert caption == (CAPTION + " A task that is followed by the code of a language is this task in another language of its corpus."
+                       " Scores, out of 100 unless said otherwise: F1 for POS and NER.}")
+    # A table of the tasks of the benchmark says nothing of it
+    latex.write({"second/model": {"e3c|ner_clinical|1.0": tagging(0.5)}})
+    assert "language" not in latex.rows()[1]
+
+
 def test_latex_table_shows_the_main_score_that_a_file_gives_to_a_task(latex):
     """`main_metric`, in `config.yaml` or in the YAML file of a task: the row of the task has this score, and the caption or the row says which one it is."""
     scores = {

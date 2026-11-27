@@ -62,11 +62,12 @@ def build(columns, features):
     return DatasetDict(splits)
 
 
-def token_classification(labels, tag_column="ner_tags", extra_columns=None, extra_features=None):
+def token_classification(labels, tag_column="ner_tags", extra_columns=None, extra_features=None, first=0):
+    """Sentences with a label for each word. `first` is the number of the first sentence: other sentences for another number."""
     columns = {
         "id": str,
-        "tokens": sentence,
-        tag_column: lambda i: tags(i, len(labels)),
+        "tokens": lambda i: sentence(first + i),
+        tag_column: lambda i: tags(first + i, len(labels)),
     }
     features = {
         "id": Value("string"),
@@ -102,6 +103,16 @@ def multi_label(labels, text_column):
 POS_TAGS = ["B-ADJ", "B-DET:ART", "B-NOM", "B-PRP", "B-PUN", "B-SENT", "B-VER:", "B-VER:pres"]
 NEGATION_CLASSES = ["negation_speculation", "negation", "neutral", "speculation"]
 UMLS_TAGS = ["O", "B-ANAT", "I-ANAT", "B-CHEM", "I-CHEM", "B-DISO", "I-DISO", "B-PROC", "I-PROC"]
+# The classes of the abstracts of MantraGSC in the other languages than French: one that the French ones do not have, and one less
+UMLS_TAGS_ELSEWHERE = ["O", "B-ANAT", "B-CHEM", "I-CHEM", "B-DISO", "I-DISO", "B-PROC", "I-PROC", "B-GEOG"]
+E3C_TAGS = {
+    "clinical": ["O", "B-CLINENTITY", "I-CLINENTITY"],
+    "temporal": ["O", "B-EVENT", "B-ACTOR", "B-BODYPART", "B-TIMEX3", "B-RML", "I-EVENT", "I-ACTOR", "I-BODYPART", "I-TIMEX3", "I-RML"],
+}
+# The languages of the corpora that have several, as their subsets name them, the French one first. The subsets of the other
+# languages have other sentences than the French ones, with the same words: the tiny models of the tests know no other word
+E3C_LANGUAGES = ("French", "Basque", "English", "Italian", "Spanish")
+MANTRAGSC_SUBSETS = {"fr": ("emea", "medline", "patents"), "de": ("emea", "medline", "patents"), "en": ("emea", "patents"), "es": ("emea", "medline"), "nl": ("emea", "medline")}
 
 
 def cas_like(negation_tags, speculation_tags):
@@ -238,14 +249,12 @@ def build_all():
         ),
         "quaero": {subset: token_classification(UMLS_TAGS) for subset in ("emea", "medline")},
         "e3c": {
-            "French_clinical": token_classification(["O", "B-CLINENTITY", "I-CLINENTITY"]),
-            "French_temporal": token_classification([
-                "O", "B-EVENT", "B-ACTOR", "B-BODYPART", "B-TIMEX3", "B-RML",
-                "I-EVENT", "I-ACTOR", "I-BODYPART", "I-TIMEX3", "I-RML",
-            ]),
+            f"{language}_{task}": token_classification(labels, first=7 * number)
+            for number, language in enumerate(E3C_LANGUAGES) for task, labels in E3C_TAGS.items()
         },
         "mantragsc": {
-            subset: token_classification(UMLS_TAGS) for subset in ("fr_emea", "fr_medline", "fr_patents")
+            f"{language}_{source}": token_classification(UMLS_TAGS if language == "fr" or source != "medline" else UMLS_TAGS_ELSEWHERE, first=7 * number)
+            for number, (language, sources) in enumerate(MANTRAGSC_SUBSETS.items()) for source in sources
         },
         "deft2019": {
             None: token_classification([

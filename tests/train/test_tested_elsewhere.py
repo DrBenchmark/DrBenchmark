@@ -54,7 +54,8 @@ def test_model_of_a_run_is_tested_on_the_test_set_of_other_tasks(run_recipe, tin
         assert evaluated["validation"] == result["validation"] and evaluated["sources"]["model"] == result["sources"]["model"]
         # The corpus is the one that is tested: what its manifest says of it
         manifest = read_json(synthetic.corpus_dir(synthetic_data, task.split("-")[0], hyperparameters["subset"]) / "corpus.json")
-        assert evaluated["sources"]["corpus"] == {key: manifest.get(key) for key in ("corpus", "subset", "source", "fingerprint", "saved")} != result["sources"]["corpus"]
+        assert evaluated["sources"]["corpus"] == {key: manifest.get(key) for key in ("corpus", "subset", "language", "source", "fingerprint", "saved")} != result["sources"]["corpus"]
+        assert evaluated["sources"]["corpus"]["language"] == "fr"
         assert evaluated["environment"] == result["environment"] and evaluated["hardware"] == result["hardware"]
         # What was expected is what the corpus has, and what was predicted is what the model that the run kept predicts for its examples
         test = load_from_disk(str(synthetic.corpus_dir(synthetic_data, task.split("-")[0], hyperparameters["subset"]) / "dataset"))["test"]

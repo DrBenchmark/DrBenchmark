@@ -59,7 +59,11 @@ MODELS_OF_THE_FILE = ["first/model", "second/model"]
 
 
 class Task:
-    """Everything the table of the tasks says about a task, and the launcher of its recipe that does the same."""
+    """Everything the table of the tasks says about a task, and the launcher of its recipe that does the same.
+
+    A task of the benchmark, or the same one in another language of its corpus, `e3c-ner_clinical@en`:
+    it has the script and the YAML file of the task of the benchmark, and another subset.
+    """
 
     def __init__(self, name):
         self.name = name
@@ -67,7 +71,7 @@ class Task:
         # pos, cls, ner, regr or mcqa
         self.kind = detail.split("_")[0]
         # Python script that is started for the task, and the subset that is given to a script that reads several
-        self.script, config, self.cli_subset = TASKS[name]
+        self.script, config, self.cli_subset = registry.started_for(name)
         # Path of the YAML file that is given to the script, relative to `scripts/`
         self.config_arg = f"../yaml/{config}"
         self.scripts_dir = RECIPES / self.recipe / "scripts"
@@ -125,6 +129,8 @@ class Task:
 
 
 ALL_TASKS = [Task(name) for name in TASKS]
+# The same tasks in the other languages of their corpus, for the corpora that have several: `e3c-ner_clinical@en`
+IN_OTHER_LANGUAGES = [Task(name) for name in registry.in_other_languages()]
 
 
 def run_command(command, cwd, timeout=900):

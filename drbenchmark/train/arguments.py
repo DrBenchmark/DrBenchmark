@@ -18,7 +18,7 @@ from ..metrics import registry as scores_registry
 from ..model import encoders, methods
 from ..model.decoders import prompts
 from ..model.store import DECODER, TRUSTED_CODE, ModelsFileError, architecture_in_the_file, resolve
-from ..task.registry import TASKS, config_of
+from ..task.registry import IN, OTHER_LANGUAGES, config_of, is_task
 from .run import ALREADY_COMPUTED, EARLIER_NAMES, ORDER_AND_DROPOUT, get_run_path, report_status
 from .runs import shown_scores
 
@@ -28,6 +28,10 @@ subset2task_detail = {
     'fr_emea': 'emea', 'fr_medline': 'medline', 'fr_patents': 'patents',  # mantragsc
     'French_clinical': 'clinical', 'French_temporal': 'temporal'  # e3c
 }
+# The same tasks in the other languages of their corpus, which are named with their language: `clinical@en` for `English_clinical`,
+# and the language alone for a task whose name has nothing after its kind
+subset2task_detail.update({
+    subset: f"{task.partition('_')[2]}{IN}{language}" for task, languages in OTHER_LANGUAGES.items() for language, subset in languages.items()})
 
 
 class Refused(ValueError):
@@ -433,7 +437,7 @@ def main_metric_in_the_files(task):
         except FileNotFoundError:
             return {}
 
-    of_the_task = config_of(task) if task in TASKS else None
+    of_the_task = config_of(task) if is_task(task) else None
     return main_metric_among(task, what_gives('main_metric', {"config": of_the_task}, values_of(paths.CONFIG_FILE), values_of(of_the_task) if of_the_task else {}))[0]
 
 
@@ -556,7 +560,8 @@ def read_arguments(argv=None, origins=None):
         raise Refused('Cannot use `max_train_samples` and `train_ratio` at the same time. Please check local and global config files.')
 
     if args['subset'] in subset2task_detail:
-        args['task'] += '_' + subset2task_detail[args['subset']]
+        detail = subset2task_detail[args['subset']]
+        args['task'] += detail if detail.startswith(IN) else '_' + detail
 
     # The directories of the run: the ones of the repository, unless they are given. A path of the
     # command line is read from the current directory, and a path of a file from the directory of this file.

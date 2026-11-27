@@ -73,6 +73,7 @@ python -m drbenchmark.train.cli --tasks cas-pos --epochs 1 --train_ratio 0.25
 
 ```bash
 python -m drbenchmark.corpus.cli download                      # the corpora of the benchmark
+python -m drbenchmark.corpus.cli download E3C --languages en   # the English subsets of a corpus that has other languages
 python -m drbenchmark.model.cli download                       # the models of models.yaml
 python -m drbenchmark.model.cli download Dr-BERT/DrBERT-7GB    # or some of them
 ```
@@ -275,13 +276,13 @@ The first version of the benchmark has 20 of these tasks. The tasks 2, 3 and 4 o
 
 [QUAERO](https://web.archive.org/web/20240624042319/https://quaerofrenchmed.limsi.fr/) The QUAERO French Medical Corpus introduces an extensive corpus of biomedical documents annotated at the entity and concept levels to provide NER and classification tasks. Three text genres are covered in the original corpus, comprising a total of 103,056 words; DrBenchmark uses two of them: drug leaflets from EMEA and titles from MEDLINE. Ten entity categories corresponding to UMLS Semantic Groups were annotated, using automatic pre-annotations validated by trained human annotators. Overall, a total of 26,409 entity annotations were mapped to 5,797 unique UMLS concepts. To simplify the evaluation process, nested entities are not kept: when several annotations overlap, only the longest one is used. The EMEA documents are also split into sentences, as some of them exceed the maximum input length of the models.
 
-[E3C](https://github.com/hltfbk/E3C-Corpus) is a multilingual corpus of clinical narratives annotated for the named-entity recognition task.  It consists of two types of annotations: (i) clinical entities (e.g., pathologies), (ii) temporal information and factuality (e.g., events). It handles 5 languages (French, English, Italian, Spanish and Basque) but in our case, we are only interested by French.
+[E3C](https://github.com/hltfbk/E3C-Corpus) is a multilingual corpus of clinical narratives annotated for the named-entity recognition task.  It consists of two types of annotations: (i) clinical entities (e.g., pathologies), (ii) temporal information and factuality (e.g., events). It handles 5 languages (French, English, Italian, Spanish and Basque) but in our case, we are only interested by French. The other languages are not tasks of the benchmark: the toolkit runs them under the name of the task followed by the language, `e3c-ner_clinical@en` ([docs/corpus.md](./docs/corpus.md#other-languages)).
 
 [MorFITT](https://hal.science/hal-04125879) is the first multi-label corpus in French annotated in specialties in the medical field. It is composed of 3,624 abstracts of scientific articles from PubMed, annotated in 12 specialties for a total of 5,116 annotations.
 
 [FrenchMedMCQA](https://aclanthology.org/2022.louhi-1.5.pdf) is a publicly available Multiple-Choice Question Answering (MCQA) dataset in French for medical domain. It contains 3,105 questions coming from real exams of the French medical specialization diploma in pharmacy, integrating single and multiple answers.
 
-[Mantra-GSC](https://doi.org/10.1093/jamia/ocv037) is a multilingual corpus annotated for biomedical named-entity recognition. It handles 5 languages (Spanish, French, German, Dutch and English) but in our case we are focusing only on the French subset. The corpus is obtained from three sources which have been partitioned to be evaluated separately since two annotation schemas are used: Medline (11 classes), EMEA and Patents (10 classes).
+[Mantra-GSC](https://doi.org/10.1093/jamia/ocv037) is a multilingual corpus annotated for biomedical named-entity recognition. It handles 5 languages (Spanish, French, German, Dutch and English) but in our case we are focusing only on the French subset: the toolkit runs the other ones under the name of the task followed by the language, `mantragsc-ner_emea@de` ([docs/corpus.md](./docs/corpus.md#other-languages)). The corpus is obtained from three sources which have been partitioned to be evaluated separately since two annotation schemas are used: Medline (11 classes), EMEA and Patents (10 classes).
 
 [CLISTER](https://aclanthology.org/2022.jeptalnrecital-taln.28.pdf) is a French clinical Semantic Textual Similarity (STS) corpus of 1,000 sentence pairs manually annotated by multiple annotators according to their similarity scores ranging from 0 to 5 and averaged together, giving a floating point number.
 

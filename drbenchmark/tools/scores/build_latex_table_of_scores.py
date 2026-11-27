@@ -8,7 +8,8 @@ which `collect-and-average-scores` writes: the ones of the runs on the whole tra
   one column for each, `model [zero_shot]`.
 - One row per task that has a score for one of these models. The tasks of a dataset follow each
   other, in the order of the table of the benchmark (`build-excel-table-of-scores`), then the
-  tasks that this table does not have.
+  tasks that this table does not have. A task in another language than French, `e3c-ner_clinical@en`,
+  is after the task of the benchmark, with its language: `NER Clinical (en)`.
 - The scores of a row are the main scores of its task: the ones that the table of the benchmark
   shows for its kind of task (`drbenchmark.metrics.registry`), or the one that a file gives to the
   task (`main_metric`, in its YAML file or in `config.yaml`), which `collect-and-average-scores`
@@ -32,7 +33,7 @@ import itertools
 
 from ...metrics import registry
 from ...model.store import ModelsFileError, model_of_short_name, models_to_evaluate, short_name
-from ...task.registry import TASKS
+from ...task.registry import IN, TASKS
 from ... import paths
 from .build_excel_table_of_scores import dataset2pretty, order, task2pretty
 from .collect_and_average_scores import main_metrics, of_an_evaluation
@@ -162,14 +163,16 @@ def ordered(tasks):
 
     The datasets are in the order of the table of the benchmark, then the other ones of the
     benchmark in the order of its tasks, then the ones that it does not have. The tasks of a
-    dataset follow each other, in the same order.
+    dataset follow each other, in the same order: a task in other languages than French,
+    `ner_clinical@en`, is after the task of the benchmark, in the order of the codes of its languages.
     """
     known = list(dict.fromkeys((dataset, "cls" if task == SEVERAL_LABELS else task) for dataset, task, _ in order))
     known += [task for task in (tuple(name.split("-", 1)) for name in TASKS) if task not in known]
     datasets = list(dict.fromkeys(dataset for dataset, _ in known))
 
     def place(task):
-        return (datasets.index(task[0]) if task[0] in datasets else len(datasets), task[0], known.index(task) if task in known else len(known), task[1])
+        of_the_benchmark = (task[0], task[1].partition(IN)[0])
+        return (datasets.index(task[0]) if task[0] in datasets else len(datasets), task[0], known.index(of_the_benchmark) if of_the_benchmark in known else len(known), task[1])
     return sorted(tasks, key=place)
 
 
@@ -192,9 +195,10 @@ def label_of_dataset(dataset):
 
 
 def label_of_task(dataset, task):
-    """The name of a task in the table: the one of the table of the benchmark, or else its own in capital letters."""
+    """The name of a task in the table: the one of the table of the benchmark, or else its own in capital letters. A task in another language than French is followed by its language: `NER Clinical (en)`."""
+    task, _, language = task.partition(IN)
     several_labels = task == "cls" and (dataset, SEVERAL_LABELS) in [(row[0], row[1]) for row in order]
-    return escaped(task2pretty.get(SEVERAL_LABELS if several_labels else task, task.upper()))
+    return escaped(task2pretty.get(SEVERAL_LABELS if several_labels else task, task.upper()) + (f" ({language})" if language else ""))
 
 
 def title_of(name):
@@ -276,6 +280,8 @@ def caption_of(rows, columns, deviations, main=None):
     """The caption of the table: what its scores are, and what is done to them."""
     of_the_kinds = scores_of_the_kinds(rows, main)
     said = ["Performance of the baselines on the set of biomedical tasks in French."]
+    if any(IN in task for _, task in rows):
+        said.append("A task that is followed by the code of a language is this task in another language of its corpus.")
     if len(columns) > 1:
         said.append("Best model in bold and second is underlined.")
     scores = [f"{in_words(of_the_kinds[kind])} for {tasks}" + (", between 0 and 1" if kind is registry.SIMILARITY else "") for kind, tasks in IN_THE_CAPTION if kind in of_the_kinds]

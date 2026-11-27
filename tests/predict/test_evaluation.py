@@ -94,7 +94,8 @@ def test_test_set_of_another_task_is_read_by_its_own_script(synthetic_data):
     assert len(read.examples) == TEST_SET and read.examples[0]["id"] == "18" and read.task is not task and read.task.kind == "token classification"
     # What the manifest of the corpus says of it, for the results
     manifest = json.loads((synthetic_data / "essai" / "ner_neg" / "corpus.json").read_text())
-    assert read.corpus == {name: manifest.get(name) for name in ("corpus", "subset", "source", "fingerprint", "saved")} and read.corpus["fingerprint"].startswith("sha256:")
+    assert read.corpus == {name: manifest.get(name) for name in ("corpus", "subset", "language", "source", "fingerprint", "saved")} and read.corpus["fingerprint"].startswith("sha256:")
+    assert read.corpus["language"] == "fr"
     # A number of examples is the one of a try
     same = evaluation.test_set("quaero-ner_medline", registry.load("quaero-ner_emea"), synthetic.UMLS_TAGS, "quaero-ner_emea", data, max_test_samples=4)
     assert (same.of_the_model, same.of_the_corpus, len(same.examples)) == (synthetic.UMLS_TAGS, synthetic.UMLS_TAGS, 4)

@@ -2,7 +2,7 @@
 
 E3C is a freely available multilingual corpus (English, French, Italian, Spanish, and Basque) of semantically annotated clinical narratives to allow for the linguistic analysis, benchmarking, and training of information extraction systems. It consists of two types of annotations: (i) clinical entities (e.g., pathologies), (ii) temporal information and factuality (e.g., events). Researchers can use the benchmark training and test splits of our corpus to develop and test their own models.
 
-Only the French part of the corpus is used in DrBenchmark.
+The benchmark uses the French part of the corpus. The other languages are tasks of their own, named with their language: [see below](#other-languages).
 
 ## Data
 
@@ -32,6 +32,30 @@ Or, from the root of the repository:
 ```bash
 python -m drbenchmark.train.cli --tasks e3c-ner_clinical e3c-ner_temporal --models "Dr-BERT/DrBERT-7GB"
 ```
+
+## Other languages
+
+The dataset of the Hub has the same two subsets in Basque, English, Italian and Spanish. Each of them is a task, named with the code of its language after the name of the French task: it has the script and the YAML file of this recipe, and its runs, its models and its scores are its own.
+
+| Language | Tasks                                            | Subsets                                 | Train (clinical / temporal) | Validation | Test          |
+|:---------|:-------------------------------------------------|:----------------------------------------|----------------------------:|-----------:|--------------:|
+| Basque   | `e3c-ner_clinical@eu`, `e3c-ner_temporal@eu`     | `Basque_clinical`, `Basque_temporal`    |               1,392 / 2,188 |  202 / 312 |   3,126 / 626 |
+| English  | `e3c-ner_clinical@en`, `e3c-ner_temporal@en`     | `English_clinical`, `English_temporal`  |               2,510 / 1,064 |  363 / 152 |   1,520 / 304 |
+| Italian  | `e3c-ner_clinical@it`, `e3c-ner_temporal@it`     | `Italian_clinical`, `Italian_temporal`  |                 2,128 / 802 |  308 / 114 |   1,146 / 230 |
+| Spanish  | `e3c-ner_clinical@es`, `e3c-ner_temporal@es`     | `Spanish_clinical`, `Spanish_temporal`  |                 2,050 / 793 |  297 / 114 |   1,134 / 227 |
+
+The sizes are the ones that the card of the dataset gives. The entities are the ones of the French subsets. These subsets are not saved with the French ones: `python -m drbenchmark.corpus.cli download E3C --languages en it` saves the English and the Italian ones.
+
+```bash
+# A model that is trained and tested in English
+python -m drbenchmark.train.cli --tasks e3c-ner_clinical@en --models "Dr-BERT/DrBERT-7GB"
+# A model that is trained in French, and tested in French, in English and in Italian
+python -m drbenchmark.train.cli --tasks e3c-ner_clinical --models "Dr-BERT/DrBERT-7GB" --test e3c-ner_clinical@en e3c-ner_clinical@it
+# The launcher, with the subset of the language
+bash scripts/run_ner.sh "Dr-BERT/DrBERT-7GB" "English_clinical"
+```
+
+A decoder is asked the prompts of this recipe, `prompts/ner.yaml`, which are written in French and say that the texts are French: a prompt for another language is added to this file under another name, and chosen with `--prompt`.
 
 ## Task 1 - Clinical entities
 

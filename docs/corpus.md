@@ -3,9 +3,10 @@
 A corpus is a dataset with the splits of a task, `train` and `test`, and `validation` when it has a validation set, or several of them: its subsets. The runs and the tools read every corpus in one format, where it is saved, whatever it comes from: the HuggingFace Hub, the files that its authors distribute, files that you have, or an archive of the web.
 
 ```bash
-python -m drbenchmark.corpus.cli list                    # the corpora, their subsets and whether they are saved
+python -m drbenchmark.corpus.cli list                    # the corpora, their subsets, their language and whether they are saved
 python -m drbenchmark.corpus.cli download                # save the corpora of the benchmark that are downloaded
 python -m drbenchmark.corpus.cli download QUAERO CAS     # or some of them
+python -m drbenchmark.corpus.cli download E3C --languages en it   # the English and Italian subsets of a corpus that has other languages
 python -m drbenchmark.corpus.cli info QUAERO medline     # the manifest of a saved corpus
 python -m drbenchmark.corpus.cli verify                  # are the saved corpora as their manifests say?
 ```
@@ -22,6 +23,7 @@ A subset of a corpus is saved in `corpora/<corpus>/<subset>/`:
     "format": 1,
     "corpus": "QUAERO",
     "subset": "medline",
+    "language": "fr",
     "source": {"type": "hub", "repository": "DrBenchmark/QUAERO", "revision": "7e6fcf07b38b751309784a9152d17675cc6f9f44"},
     "licence": "other",
     "saved": "2026-11-20",
@@ -36,6 +38,7 @@ A subset of a corpus is saved in `corpora/<corpus>/<subset>/`:
 - The source of a corpus that is read where its authors distribute it has the address and the SHA-256 of each of its files, and the converter that read them: `{"type": "web", "converter": ..., "files": {...}}`. The licence is the one that its authors give.
 - `<corpus>` is the name of the dataset in lower case, without `DrBenchmark/`: `quaero`. The dataset of another organisation keeps its organisation, `someone__quaero`: it is not the corpus of the benchmark that has the same name.
 - `<subset>` is `default` for a corpus that has no subset. The only subset of MORFITT and of CLISTER, `source`, is the one that is meant when none is given.
+- The language is the one of the examples, by its ISO 639 code: `fr` for the subsets of the benchmark, the code of [another language](#other-languages) for the subsets that `download --languages` saves, and the one that `import --language` gives to a corpus of your own, which may not say it (`null`). A corpus that was saved before the manifests said the language is read with the one of its subset. The results of a run say the language of the corpus that it read, with its source and its fingerprint, and the card of the model that it keeps has it (`language: en`): a corpus that does not say its language gives none to the card.
 - The fingerprint is the SHA-256 of the examples of the splits, in their order, with the names of their classes: it does not depend on the version of `datasets`. `verify` computes it again, and says which corpora are not as their manifests say.
 - A corpus is written next to its directory, which then gets it at once: a corpus that is there is whole, even when several runs save it at the same time, as the jobs of a job array do.
 
@@ -53,7 +56,28 @@ With `offline: True` in `config.yaml`, the default value, nothing is downloaded:
 
 **A corpus that is read where its authors distribute it** is not in the organisation of the benchmark on the Hub: its files are in the repository of its authors, or in an archive. The list `CORPORA` has the address of each file and the SHA-256 that the file has to have: the corpus is always made of the same files, and a file that changed since is refused. A converter of the package, in [drbenchmark/corpus/converters/](../drbenchmark/corpus/converters/), makes the three splits of these files. On a machine without the network, the corpus is carried in its directory of `corpora/`, or made of its files with `prepare <corpus> --from <directory>`: the directory has the files under the names of `CORPORA`, with the archives unpacked.
 
-`download` also saves a dataset of the Hub that is not a corpus of the benchmark, by the name of its repository: `download Someone/Dataset --subset fr`. `--revision` saves another revision of one corpus of the Hub than the last one: a branch, a tag or a commit of its repository. The manifest says which commit was saved. `--force` downloads again a corpus that is saved.
+`download` also saves a dataset of the Hub that is not a corpus of the benchmark, by the name of its repository: `download Someone/Dataset --subset fr`. `--revision` saves another revision of one corpus of the Hub than the last one: a branch, a tag or a commit of its repository. The manifest says which commit was saved. `--force` downloads again a corpus that is saved: its French subsets, or the ones of the languages of `--languages`. The command says which saved subsets of [other languages](#other-languages) it leaves.
+
+## Other languages
+
+The benchmark is in French: the subsets of its corpora are the French ones, and they are what `download` saves. Two of its corpora have the same annotations in other languages, in other subsets of their dataset of the Hub:
+
+| Corpus    | Languages                                             | Tasks                                                                                                         |
+|:----------|:------------------------------------------------------|:--------------------------------------------------------------------------------------------------------------|
+| E3C       | Basque `eu`, English `en`, Italian `it`, Spanish `es` | `e3c-ner_clinical`, `e3c-ner_temporal`                                                                        |
+| MantraGSC | German `de`, English `en`, Spanish `es`, Dutch `nl`   | `mantragsc-ner_emea`, `mantragsc-ner_medline` (no English subset), `mantragsc-ner_patents` (German and English) |
+
+```bash
+python -m drbenchmark.corpus.cli download E3C --languages en it   # the English and Italian subsets of E3C
+python -m drbenchmark.corpus.cli download E3C --languages fr en   # French is a language as the other ones: the subsets of the benchmark
+python -m drbenchmark.corpus.cli download --languages es          # the Spanish subsets of every corpus that has some
+```
+
+`--languages` names languages by their ISO 639 codes. A corpus that is named has to have each of them, and without a corpus the ones that have none of them are left. The subsets are saved as the French ones are, in `corpora/e3c/English_clinical/`, with their language in their manifests: `list` shows the ones that are saved after the French subsets of their corpus, and ends with the languages that can be saved.
+
+A task reads such a subset under the name of the task of the benchmark, followed by the language: `e3c-ner_clinical@en`. It is trained and tested as any task, and a model that was trained in French is tested in another language with `--test e3c-ner_clinical@en`: see [train.md](./train.md). With the network, the first run of such a task saves its subset, as for any corpus.
+
+For a dataset of the Hub that is not a corpus of the benchmark, `--languages` is the one language that it is in: `download Someone/Dataset --subset en --languages en`. `import --language` says the one of a corpus of your own.
 
 ## A corpus of your own
 
@@ -62,6 +86,8 @@ python -m drbenchmark.corpus.cli import --name mycorpus --train train.conll --va
 python -m drbenchmark.corpus.cli import --name mycorpus --subset v2 --train train.csv --validation dev.csv --test test.csv --class-column label
 # A corpus that has no validation set
 python -m drbenchmark.corpus.cli import --name mycorpus --subset v3 --train train.csv --test test.csv --class-column label
+# A corpus in Italian: its manifest says its language
+python -m drbenchmark.corpus.cli import --name mycorpus --subset it --language it --train train.conll --validation dev.conll --test test.conll
 ```
 
 **A corpus without a validation set** is a training set and a test set: `--validation` is not given, or the dataset of the Hub has no split `validation`. The model that a run keeps is chosen on the validation set of its corpus: without one, a run evaluates nothing while it trains, and keeps the model of its last epoch ([train.md](./train.md)). The number of epochs is then what decides when the training stops: the one of the YAML file of the task, or `--epochs`. A set that has another name, as the split `dev` of a dataset of the Hub, is not read as a validation set: what saves the corpus says so.

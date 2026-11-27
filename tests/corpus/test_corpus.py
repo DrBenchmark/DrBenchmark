@@ -22,6 +22,7 @@ from helpers import ALL_TASKS, REPO, close, copy_package, python_m, read_json, u
 
 from drbenchmark.corpus import cli, formats, registry, sources, store
 from drbenchmark.corpus.converters import deft2019
+from drbenchmark.task import registry as tasks
 
 SPLITS = ("train", "validation", "test")
 REVISION = "0123456789abcdef0123456789abcdef01234567"
@@ -275,6 +276,39 @@ def test_every_subset_of_the_registry_is_the_one_of_a_task():
     assert {(name, subset) for name, corpus in registry.CORPORA.items() for subset in corpus.subsets} == used
 
 
+def test_subsets_in_other_languages_are_the_ones_of_the_tasks_in_these_languages():
+    """The list of the corpora and the table of the tasks say the same of the other languages: what `download --languages` saves is what `<task>@<language>` reads."""
+    in_the_registry = {(name, language, subset) for name, corpus in registry.CORPORA.items() for language, subsets in corpus.others for subset in subsets}
+    of_the_tasks = {(task.split("-")[0], language, subset) for task, languages in tasks.OTHER_LANGUAGES.items() for language, subset in languages.items()}
+    assert in_the_registry == of_the_tasks and len(in_the_registry) == 17
+    # A subset is in one language, and the French ones are the subsets of the benchmark
+    subsets = [(name, subset) for name, _, subset in in_the_registry]
+    assert len(set(subsets)) == len(subsets) and not set(subsets) & {(name, subset) for name, corpus in registry.CORPORA.items() for subset in corpus.subsets}
+    assert all(language != registry.FRENCH and store.code_of(language) == language for _, language, _ in in_the_registry)
+    assert registry.FRENCH == tasks.FRENCH == "fr"
+
+
+def test_language_of_a_subset_of_a_corpus():
+    e3c, quaero = registry.find("E3C"), registry.find("QUAERO")
+    assert e3c.languages() == ("fr", "eu", "en", "it", "es") and quaero.languages() == ("fr",)
+    assert registry.find("MANTRAGSC").languages() == ("fr", "de", "en", "es", "nl")
+    assert (e3c.language_of("French_clinical"), e3c.language_of("Italian_temporal"), e3c.language_of("Klingon_clinical")) == ("fr", "it", None)
+    # By the name of the dataset, as the YAML file of a task gives it, or by the one of the corpus
+    assert registry.language_of("DrBenchmark/E3C", "English_clinical") == registry.language_of("e3c", "English_clinical") == "en"
+    assert registry.language_of("DrBenchmark/MANTRAGSC", "nl_medline") == "nl" and registry.language_of("DrBenchmark/MANTRAGSC", "en_medline") is None
+    # The subsets of the benchmark are French. The only subset of a corpus is the one that is meant without its name
+    for task in ALL_TASKS:
+        assert registry.language_of(task.config["dataset"], task.subset) == "fr", task
+    assert registry.language_of("DrBenchmark/DiaMED") == registry.language_of("DrBenchmark/MORFITT") == "fr" and registry.language_of("DrBenchmark/CAS") is None
+    # What is not a corpus of the benchmark does not say its language here
+    assert registry.language_of("Someone/E3C", "English_clinical") is None and registry.language_of("mycorpus") is None
+
+    # The subsets of languages, in the order that the languages are asked in: the ones of the benchmark for French
+    assert e3c.in_languages(["it", "fr"]) == ("Italian_clinical", "Italian_temporal", "French_clinical", "French_temporal")
+    assert e3c.in_languages(["en", "en", "de"]) == ("English_clinical", "English_temporal") and quaero.in_languages(["en"]) == ()
+    assert registry.find("DiaMED").in_languages(["fr"]) == (None,)
+
+
 def test_saved_corpus_has_its_dataset_and_its_manifest(tmp_path):
     path = tmp_path / "corpora" / "mycorpus" / "default"
     source = {"type": "files", "format": "csv"}
@@ -284,7 +318,7 @@ def test_saved_corpus_has_its_dataset_and_its_manifest(tmp_path):
     assert manifest == read_json(path / "corpus.json") == store.manifest_of(str(path))
     assert manifest.pop("saved") == __import__("datetime").date.today().isoformat()
     assert manifest == {
-        "format": 1, "corpus": "mycorpus", "subset": None, "source": source, "licence": "cc-by-4.0",
+        "format": 1, "corpus": "mycorpus", "subset": None, "language": None, "source": source, "licence": "cc-by-4.0",
         "splits": {"train": 4, "validation": 2, "test": 2},
         "columns": {"id": "string", "text": "string", "label": "class"},
         "classes": {"label": ["first", "second"]},
@@ -296,6 +330,50 @@ def test_saved_corpus_has_its_dataset_and_its_manifest(tmp_path):
     assert readable(read) == readable(small_corpus()) and read["train"].features["label"].names == ["first", "second"]
     # Nothing is left of what the corpus was written in
     assert [entry.name for entry in path.parent.iterdir()] == ["default"]
+
+
+def test_manifest_says_the_language_of_a_corpus(tmp_path):
+    """The language that is given, or the one of a subset of a corpus of the benchmark. A corpus of one's own may not say it."""
+    def saved(name, subset=None, **more):
+        return store.save(small_corpus(), store.directory(name, subset, str(tmp_path)), name, subset, **more)
+
+    assert saved("mycorpus", language="it")["language"] == "it" and saved("other")["language"] is None
+    assert saved("E3C", "French_clinical")["language"] == "fr" and saved("DrBenchmark/E3C", "English_clinical")["language"] == "en"
+    assert saved("e3c", "Spanish_temporal")["language"] == "es" and saved("Someone/E3C", "English_clinical")["language"] is None
+    assert list(saved("mycorpus", language="it"))[:4] == ["format", "corpus", "subset", "language"]
+    assert read_json(tmp_path / "mycorpus" / "default" / "corpus.json")["language"] == "it"
+
+    # A corpus that was saved before the manifests said the language: the one of its subset, for a corpus of the benchmark
+    for name, subset, language in (("QUAERO", "emea", "fr"), ("MANTRAGSC", "de_patents", "de"), ("mycorpus", None, None), ("DiaMED", None, "fr")):
+        path = tmp_path / "before" / registry.name_of(name) / (subset or "default")
+        manifest = store.save(small_corpus(), str(path), name, subset)
+        del manifest["language"]
+        (path / "corpus.json").write_text(json.dumps(manifest))
+        assert "language" not in store.manifest_of(str(path)) and store.language_of(store.manifest_of(str(path))) == language
+        assert store.verify(str(path)) == []
+    assert store.language_of(None) is None and store.language_of({}) is None
+    # What a manifest says is what is read
+    assert store.language_of({"corpus": "QUAERO", "subset": "emea", "language": "en"}) == "en"
+
+
+def test_language_is_given_by_its_code():
+    assert [store.code_of(language) for language in ("fr", "EN", " it ", "eus")] == ["fr", "en", "it", "eus"]
+    for language in ("French", "fran", "f", "f1", "fr-FR", "", "fr en"):
+        with pytest.raises(store.CorpusError) as error:
+            store.code_of(language)
+        assert str(error.value) == f"{language} is not the code of a language: a language is given by its ISO 639 code, as fr, en or it"
+
+
+def test_results_name_the_corpus_with_its_language(tmp_path):
+    """What a run writes of the corpus that it read: see `sources` in its results."""
+    manifest = store.save(small_corpus(), str(tmp_path / "e3c" / "Italian_clinical"), "E3C", "Italian_clinical", {"type": "hub"})
+    assert store.named_in_results(manifest) == {
+        "corpus": "E3C", "subset": "Italian_clinical", "language": "it", "source": {"type": "hub"}, "fingerprint": manifest["fingerprint"], "saved": manifest["saved"]}
+    assert list(store.named_in_results(manifest)) == ["corpus", "subset", "language", "source", "fingerprint", "saved"]
+    # A manifest of before, which does not say the language, and a corpus that has no manifest
+    del manifest["language"]
+    assert store.named_in_results(manifest)["language"] == "it"
+    assert store.named_in_results({}) == {"corpus": None, "subset": None, "language": None, "source": None, "fingerprint": None, "saved": None}
 
 
 def test_fingerprint_is_the_one_of_the_examples_and_of_their_classes():
@@ -504,6 +582,24 @@ def test_corpus_is_not_downloaded_without_the_network(repository, hub):
         f"The corpus DrBenchmark/CAS (subset pos) is not in {repository}/corpora/cas/pos, where it is read.\n"
         "Save it with `python -m drbenchmark.corpus.cli download CAS`, on a machine that has access to the HuggingFace Hub.")
     assert hub == [] and not (repository / "corpora").exists()
+
+
+def test_subset_of_another_language_is_saved_as_any_corpus(repository, hub):
+    """A task in another language reads its subset where it is saved: the first run saves it with the network, and without it the message has the command that does."""
+    with pytest.raises(store.CorpusError) as error:
+        store.load("DrBenchmark/E3C", "English_clinical", offline=True)
+    assert str(error.value) == (
+        f"The corpus DrBenchmark/E3C (subset English_clinical) is not in {repository}/corpora/e3c/English_clinical, where it is read.\n"
+        "Save it with `python -m drbenchmark.corpus.cli download E3C --languages en`, on a machine that has access to the HuggingFace Hub.")
+    assert hub == [] and not (repository / "corpora").exists()
+
+    dataset = store.load("DrBenchmark/E3C", "English_clinical")
+    assert hub == [("DrBenchmark/E3C", "English_clinical")] and readable(dataset) == readable(synthetic.dataset_of("e3c", "English_clinical"))
+    assert readable(dataset) != readable(synthetic.dataset_of("e3c", "French_clinical"))
+    assert read_json(repository / "corpora" / "e3c" / "English_clinical" / "corpus.json")["language"] == "en"
+    assert readable(store.load("DrBenchmark/E3C", "English_clinical", offline=True)) == readable(dataset) and len(hub) == 1
+    # The command of a dataset that is not a corpus of the benchmark names its subset, and no language
+    assert store.how_to_save("Someone/Data", "x") == "Save it with `python -m drbenchmark.corpus.cli download Someone/Data --subset x`, on a machine that has access to the HuggingFace Hub."
 
 
 @pytest.mark.parametrize("dataset, expected", [
@@ -772,6 +868,79 @@ def test_download_saves_the_corpora_that_are_named(corpus_command, repository, h
     assert (repository / "corpora" / "diamed" / "default" / "corpus.json").is_file()
 
 
+def test_forced_download_says_the_saved_subsets_that_it_leaves(corpus_command, repository, hub, caplog):
+    """`--force` downloads again what the command saves: the French subsets without `--languages`. The saved subsets of other languages are said, with what downloads them again."""
+    import logging
+
+    corpus_command("download", "E3C", "QUAERO", "--languages", "fr")
+    corpus_command("download", "E3C", "--languages", "it")
+    hub.clear()
+    caplog.set_level(logging.INFO)
+    corpus_command("download", "E3C", "QUAERO", "--force")
+    assert hub == [("DrBenchmark/E3C", "French_clinical"), ("DrBenchmark/E3C", "French_temporal"), ("DrBenchmark/QUAERO", "emea"), ("DrBenchmark/QUAERO", "medline")]
+    assert [message for message in caplog.messages if "left" in message] == [
+        f">> E3C ({subset}) is left as it is saved: `--languages it` downloads it again" for subset in ("Italian_clinical", "Italian_temporal")]
+    # Without `--force` nothing is downloaded again, and with the languages that are asked for nothing is left
+    for arguments in (("download", "E3C"), ("download", "E3C", "--languages", "fr", "it", "--force")):
+        caplog.clear()
+        hub.clear()
+        corpus_command(*arguments)
+        assert not [message for message in caplog.messages if "left" in message] and len(hub) == (4 if "--force" in arguments else 0)
+
+
+def test_download_saves_the_subsets_of_other_languages(corpus_command, repository, hub, web):
+    """The benchmark is in French: the subsets that a corpus has in other languages are saved when they are asked for."""
+    corpus_command("download", "E3C", "--languages", "en", "it")
+    asked = ["English_clinical", "English_temporal", "Italian_clinical", "Italian_temporal"]
+    assert hub == [("DrBenchmark/E3C", subset) for subset in asked]
+    assert sorted(path.name for path in (repository / "corpora" / "e3c").iterdir()) == asked
+    assert [read_json(repository / "corpora" / "e3c" / subset / "corpus.json")["language"] for subset in asked] == ["en", "en", "it", "it"]
+    assert readable(store.load("DrBenchmark/E3C", "Italian_clinical", offline=True)) == readable(synthetic.dataset_of("e3c", "Italian_clinical"))
+
+    # French is a language as the other ones: the subsets of the benchmark. A language is given once, in any case
+    hub.clear()
+    corpus_command("download", "mantragsc", "--languages", "NL", "fr", "nl")
+    assert hub == [("DrBenchmark/MANTRAGSC", subset) for subset in ("nl_emea", "nl_medline", "fr_emea", "fr_medline", "fr_patents")]
+    assert read_json(repository / "corpora" / "mantragsc" / "nl_medline" / "corpus.json")["language"] == "nl"
+    assert read_json(repository / "corpora" / "mantragsc" / "fr_medline" / "corpus.json")["language"] == "fr"
+
+    # Without a corpus: every corpus that has one of the languages
+    hub.clear()
+    corpus_command("download", "--languages", "es")
+    assert hub == [("DrBenchmark/E3C", "Spanish_clinical"), ("DrBenchmark/E3C", "Spanish_temporal"), ("DrBenchmark/MANTRAGSC", "es_emea"), ("DrBenchmark/MANTRAGSC", "es_medline")]
+    assert web == []
+
+    # What is saved is not downloaded again, unless it is asked for; the revision is the one of the subsets that are asked for
+    hub.clear()
+    corpus_command("download", "E3C", "--languages", "it")
+    assert hub == []
+    corpus_command("download", "E3C", "--languages", "it", "--force")
+    assert hub == [("DrBenchmark/E3C", "Italian_clinical"), ("DrBenchmark/E3C", "Italian_temporal")]
+    corpus_command("download", "E3C", "--languages", "eu", "--revision", "v1.0")
+    assert read_json(repository / "corpora" / "e3c" / "Basque_temporal" / "corpus.json")["source"]["revision"] == "v1.0"
+    # The French subsets were not asked for
+    assert not (repository / "corpora" / "e3c" / "French_clinical").exists()
+
+    # A dataset that is not a corpus of the benchmark: the language that it is in
+    corpus_command("download", "Someone/Data", "--subset", "x", "--languages", "DE", "de")
+    corpus_command("download", "Someone/Other")
+    assert read_json(repository / "corpora" / "someone__data" / "x" / "corpus.json")["language"] == "de"
+    assert read_json(repository / "corpora" / "someone__other" / "default" / "corpus.json")["language"] is None
+
+
+def test_download_refuses_the_languages_that_it_cannot_save(corpus_command, repository, hub):
+    others = ". The corpora that have other languages than fr: E3C (eu, en, it, es), MANTRAGSC (de, en, es, nl)"
+    assert refused(corpus_command, "download", "QUAERO", "--languages", "en") == "QUAERO has no subset in en: its subsets are in fr" + others
+    assert refused(corpus_command, "download", "QUAERO", "--languages", "EN", "en", "fr") == "QUAERO has no subset in en: its subsets are in fr" + others
+    # A corpus that is named has each of the languages
+    assert refused(corpus_command, "download", "E3C", "MANTRAGSC", "--languages", "en", "it", "eu") == "MANTRAGSC has no subset in it, eu: its subsets are in fr, de, en, es, nl" + others
+    assert refused(corpus_command, "download", "--languages", "en", "pt") == "No corpus of the benchmark has a subset in pt" + others
+    assert refused(corpus_command, "download", "E3C", "--languages", "english") == "english is not the code of a language: a language is given by its ISO 639 code, as fr, en or it"
+    assert refused(corpus_command, "download", "Someone/Data", "--languages", "de", "en") == "Someone/Data is not a corpus of the benchmark: --languages is then the one language that it is in"
+    assert refused(corpus_command, "download", "DEFT2019", "--languages", "fr").startswith("DEFT2019: It is not on the HuggingFace Hub: prepare it from the files of its distribution")
+    assert hub == [] and not (repository / "corpora").exists()
+
+
 def test_download_saves_another_dataset_of_the_hub(corpus_command, repository, hub):
     corpus_command("download", "Someone/Data", "--subset", "fr")
     corpus_command("download", "Someone/Other")
@@ -802,24 +971,42 @@ def test_download_refuses_what_it_cannot_save(corpus_command, hub):
         "DEFT2019: It is not on the HuggingFace Hub: prepare it from the files of its distribution with "
         "`python -m drbenchmark.corpus.cli prepare DEFT2019 --from <directory>` (see the README of its recipe).")
     assert refused(corpus_command, "download", "CAS", "--subset", "pos").startswith("--subset is the subset of one dataset that is not a corpus of the benchmark")
+    assert refused(corpus_command, "download", "E3C", "--subset", "English_clinical") == (
+        "--subset is the subset of one dataset that is not a corpus of the benchmark: the French subsets of its corpora are all saved, and the ones of other languages with --languages")
     assert hub == []
 
 
 def test_list_shows_the_corpora_and_whether_they_are_saved(corpus_command, repository, hub):
     lines = corpus_command("list").splitlines()
-    assert lines[0].split() == ["corpus", "subset", "source", "saved", "train", "validation", "test"]
-    assert len(lines) == 1 + len(ON_THE_HUB) + len(ON_THE_WEB) + 1
-    assert [line.split()[-4] for line in lines[1:]] == ["no"] * (25 + len(ON_THE_WEB))
-    assert next(line for line in lines if line.startswith("MediQAl")).split() == ["MediQAl", "mcqu", "the", "web", "no", "-", "-", "-"]
+    assert lines[0].split() == ["corpus", "subset", "language", "source", "saved", "train", "validation", "test"]
+    # The subsets of the benchmark, which are French, then the other languages that can be saved
+    assert len(lines) == 1 + len(ON_THE_HUB) + len(ON_THE_WEB) + 1 + 2
+    assert lines[-2:] == ["", "Other languages, which `download <corpus> --languages <language> ...` saves: E3C (eu, en, it, es), MANTRAGSC (de, en, es, nl)."]
+    assert [line.split()[-4] for line in lines[1:-2]] == ["no"] * (25 + len(ON_THE_WEB)) and {line.split()[2] for line in lines[1:-2]} == {"fr"}
+    assert next(line for line in lines if line.startswith("MediQAl")).split() == ["MediQAl", "mcqu", "fr", "the", "web", "no", "-", "-", "-"]
 
     corpus_command("download", "CAS")
     store.save(small_corpus(), store.directory("mycorpus"), "mycorpus", None, {"type": "files"})
     lines = corpus_command("list").splitlines()
     today = __import__("datetime").date.today().isoformat()
-    assert lines[1].split() == ["CAS", "pos", "HuggingFace", "Hub", today, "12", "6", "6"]
-    assert next(line for line in lines if line.startswith("DEFT2019")).split() == ["DEFT2019", "-", "its", "files", "(prepare)", "no", "-", "-", "-"]
-    # A corpus that is not of the benchmark is listed after them
-    assert lines[-1].split() == ["mycorpus", "-", "files", today, "4", "2", "2"] and len(lines) == 27 + len(ON_THE_WEB)
+    assert lines[1].split() == ["CAS", "pos", "fr", "HuggingFace", "Hub", today, "12", "6", "6"]
+    assert next(line for line in lines if line.startswith("DEFT2019")).split() == ["DEFT2019", "-", "fr", "its", "files", "(prepare)", "no", "-", "-", "-"]
+    # A corpus that is not of the benchmark is listed after them: this one does not say its language
+    assert lines[-3].split() == ["mycorpus", "-", "-", "files", today, "4", "2", "2"] and len(lines) == 29 + len(ON_THE_WEB)
+
+
+def test_list_shows_the_subsets_of_other_languages_that_are_saved(corpus_command, repository, hub):
+    """After the French subsets of their corpus, which are listed whether they are saved or not."""
+    before = corpus_command("list").splitlines()
+    corpus_command("download", "E3C", "--languages", "it")
+    store.save(small_corpus(), store.directory("mine", "en"), "mine", "en", {"type": "files"}, language="en")
+    lines = corpus_command("list").splitlines()
+    today = __import__("datetime").date.today().isoformat()
+    first = next(number for number, line in enumerate(lines) if line.startswith("E3C"))
+    assert [line.split()[:3] for line in lines[first:first + 5]] == [
+        ["E3C", "French_clinical", "fr"], ["E3C", "French_temporal", "fr"], ["E3C", "Italian_clinical", "it"], ["E3C", "Italian_temporal", "it"], ["ESSAI", "pos", "fr"]]
+    assert lines[first].split()[3:] == ["HuggingFace", "Hub", "no", "-", "-", "-"] and lines[first + 2].split()[3:] == ["HuggingFace", "Hub", today, "12", "6", "6"]
+    assert lines[-3].split() == ["mine", "en", "en", "files", today, "4", "2", "2"] and len(lines) == len(before) + 3 and lines[-2:] == before[-2:]
 
 
 def test_info_prints_the_manifest(corpus_command, repository, hub):
@@ -936,13 +1123,13 @@ def test_corpus_that_is_distributed_on_the_web_is_downloaded(corpus_command, rep
     assert refused(store.load, "DrBenchmark/WebCorpus", None, None, True) == (
         f"The corpus DrBenchmark/WebCorpus is not in {path}, where it is read.\n"
         "Save it with `python -m drbenchmark.corpus.cli download WebCorpus`, on a machine that has access to the web.")
-    assert next(line for line in corpus_command("list").splitlines() if line.startswith("WebCorpus")).split() == ["WebCorpus", "-", "the", "web", "no", "-", "-", "-"]
+    assert next(line for line in corpus_command("list").splitlines() if line.startswith("WebCorpus")).split() == ["WebCorpus", "-", "fr", "the", "web", "no", "-", "-", "-"]
 
     corpus_command("download", "webcorpus")
     manifest = read_json(path / "corpus.json")
     assert manifest["source"] == {"type": "web", "converter": "deft2019", "files": {"distribution.zip": {"url": url, "sha256": digest}}}
     assert (manifest["corpus"], manifest["subset"], manifest["licence"], manifest["splits"]) == ("WebCorpus", None, "cc-by-4.0", {"train": 17, "validation": 8, "test": 7})
-    assert next(line for line in corpus_command("list").splitlines() if line.startswith("WebCorpus")).split()[2:4] + [manifest["saved"]] == ["the", "web", manifest["saved"]]
+    assert next(line for line in corpus_command("list").splitlines() if line.startswith("WebCorpus")).split()[2:6] == ["fr", "the", "web", manifest["saved"]]
     # A run reads it there, without the network
     assert len(store.load("DrBenchmark/WebCorpus", offline=True)["test"]) == 7
     assert hub == []
@@ -1025,6 +1212,19 @@ def test_import_saves_a_corpus_that_has_no_validation_set(corpus_command, reposi
     with pytest.raises(SystemExit) as error:
         corpus_command("import", "--name", "another", "--train", files["train"], "--validation", files["validation"])
     assert error.value.code == 2 and not (repository / "corpora" / "another").exists()
+
+
+def test_import_says_the_language_of_a_corpus(corpus_command, repository, tmp_path):
+    files = conll_files(tmp_path / "files")
+    arguments = [argument for split in SPLITS for argument in (f"--{split}", files[split])]
+    corpus_command("import", "--name", "mycorpus", "--subset", "it", "--language", "IT", *arguments)
+    assert read_json(repository / "corpora" / "mycorpus" / "it" / "corpus.json")["language"] == "it"
+    # A corpus may not say its language
+    corpus_command("import", "--name", "mycorpus", *arguments)
+    assert read_json(repository / "corpora" / "mycorpus" / "default" / "corpus.json")["language"] is None
+    assert refused(corpus_command, "import", "--name", "other", "--language", "italian", *arguments) == (
+        "italian is not the code of a language: a language is given by its ISO 639 code, as fr, en or it")
+    assert not (repository / "corpora" / "other").exists()
 
 
 def test_import_gives_the_columns_their_types(corpus_command, repository, tmp_path):

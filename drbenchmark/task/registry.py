@@ -2,6 +2,11 @@
 
 A task is named `<recipe>-<task>`: its script is in `recipes/<recipe>/scripts/` and its YAML
 file in `recipes/<recipe>/yaml/`.
+
+The benchmark is in French. Some of its corpora have the same annotations in other languages:
+a task of such a corpus is also a task in each of them, named with the language after the name
+of the task of the benchmark, `e3c-ner_clinical@en`. It has the script, the YAML file and the
+prompts of the task of the benchmark, and reads another subset of the corpus.
 """
 
 import collections
@@ -75,6 +80,72 @@ TASKS = {
 }
 
 
+# The language of the tasks of the benchmark, and what is between the name of a task and another language
+FRENCH, IN = 'fr', '@'
+
+# The other languages of the corpora that have several, and the subset that a task reads in each of them: {task: {language: subset}}.
+# The subsets are the ones of the datasets of the benchmark on the HuggingFace Hub, `DrBenchmark/E3C` and `DrBenchmark/MANTRAGSC`
+OTHER_LANGUAGES = {
+    'e3c-ner_clinical': {'eu': 'Basque_clinical', 'en': 'English_clinical', 'it': 'Italian_clinical', 'es': 'Spanish_clinical'},
+    'e3c-ner_temporal': {'eu': 'Basque_temporal', 'en': 'English_temporal', 'it': 'Italian_temporal', 'es': 'Spanish_temporal'},
+    'mantragsc-ner_emea': {'de': 'de_emea', 'en': 'en_emea', 'es': 'es_emea', 'nl': 'nl_emea'},
+    'mantragsc-ner_medline': {'de': 'de_medline', 'es': 'es_medline', 'nl': 'nl_medline'},
+    'mantragsc-ner_patents': {'de': 'de_patents', 'en': 'en_patents'},
+}
+
+
+def named(task, language):
+    """The name of a task of the benchmark in a language: its own name in French, `e3c-ner_clinical@en` in English."""
+    return task if language == FRENCH else f'{task}{IN}{language}'
+
+
+def of_the_benchmark(name):
+    """The task of the benchmark that a task is, whatever its language: `e3c-ner_clinical` for `e3c-ner_clinical@en`."""
+    return name.partition(IN)[0]
+
+
+def language_of(name):
+    """The language of a task, from its name: French for a task of the benchmark."""
+    return name.partition(IN)[2] or FRENCH
+
+
+def started_for(name):
+    """What is started for a task, from its name: the script of the task of the benchmark, which reads the subset of its language. `KeyError` for a name that is not one of a task."""
+    if name in TASKS:
+        return TASKS[name]
+    task, language = of_the_benchmark(name), language_of(name)
+    return TASKS[task]._replace(subset=OTHER_LANGUAGES[task][language])
+
+
+def is_task(name):
+    """Whether a name is the one of a task: one of the table of the tasks, or the same one in another language of its corpus."""
+    return name in TASKS or (of_the_benchmark(name) in TASKS and language_of(name) in OTHER_LANGUAGES.get(of_the_benchmark(name), {}))
+
+
+def languages_of(task):
+    """The languages of a task of the benchmark: French, then the other ones of its corpus."""
+    return [FRENCH, *OTHER_LANGUAGES.get(task, {})]
+
+
+def about_languages(names):
+    """What is added to what is said of names that are not the ones of tasks, for the tasks of the benchmark that they name in a language that their corpus does not have: their languages, or nothing."""
+    asked = [of_the_benchmark(name) for name in dict.fromkeys(names) if IN in name and of_the_benchmark(name) in TASKS]
+    if not asked:
+        return ""
+    languages = "; ".join(f"{task} is in {', '.join(languages_of(task))}" for task in dict.fromkeys(asked))
+    return f". A task in another language than French is named with its language, as e3c-ner_clinical{IN}en: {languages}"
+
+
+def its_tasks(names=()):
+    """What follows a name that is not the one of a task: the tasks of the benchmark, and the languages of the ones that are named with a language that their corpus does not have."""
+    return f"Its tasks are: {', '.join(sorted(TASKS))}" + about_languages(names)
+
+
+def in_other_languages():
+    """The names of the tasks of the benchmark in the other languages of their corpus, in the order of the tasks."""
+    return [named(task, language) for task in TASKS for language in OTHER_LANGUAGES.get(task, {})]
+
+
 def recipe_dir(task):
     """Directory of the recipe of a task."""
     return os.path.join(paths.RECIPES_DIR, task.split('-')[0].lower())
@@ -87,12 +158,12 @@ def scripts_dir(task):
 
 def script_of(task):
     """Path of the script of a task."""
-    return os.path.join(scripts_dir(task), TASKS[task].name)
+    return os.path.join(scripts_dir(task), started_for(task).name)
 
 
 def config_of(task):
     """Path of the YAML file of a task."""
-    return os.path.join(recipe_dir(task), 'yaml', TASKS[task].config)
+    return os.path.join(recipe_dir(task), 'yaml', started_for(task).config)
 
 
 def command(task, model, options=()):
@@ -103,7 +174,7 @@ def command(task, model, options=()):
     by their paths: the command is started from any directory, which is the one a model that
     is given by a relative path is looked for in. `options` are given to the script as they are.
     """
-    script = TASKS[task]
+    script = started_for(task)
     arguments = [sys.executable, script_of(task), '--config', config_of(task), '--model_name', model]
     if script.subset is not None:
         arguments += ['--subset', script.subset]
