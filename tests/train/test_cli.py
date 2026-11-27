@@ -480,6 +480,19 @@ def test_runs_that_were_done_are_the_lines_of_a_table(tmp_path):
         "cas-cls             some org/a model  4     computed              -",
         "cas-cls             some org/a model  5     already computed      -",
     ]
+    # The main score that the command is given comes first, for the tasks that have it: the other ones leave it
+    with_a_main_score = cli.recap(runs[:3], done[:3], argparse.Namespace(seed=4, main_metric="exact_match"))
+    assert with_a_main_score[1:] == [
+        "frenchmedmcqa-mcqa  some org/a model  4     already computed      exact match 0.1399, hamming score 0.3227",
+        "frenchmedmcqa-mcqa  some org/a model  5     computed              exact match 0.2500, hamming score 0.5000",
+        "cas-pos             other/model       4     failed (exit code 3)  -",
+    ]
+    tagging = results("tagging", json.dumps({"metrics": {"overall_f1": 0.5, "overall_accuracy": 0.75, "overall_precision": 0.25, "overall_recall": 0.125}}))
+    assert cli.scores_of("cas-pos", tagging) == cli.scores_of("cas-pos", tagging, None) == "overall f1 0.5000, overall accuracy 0.7500"
+    assert cli.scores_of("cas-pos", tagging, "overall_recall") == "overall recall 0.1250, overall f1 0.5000, overall accuracy 0.7500"
+    assert cli.recap([("cas-pos", MODEL, 0)], [(0, False, tagging)], argparse.Namespace(seed=0, main_metric="exact_match"))[1].endswith("overall f1 0.5000, overall accuracy 0.7500")
+    assert cli.recap([("cas-pos", MODEL, 0)], [(0, False, tagging)], argparse.Namespace(seed=0, main_metric="overall_precision"))[1].endswith(
+        "overall precision 0.2500, overall f1 0.5000, overall accuracy 0.7500")
     # Scores that are not the ones of the kind of the task: the numbers that the results have
     assert cli.scores_of("cas-pos", results("other", json.dumps({"metrics": {"accuracy": 0.5, "labels": ["a"]}}))) == "accuracy 0.5000"
     assert cli.scores_of("cas-pos", results("none", json.dumps({"metrics": {}}))) == "-" and cli.scores_of("cas-pos", str(tmp_path / "nothing.json")) == "-"

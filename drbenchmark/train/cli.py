@@ -255,11 +255,14 @@ def at_the_same_time(runs, names, args, options):
             sys.exit(130)
 
 
-def scores_of(task, results):
-    """What a run got on its test set, from the file of its results, as the cell of a table: `-` when the file is not known, or cannot be read."""
+def scores_of(task, results, main=None):
+    """What a run got on its test set, from the file of its results, as the cell of a table: `-` when the file is not known, or cannot be read.
+
+    `main` is the main score of the task, which comes first when it has one.
+    """
     try:
         with open(results, encoding='utf-8') as f:
-            scores = shown_scores(task, json.load(f)['metrics'])
+            scores = shown_scores(task, json.load(f)['metrics'], main)
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return '-'
     return ', '.join(f'{display.title(name)} {display.number(score)}' for name, score in scores.items()) or '-'
@@ -271,10 +274,12 @@ def recap(runs, done, args):
     `done` has, for each run, its exit code, whether it was already computed, and the file of its results.
     """
     shown = {model: shown_model(model) for model in dict.fromkeys(model for _, model, _ in runs)}
+    # The main score of each task, when a file or the command gives one: a run shows it first
+    main = {task: recipe_arguments.main_metric_shown(task, getattr(args, 'main_metric', None)) for task in dict.fromkeys(task for task, _, _ in runs)}
     rows = [['task', 'model', 'seed', 'run', 'test set']]
     for (task, model, iteration), (returncode, already_computed, results) in zip(runs, done):
         did = f'failed (exit code {returncode})' if returncode != 0 else 'already computed' if already_computed else 'computed'
-        rows.append([task, shown[model], str(args.seed + iteration), did, scores_of(task, results) if returncode == 0 else '-'])
+        rows.append([task, shown[model], str(args.seed + iteration), did, scores_of(task, results, main[task]) if returncode == 0 else '-'])
     widths = [max(len(row[column]) for row in rows) for column in range(len(rows[0]))]
     return ['  '.join(cell.ljust(width) for cell, width in zip(row, widths)).rstrip() for row in rows]
 

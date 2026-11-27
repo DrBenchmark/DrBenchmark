@@ -7,6 +7,10 @@ standard deviations in `reports/overall_std_metrics.json`.
 The runs of a task are averaged for each model: they have to be trained in the same
 way. When they are not, nothing is written and the runs that differ are listed.
 
+The scores of a run are the ones that are kept of its kind of task, and the main score of its
+task when a file gives it another one than these: `main_metric`, in the YAML file of the task
+or in `config.yaml`.
+
 A run that was given a number of examples (`--max_train_samples`, `--max_val_samples`,
 `--max_test_samples`) is a try: it is left out, which is said.
 
@@ -30,6 +34,7 @@ from ...model.encoders import word_by_word
 from ...model.methods import FULL_FINETUNING, WITHOUT_TRAINING
 from ...model.store import ENCODER
 from ...model.store import earlier_copy_name, models_to_evaluate, name_in_results
+from ...train.arguments import NotAScore, main_metric_in_the_files
 from ...train.runs import limits_of, train_ratio_of
 from ... import paths
 from ...metrics import registry
@@ -44,10 +49,11 @@ except ModuleNotFoundError:
 # distinguishes them, and the others say where the files are, whether the model is kept, or name
 # the model and the task (the runs are averaged by model, task and proportion of the training set, which the runs
 # that were computed before `train_ratio` had its name wrote as `fewshot`). The prompt of a decoder is compared by
-# what it has, `prompt_digest`: neither by its name nor by its file.
+# what it has, `prompt_digest`: neither by its name nor by its file. The main score of a task changes nothing to what a
+# run computes, and the score that a run is given to choose its model is compared by the epoch that the run keeps, `kept_epoch`.
 NOT_COMPARED = {
     "seed", "config", "model", "model_name", "hub_model_name", "output_dir", "run_dir", "data_dir", "offline",
-    "task", "subset", "dataset", "train_ratio", "fewshot", "keep_model", "prompt", "prompt_file",
+    "task", "subset", "dataset", "train_ratio", "fewshot", "keep_model", "prompt", "prompt_file", "main_metric", "selection_metric",
 }
 EFFECTIVE_BATCH_SIZE = "effective_batch_size"
 UPDATES_PER_EPOCH = "updates_per_epoch"
@@ -330,6 +336,35 @@ def different_hardware(described):
     return "The runs were not all trained on the same hardware: " + ", ".join(f"{value} ({count} run{'s' if count > 1 else ''})" for value, count in values)
 
 
+def main_metrics(tasks):
+    """The main score that the files give to each task of some: {task: name}, without the tasks that are given none. The tool stops on a score that a task does not have."""
+    chosen = {}
+    for task in tasks:
+        try:
+            main = main_metric_in_the_files(task)
+        except NotAScore as error:
+            sys.exit(str(error))
+        if main is not None:
+            chosen[task] = main
+    return chosen
+
+
+def scores_of(file_path, task, metrics, main=None):
+    """The scores of a run that are collected: the ones that are kept of its kind of task, with the main score of its task when it has another one.
+
+    The tool stops, and names the run, when its results do not have this score: the results of the first
+    scripts do not have every score that a run of today computes.
+    """
+    kept = registry.scores_of(task, metrics)
+    if main is None:
+        return kept
+    try:
+        return registry.scores_of(task, metrics, main)
+    except KeyError:
+        sys.exit(f"{os.path.relpath(file_path, paths.REPO_DIR)}: the results of this run do not have `{main}`, the main score that a file gives to {task} "
+                 f"(`main_metric`, in the YAML file of the task or in {os.path.basename(paths.CONFIG_FILE)}).")
+
+
 def standard_deviation(values):
     """Standard deviation of the scores of the runs of a task: the one of a sample (n - 1), None for one run."""
     return statistics.stdev(values) if len(values) > 1 else None
@@ -355,6 +390,8 @@ def main():
 
     file_paths = sorted(glob(os.path.join(path, '*', '*.json')))
     print("Reading run results...")
+    # The main score that a file gives to a task: {task: name}, read once for each task
+    main = {}
     # What is kept of each run: (path, hyper-parameters, scores, configuration)
     read = []
     # What each run says about the versions that computed it, and about what it was trained on
@@ -379,7 +416,10 @@ def main():
         earlier += earlier_similarity(hyperparameters)
         per_sub_token += earlier_word_by_word(hyperparameters)
         one_seed += earlier_seed(hyperparameters)
-        scores = registry.scores_of(hyperparameters['task'], data["metrics"])
+        task = hyperparameters['task']
+        if task not in main:
+            main[task] = main_metrics([task]).get(task)
+        scores = scores_of(file_path, task, data["metrics"], main[task])
         read.append((file_path, hyperparameters, scores, configuration(data)))
         environments.append(data.get("environment") or {})
         hardware.append(hardware_of(data))
@@ -403,6 +443,10 @@ def main():
         print(f"{one_seed} run{'s' if one_seed > 1 else ''} {'were' if one_seed > 1 else 'was'} trained before the seed of a run drew the order of its examples and what "
               "its training drops: these runs all have the order and the dropout of one seed, and the standard deviation of their scores is the one of the "
               "weights that are added to their model alone. The command that trains computes these runs again, under other names.")
+
+    chosen = {task: name for task, name in main.items() if name is not None}
+    if chosen:
+        print("Main scores that the files give: " + ", ".join(f"{name} for {task}" for task, name in sorted(chosen.items())) + ".")
 
     for differences_between_the_runs in (different_versions(environments), different_hardware(hardware)):
         if differences_between_the_runs:

@@ -53,6 +53,19 @@ def decoder_of(tmp_path_factory):
     return build
 
 
+def test_run_of_a_decoder_shows_the_main_score_of_its_task_first(run_recipe, tiny_decoder):
+    """`--main_metric`: the scores that a decoder gets on the test set are the ones of the task, and start with its main score. `--selection_metric` is for a run that trains."""
+    run, of_the_task = run_recipe("cas-cls", tiny_decoder, *DECODER, "--main_metric", "accuracy"), run_recipe("cas-cls", tiny_decoder, *DECODER)
+    assert run.run_files[0].name == of_the_task.run_files[0].name and run.result["hyperparameters"]["main_metric"] == "accuracy"
+    printed = run.log.splitlines()
+    first = next(index for index, line in enumerate(printed) if line.startswith("Test set: "))
+    assert [line.split()[0] for line in printed[first + 1:first + 4]] == ["accuracy", "macro", "weighted"]
+    assert float(printed[first + 1].split()[-1]) == pytest.approx(run.result["metrics"]["accuracy"], abs=1e-4)
+    refused = run_recipe("cas-cls", tiny_decoder, *DECODER, "--selection_metric", "loss")
+    assert refused.returncode == 1 and refused.run_files == []
+    assert refused.log.strip().splitlines()[-1] == "`--selection_metric loss`: a `zero_shot` run trains nothing, and has no model to choose among the ones of its epochs."
+
+
 @pytest.mark.parametrize("task", WITH_PROMPTS, ids=lambda task: task.name)
 def test_decoder_answers_a_task(task, run_recipe, tiny_decoder, synthetic_data):
     """A decoder is asked the prompt of the task for each example of the test set: its answers are read, scored and written."""

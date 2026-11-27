@@ -246,12 +246,21 @@ def training_arguments(run, metric_for_best_model, **kwargs):
     value of this score is the best one: an error, as the RMSE that the script of a task may name.
     The library takes every score for one whose highest value is the best, but a loss: it is told otherwise.
 
+    `metric_for_best_model` is the score of the task. A run that is given another one, `--selection_metric`,
+    chooses its checkpoint on it: what the task says of its own score, as that its highest value is
+    the best one, is not said of this one. See `stop_if_named_as_the_run_of_the_task` for the run of
+    a task of one's own that could not be told from the run of its task.
+
     The batch size is the one of the task on one device. The processes of a distributed
     training share each batch: each of them reads its part of it.
     """
     args = run.args
     os.makedirs(args.output_dir, exist_ok=True)
-    if metric_for_best_model in scores_registry.LOWER_IS_BETTER:
+    if getattr(args, "selection_metric", None) is not None:
+        stop_if_named_as_the_run_of_the_task(args, metric_for_best_model)
+        metric_for_best_model = args.selection_metric
+        kwargs = {name: value for name, value in kwargs.items() if name != "greater_is_better"}
+    if scores_registry.lower_is_better(metric_for_best_model):
         kwargs = {"greater_is_better": False, **kwargs}
     train_batch_size = args.batch_size
     if distributed.is_worker():
@@ -271,6 +280,42 @@ def training_arguments(run, metric_for_best_model, **kwargs):
             sys.exit(f"`--half_precision true`: transformers {transformers_version} only computes with numbers of 16 bits on a GPU of NVIDIA, "
                      "which this machine does not have. Without the option, the run is the one in single precision.")
     return arguments_of_the_trainer(run, args, metric_for_best_model, train_batch_size, kwargs)
+
+
+def stop_if_named_as_the_run_of_the_task(args, of_the_script):
+    """Stop a run that is given a score for its model and has the name of the run of its task, when the task chooses its model on another score.
+
+    The epoch that a run keeps is in its name. What reads the arguments of a run decides it before the
+    script of the task is loaded, from the name of the task: a run that is given the score of the
+    kind of its task says what the run of the task says, and has its name. `of_the_script` is the
+    score that the script of the task names, which may be another one for a task of one's own: the
+    two runs then keep two epochs under one name, and the second one would be taken for the first.
+    """
+    task = getattr(args, "task", None) or ""
+    # Without a task, there is no run of the task to be taken for
+    if not task or scores_registry.same_score(args.selection_metric, of_the_script) or getattr(args, "kept_epoch", None) != scores_registry.kept_epoch_of(task):
+        return
+    sys.exit(
+        f"`selection_metric`: the script of {task} chooses its checkpoint on `{of_the_script}`, and a run that is given `{args.selection_metric}` has the name of "
+        "the run of the task, which keeps another epoch: its results would be taken for the ones of that run. Remove this score from the script, and give "
+        f"it to the task in its YAML file, `selection_metric: {of_the_script}`: its runs then say which epoch they keep.")
+
+
+def stop_if_not_computed(run, trainer, error):
+    """Stop a run whose training does not compute the score that chooses its model, and say the ones that it computes.
+
+    The library looks for this score once the first epoch is evaluated, and fails on its name
+    (`error`): the one of a task of one's own, whose name does not say everything that its training
+    computes, or of a script that names a score that its validation does not have.
+    """
+    chosen = trainer.args.metric_for_best_model
+    # The name of the score, between quotes, as the library writes the one that it does not find
+    if not chosen or f"'eval_{chosen.removeprefix('eval_')}'" not in str(error):
+        return
+    evaluations = [entry for entry in trainer.state.log_history if "eval_loss" in entry]
+    computed = [name[len("eval_"):] for name in (evaluations[-1] if evaluations else {}) if name.startswith("eval_") and name not in progress.NOT_SCORES]
+    sys.exit(f"`{chosen}` is not a score that the training of {run.args.task} computes on its validation set: it computes "
+             f"{', '.join(computed + [scores_registry.LOSS])}. The model of a run is chosen on one of them.")
 
 
 def arguments_of_the_trainer(run, args, metric_for_best_model, train_batch_size, kwargs):
@@ -386,7 +431,11 @@ def train(run, trainer, saved=True):
         # A run that keeps no model is left the weights that its processes train. They are named before the training:
         # what they are does not depend on what the libraries do with a model once they have loaded its best weights
         left = distributed.trained(trainer.model) if distributed.is_worker() and not saved else None
-        trainer.train()
+        try:
+            trainer.train()
+        except KeyError as error:
+            stop_if_not_computed(run, trainer, error)
+            raise
         if has_validation(run):
             # The model that is kept, on the validation set that chose it
             trainer.evaluate()
@@ -720,5 +769,6 @@ def write_results(run, metrics, identifiers, real_labels, system_predictions, ke
             },
             **more,
         }, f, ensure_ascii=False, indent=4, default=np_encoder)
-    display.test_scores(shown_scores(run.args.task, metrics), len(real_labels), display.shown_path(run.path), unread=(more.get("answers") or {}).get("unread"))
+    main = getattr(run.args, "main_metric", None)
+    display.test_scores(shown_scores(run.args.task, metrics, main), len(real_labels), display.shown_path(run.path), unread=(more.get("answers") or {}).get("unread"))
     report_status(COMPUTED, run.path)

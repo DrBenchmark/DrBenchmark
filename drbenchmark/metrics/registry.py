@@ -4,9 +4,14 @@ For a kind of task, four choices are made here, and nowhere else:
 
 - the scores that are kept of a run, among the ones that it computes on the test set: they are
   collected, averaged and listed with the runs;
-- the ones of them that the table of the benchmark shows;
+- the ones of them that the table of the benchmark shows: the main scores of a task;
 - the score of the validation set that chooses the checkpoint which a run keeps;
 - the scores of the validation set that a training shows at each epoch.
+
+A task may be given another main score, and a run another score for its checkpoint: `main_metric`
+and `selection_metric`, among the arguments of a run. This module says which scores they may be:
+the ones of the test set that are kept, with a few more of them, and the ones that a training
+computes on its validation set.
 
 The kind of a task is read in its name: `ner` in `cas-ner_neg`.
 """
@@ -47,6 +52,10 @@ class Kind:
     kept_epoch: str = None
     # The scores of the validation set that a training shows at each epoch, by their names: every score that it computes when none is named
     validation: tuple = ()
+    # The scores of the validation set that a training computes, by their names: each of them may choose the checkpoint of a run
+    computed: tuple = ()
+    # The scores of the test set that are not kept of a run, and that a task may still be given as its main score
+    others: tuple = ()
 
 
 TOKEN_CLASSIFICATION = Kind(
@@ -54,7 +63,14 @@ TOKEN_CLASSIFICATION = Kind(
     scores=(Score("overall_f1", ("overall_f1",), "f1"), Score("overall_accuracy", ("overall_accuracy",), "accuracy")),
     table=("overall_f1",),
     checkpoint="overall_f1",
+    computed=("overall_precision", "overall_recall", "overall_f1", "overall_accuracy", "macro_f1"),
+    others=(Score("overall_precision", ("overall_precision",), "precision"), Score("overall_recall", ("overall_recall",), "recall")),
 )
+# The tasks of the benchmark that label words whose script names the accuracy of the labels for its checkpoint, and not the F1
+# of the entities: `metric_for_best_model="overall_accuracy"`
+ON_THE_ACCURACY = (
+    "deft2019-ner", "deft2021-ner", "e3c-ner_clinical", "e3c-ner_temporal", "mantragsc-ner_emea", "mantragsc-ner_medline", "mantragsc-ner_patents",
+    "quaero-ner_emea", "quaero-ner_medline")
 # The model that a run keeps is the one of the epoch whose weighted F1, the score of the table, is the highest on the
 # validation set. It was chosen on the accuracy of this set before: a run says which epoch it keeps, and the runs of these
 # two choices are other runs, under other names
@@ -64,11 +80,14 @@ CLASSIFICATION = Kind(
     table=("weighted_f1",),
     checkpoint="weighted_f1",
     kept_epoch="highest weighted_f1",
+    computed=("accuracy", "weighted_f1", "precision", "recall"),
+    others=(Score("accuracy", ("accuracy",), "accuracy"),),
 )
 # The name of a task does not say that it has several labels: its scores are the ones of a classification. Its runs always
 # kept the epoch of the highest weighted F1 of their labels, which the validation of these tasks names in its own way: they
 # say nothing of it, and keep their names
-MULTI_LABEL_CLASSIFICATION = dataclasses.replace(CLASSIFICATION, words=(), checkpoint="f1_weighted", kept_epoch=None)
+MULTI_LABEL_CLASSIFICATION = dataclasses.replace(
+    CLASSIFICATION, words=(), checkpoint="f1_weighted", kept_epoch=None, computed=("f1_macro", "f1_micro", "f1_weighted", "accuracy", "roc"))
 # The tasks of the benchmark whose examples have several labels
 SEVERAL_LABELS = ("morfitt-cls", "deft2021-cls")
 # The tasks of the benchmark whose questions have one right answer. Their Hamming score is their exact match ratio, the
@@ -84,6 +103,8 @@ MULTIPLE_CHOICE = Kind(
     checkpoint="hamming_score",
     kept_epoch="highest hamming_score",
     validation=("hamming_score", "exact_match"),
+    # The scores of the questions, then the ones of the classes that they are answered with
+    computed=("hamming_score", "exact_match") + CLASSIFICATION.computed,
 )
 # The model that a run keeps is the one of the epoch whose EDRM, the first score of the table, is the highest on the
 # validation set. It was chosen on the RMSE of this set before: the highest one, which the library that trains took for the
@@ -94,6 +115,7 @@ SIMILARITY = Kind(
     table=("edrm", "spearman_correlation_coef"),
     checkpoint="edrm",
     kept_epoch="highest edrm",
+    computed=("edrm", "rmse"),
 )
 
 # In the order their words are looked for in the name of a task
@@ -103,6 +125,22 @@ KINDS = (TOKEN_CLASSIFICATION, CLASSIFICATION, MULTIPLE_CHOICE, SIMILARITY)
 # more. The results of the runs of a similarity task that chose it with the RMSE still name it, and the script of a task
 # may name one for its checkpoint
 LOWER_IS_BETTER = frozenset({"rmse"})
+# The loss of the validation set, which every training computes: its lowest value is the best one too
+LOSS = "loss"
+
+# The score of the validation set that chooses the checkpoint of each task of the benchmark, when its run names none: the one
+# of its kind, or the one that its script names. What reads the arguments of a run knows it without loading the script of the
+# task: a run that is given this score is the run of the task. A task of one's own is not here, even once it is added to the
+# table of the tasks: its script may name another score than the one of its kind, which is only known once it is loaded
+CHECKPOINTS = {
+    **dict.fromkeys(("cas-pos", "cas-ner_neg", "cas-ner_spec", "essai-pos", "essai-ner_neg", "essai-ner_spec", "pxcorpus-ner", "fracco-ner", "frasimed-ner"),
+                    TOKEN_CLASSIFICATION.checkpoint),
+    **dict.fromkeys(ON_THE_ACCURACY, "overall_accuracy"),
+    **dict.fromkeys(("cas-cls", "essai-cls", "diamed-cls", "frenchmedmcqa-cls", "deft2020-cls", "pxcorpus-cls", "parhaf-cls"), CLASSIFICATION.checkpoint),
+    **dict.fromkeys(SEVERAL_LABELS, MULTI_LABEL_CLASSIFICATION.checkpoint),
+    **dict.fromkeys(("frenchmedmcqa-mcqa", "mediqal-mcqa_mcqm") + ONE_ANSWER, MULTIPLE_CHOICE.checkpoint),
+    **dict.fromkeys(("clister-regr", "deft2020-regr"), SIMILARITY.checkpoint),
+}
 
 
 def kind_of(task):
@@ -114,6 +152,11 @@ def kind_of(task):
     return None
 
 
+def kind_for(task):
+    """The kind of a task by what its runs train on: the one of `kind_of`, and the one of several labels for the tasks of the benchmark that have some."""
+    return MULTI_LABEL_CLASSIFICATION if task in SEVERAL_LABELS else kind_of(task)
+
+
 def kept_epoch_of(task):
     """What a run that fine-tunes an encoder for a task says of the epoch whose model it keeps: None for a task whose runs always kept the same one.
 
@@ -123,14 +166,83 @@ def kept_epoch_of(task):
     one's own say that they keep the epoch of their highest Hamming score, whatever the number of
     their right answers.
     """
-    kind = MULTI_LABEL_CLASSIFICATION if task in SEVERAL_LABELS else kind_of(task)
+    kind = kind_for(task)
     return None if kind is None or task in ONE_ANSWER else kind.kept_epoch
 
 
-def scores_of(task, metrics):
-    """The scores of a run that are kept for its task: {name: score}. None for a task whose name does not say its kind."""
+def checkpoint_of(task):
+    """The score of the validation set that chooses the checkpoint of a task of the benchmark, when its run names none: None for a task that is not one of them.
+
+    The one of the kind of the task, or the one that its script names: see `CHECKPOINTS`. The score
+    of a task of one's own is the one of its script, which is not known here.
+    """
+    return CHECKPOINTS.get(task)
+
+
+def same_score(one, other):
+    """Whether two names are the ones of one score of a validation set: the weighted F1 has another name for the tasks whose examples have several labels."""
+    return one == other or {one, other} == {CLASSIFICATION.checkpoint, MULTI_LABEL_CLASSIFICATION.checkpoint}
+
+
+def lower_is_better(score):
+    """Whether the lowest value of a score of the validation set is the best one: an error, or the loss."""
+    return score in LOWER_IS_BETTER or score == LOSS
+
+
+def kept_epoch_with(score):
+    """What a run says of the epoch whose model it keeps, when a score of its own chooses it: `highest accuracy`, `lowest loss`."""
+    return f"{'lowest' if lower_is_better(score) else 'highest'} {score}"
+
+
+def selections_of(task):
+    """The scores that may choose the checkpoint of a run that fine-tunes an encoder for a task, by their names: None for a name that does not say its kind.
+
+    The ones that its training computes on the validation set, then the loss of this set. The name
+    of a classification of one's own does not say whether its examples have one class or several
+    labels: it may be given the scores of both, and its training says the ones that it computes.
+    """
+    kind = kind_for(task)
+    if kind is None:
+        return None
+    computed = kind.computed
+    if kind is CLASSIFICATION and task not in CHECKPOINTS:
+        computed += tuple(score for score in MULTI_LABEL_CLASSIFICATION.computed if score not in computed)
+    return computed + (LOSS,)
+
+
+def may_be_main(task):
+    """The scores of the test set that a task may have as its main score, by their names: the ones that are kept, then a few more. None for a name that does not say its kind."""
     kind = kind_of(task)
-    return {} if kind is None else {score.name: score.of(metrics) for score in kind.scores}
+    return None if kind is None else tuple(score.name for score in kind.scores + kind.others)
+
+
+def main_scores_of(task, chosen=None):
+    """The main scores of a task, by their names: the one that is chosen for it, or the ones of the table of the benchmark for its kind."""
+    if chosen is not None:
+        return (chosen,)
+    kind = kind_of(task)
+    return () if kind is None else kind.table
+
+
+def scores_of(task, metrics, main=None):
+    """The scores of a run that are kept for its task: {name: score}. None for a task whose name does not say its kind.
+
+    `main` is the main score that is chosen for the task: it comes first, and is kept with the
+    other ones when it is not one of them.
+    """
+    kind = kind_of(task)
+    if kind is None:
+        return {}
+    kept = {score.name: score for score in kind.scores}
+    if main is not None:
+        kept = {main: {score.name: score for score in kind.scores + kind.others}[main], **kept}
+    return {name: score.of(metrics) for name, score in kept.items()}
+
+
+def every_score_of(task, metrics):
+    """Every score of a run that may be the main one of its task: {name: score}, the ones that are kept then the other ones."""
+    kind = kind_of(task)
+    return {} if kind is None else {score.name: score.of(metrics) for score in kind.scores + kind.others}
 
 
 def shown_scores(metrics):

@@ -70,7 +70,8 @@ PARAMETERS = (
     "task", "dataset", "subset", "model", "model_name", "hub_model_name", "architecture", "method", "shots", "shot_selection", "shot_encoder",
     "prompt", "prompt_file", "prompt_digest",
     "seed", "epochs", "batch_size", "gradient_accumulation_steps", "learning_rate", "weight_decay", "half_precision", "lora_r", "lora_alpha", "lora_dropout",
-    "max_position_embeddings", "train_ratio", "max_train_samples", "max_val_samples", "max_test_samples", "kept_epoch", "label_of_a_word", "seed_draws",
+    "max_position_embeddings", "train_ratio", "max_train_samples", "max_val_samples", "max_test_samples", "selection_metric", "kept_epoch", "label_of_a_word",
+    "seed_draws", "main_metric",
     "offline", "keep_model", "devices", "strategy", "data_dir", "run_dir", "output_dir",
 )
 # The ones whose value is a path, which is shown from the current directory when it is in it

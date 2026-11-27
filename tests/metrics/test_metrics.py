@@ -299,7 +299,9 @@ def test_table_of_the_benchmark_has_the_scores_of_the_registry():
         rows.setdefault((corpus, detail.replace("mcls", "cls")), []).append(metric)
     expected = {(task.recipe, task.name.split("-")[1]): list(registry.kind_of(task.name).table) for task in ALL_TASKS if task.recipe != "deft2019"}
     assert rows == expected
-    assert set(build_excel_table_of_scores.metric2pretty) == {name for kind in registry.KINDS for name in kind.table}
+    # Every score that a task may have as its main one has a name in the table: the ones of the benchmark, and the ones that a file may give to a task
+    assert set(build_excel_table_of_scores.metric2pretty) == {name for task in ("a-ner", "a-cls", "a-mcqa", "a-regr") for name in registry.may_be_main(task)}
+    assert {name for kind in registry.KINDS for name in kind.table} < set(build_excel_table_of_scores.metric2pretty)
 
 
 def test_score_that_chooses_the_checkpoint():
@@ -357,6 +359,129 @@ def test_score_that_chooses_the_checkpoint():
     assert multiple_choice.scores(["ab", "c"], ["a", "c"]) == {"hamming_score": 0.75, "exact_match": 0.5}
     # An error is better when it is lower: no kind chooses its checkpoint with one, and the results of the runs that did still name it
     assert registry.LOWER_IS_BETTER == {"rmse"} and not any(kind.checkpoint in registry.LOWER_IS_BETTER for kind in registry.KINDS)
+
+
+def test_scores_that_a_task_may_have_as_its_main_one():
+    """The main score of a task is one of the scores of its test set: the ones that are kept of a run, then a few more, which a task is given by its name."""
+    assert registry.may_be_main("cas-ner_neg") == registry.may_be_main("cas-pos") == ("overall_f1", "overall_accuracy", "overall_precision", "overall_recall")
+    assert registry.may_be_main("cas-cls") == registry.may_be_main("morfitt-cls") == ("macro_f1", "weighted_f1", "accuracy")
+    assert registry.may_be_main("frenchmedmcqa-mcqa") == ("hamming_score", "exact_match") and registry.may_be_main("clister-regr") == ("edrm", "spearman_correlation_coef")
+    assert registry.may_be_main("corpus-something") is None
+    # The scores of the table of the benchmark, unless a task is given one
+    for kind, table in (("ner", ("overall_f1",)), ("cls", ("weighted_f1",)), ("mcqa", ("hamming_score", "exact_match")), ("regr", ("edrm", "spearman_correlation_coef"))):
+        assert registry.main_scores_of(f"corpus-{kind}") == table == KINDS[kind].table and set(table) <= set(registry.may_be_main(f"corpus-{kind}"))
+        for name in registry.may_be_main(f"corpus-{kind}"):
+            assert registry.main_scores_of(f"corpus-{kind}", name) == (name,)
+    assert registry.main_scores_of("corpus-something") == () and registry.main_scores_of("corpus-something", "accuracy") == ("accuracy",)
+    # Each of them is in what a run of the kind writes: the main score that a task is given comes first, with the ones that are kept
+    assert registry.every_score_of("corpus-ner", METRICS["ner"]) == {"overall_f1": 0.3, "overall_accuracy": 0.4, "overall_precision": 0.1, "overall_recall": 0.2}
+    assert registry.every_score_of("corpus-cls", METRICS["cls"]) == {"macro_f1": 0.6, "weighted_f1": 0.7, "accuracy": 0.5}
+    assert list(registry.every_score_of("corpus-cls", METRICS["cls"])) == list(registry.may_be_main("corpus-cls"))
+    assert registry.every_score_of("corpus-mcqa", METRICS["mcqa"]) == KEPT["mcqa"][0] and registry.every_score_of("corpus-something", METRICS["cls"]) == {}
+    with_another = registry.scores_of("corpus-cls", METRICS["cls"], "accuracy")
+    assert with_another == {"accuracy": 0.5, "macro_f1": 0.6, "weighted_f1": 0.7} and list(with_another) == ["accuracy", "macro_f1", "weighted_f1"]
+    # One of the scores that are kept only comes first, and no score is the same as before
+    of_the_kept = registry.scores_of("corpus-cls", METRICS["cls"], "weighted_f1")
+    assert of_the_kept == KEPT["cls"][0] and list(of_the_kept) == ["weighted_f1", "macro_f1"]
+    assert registry.scores_of("corpus-ner", METRICS["ner"], "overall_recall") == {"overall_recall": 0.2, "overall_f1": 0.3, "overall_accuracy": 0.4}
+    assert registry.scores_of("corpus-cls", METRICS["cls"], None) == KEPT["cls"][0] and registry.scores_of("corpus-something", METRICS["cls"], "accuracy") == {}
+    # The scores of the test set that a run of each kind really computes have them
+    labels = ["O", "B-DISO", "I-DISO"]
+    computed = {
+        "corpus-ner": token_classification_scores([["O", "B-DISO"]], [["O", "B-DISO"]]),
+        "corpus-cls": classification.scores([0, 1, 1], [0, 1, 0]),
+        "morfitt-cls": multi_label_scores(),
+    }
+    assert labels
+    for task, metrics in computed.items():
+        # Each score is where the registry says it is, in what a run of the kind computes: one that is not would stop here
+        assert list(registry.every_score_of(task, metrics)) == list(registry.may_be_main(task))
+    assert registry.every_score_of("corpus-cls", computed["corpus-cls"])["accuracy"] == pytest.approx(2 / 3)
+    assert registry.every_score_of("corpus-ner", computed["corpus-ner"]) == {"overall_f1": 1.0, "overall_accuracy": 1.0, "overall_precision": 1.0, "overall_recall": 1.0}
+    assert registry.every_score_of("morfitt-cls", computed["morfitt-cls"])["accuracy"] == pytest.approx(2 / 3)
+
+
+def token_classification_scores(references, predictions):
+    from drbenchmark.metrics import seqeval
+
+    return seqeval.scores(references, predictions)
+
+
+def multi_label_scores():
+    from drbenchmark.metrics import multi_label
+
+    return multi_label.scores(np.asarray([[1, 0], [0, 1], [1, 1]]), np.asarray([[1, 0], [0, 0], [1, 1]]))
+
+
+def test_scores_that_may_choose_a_checkpoint():
+    """A run may be given the score that chooses its model: one of the scores that the training of its kind of task computes on the validation set, or its loss."""
+    from drbenchmark.metrics import multi_label, seqeval, similarity
+
+    # What each kind says is what its validation computes, in its order
+    assert registry.CLASSIFICATION.computed == tuple(classification.validation([0, 1, 1], [0, 1, 0])) == ("accuracy", "weighted_f1", "precision", "recall")
+    assert registry.MULTI_LABEL_CLASSIFICATION.computed == tuple(multi_label.validation(np.asarray([[1, 0], [0, 1]]), np.asarray([[1, 0], [1, 1]])))
+    assert registry.MULTI_LABEL_CLASSIFICATION.computed == ("f1_macro", "f1_micro", "f1_weighted", "accuracy", "roc")
+    assert registry.SIMILARITY.computed == tuple(similarity.validation([1.0, 2.0], [1.5, 2.5])) == ("edrm", "rmse")
+    assert registry.TOKEN_CLASSIFICATION.computed == (*seqeval.OVERALL, "macro_f1")
+    assert registry.MULTIPLE_CHOICE.computed == ("hamming_score", "exact_match", "accuracy", "weighted_f1", "precision", "recall")
+    # The score of each kind is one of them, and so is every score that its training shows
+    for kind in (*registry.KINDS, registry.MULTI_LABEL_CLASSIFICATION):
+        assert kind.checkpoint in kind.computed and set(kind.validation) <= set(kind.computed) and len(set(kind.computed)) == len(kind.computed)
+    assert registry.selections_of("cas-cls") == ("accuracy", "weighted_f1", "precision", "recall", "loss") and registry.LOSS == "loss"
+    assert registry.selections_of("morfitt-cls") == ("f1_macro", "f1_micro", "f1_weighted", "accuracy", "roc", "loss")
+    assert registry.selections_of("clister-regr") == registry.selections_of("mine-regr") == ("edrm", "rmse", "loss")
+    # The name of a classification of one's own does not say whether its examples have one class or several labels: it may be given the scores of both
+    assert registry.selections_of("mine-cls") == ("accuracy", "weighted_f1", "precision", "recall", "f1_macro", "f1_micro", "f1_weighted", "roc", "loss")
+    assert registry.selections_of("mine-ner") == registry.selections_of("cas-pos") and registry.selections_of("corpus-something") is None
+    # The score of a task of the benchmark, when its run names none: the one of its kind, or the one that its script names
+    chosen = {task.name: registry.checkpoint_of(task.name) for task in ALL_TASKS}
+    assert {name for name, score in chosen.items() if score == "overall_accuracy"} == set(registry.ON_THE_ACCURACY) and len(registry.ON_THE_ACCURACY) == 9
+    assert {name for name, score in chosen.items() if score == "f1_weighted"} == set(registry.SEVERAL_LABELS)
+    assert chosen["cas-pos"] == "overall_f1" and chosen["cas-cls"] == "weighted_f1" and chosen["frbmedqa-mcqa"] == "hamming_score" and chosen["clister-regr"] == "edrm"
+    # A task of one's own has the score of its script, which is not known before it is loaded: neither is the one of a name that says no kind
+    assert registry.checkpoint_of("mine-ner") is None and registry.checkpoint_of("mine-cls") is None and registry.checkpoint_of("corpus-something") is None
+    assert set(registry.CHECKPOINTS) <= {task.name for task in ALL_TASKS} and len(registry.CHECKPOINTS) == 34
+    assert all(chosen[task.name] in registry.selections_of(task.name) for task in ALL_TASKS if task.name in registry.CHECKPOINTS)
+    # The weighted F1 of several labels is the weighted F1, under the name that their validation gives to it
+    assert registry.same_score("weighted_f1", "f1_weighted") and registry.same_score("f1_weighted", "weighted_f1") and registry.same_score("accuracy", "accuracy")
+    assert not registry.same_score("weighted_f1", "accuracy") and not registry.same_score("f1_weighted", "f1_macro") and not registry.same_score("f1_weighted", None)
+    assert registry.kind_for("morfitt-cls") is registry.MULTI_LABEL_CLASSIFICATION and registry.kind_for("cas-cls") is registry.CLASSIFICATION
+    assert registry.kind_for("corpus-something") is None
+    # What a run that is given a score says of the epoch that it keeps: the lowest value of an error and of the loss is the best one
+    assert [registry.lower_is_better(score) for score in ("rmse", "loss", "edrm", "accuracy", "eval_loss")] == [True, True, False, False, False]
+    assert registry.kept_epoch_with("accuracy") == "highest accuracy" and registry.kept_epoch_with("loss") == "lowest loss"
+    assert registry.kept_epoch_with("rmse") == "lowest rmse" and registry.kept_epoch_with("overall_f1") == "highest overall_f1"
+    # The score of a kind is said in the same words by the runs that say it without being given one: they are the same runs
+    for kind in registry.KINDS:
+        assert kind.kept_epoch in (None, registry.kept_epoch_with(kind.checkpoint))
+
+
+@pytest.mark.parametrize("task", ALL_TASKS, ids=task_ids)
+def test_score_of_the_checkpoint_of_a_task_is_the_one_of_its_script(task):
+    """What reads the arguments of a run knows the score of each task of the benchmark without loading its script: the same one as the script."""
+    from drbenchmark.task import multi_label_classification, regression
+
+    defined = registry_of_tasks().load(task.name)
+    if isinstance(defined, multi_label_classification.Task):
+        # What fine-tunes an encoder for several labels, or for a similarity, names the score of its kind itself
+        of_the_script = registry.MULTI_LABEL_CLASSIFICATION.checkpoint
+    elif isinstance(defined, regression.Task):
+        of_the_script = registry.SIMILARITY.checkpoint
+    else:
+        of_the_script = defined.metric_for_best_model
+    assert registry.checkpoint_of(task.name) == registry.CHECKPOINTS[task.name] == of_the_script
+
+
+def test_validation_of_the_questions_computes_what_the_registry_says(tmp_path):
+    """The scores of the questions, then the ones of the classes that they are answered with: what a run of questions may choose its model on."""
+    import types
+
+    from drbenchmark.task import multiple_choice
+
+    labels = ["a", "b", "ab"]
+    task = multiple_choice.Task("corpus", build_text=None, inputs={}, labels=labels)
+    pred = types.SimpleNamespace(label_ids=np.asarray([0, 2, 1]), predictions=np.asarray([[2.0, 0.0, 1.0], [0.0, 1.0, 3.0], [1.0, 0.0, 2.0]]))
+    assert tuple(task.validation(labels)(pred)) == registry.MULTIPLE_CHOICE.computed
 
 
 @pytest.mark.e2e

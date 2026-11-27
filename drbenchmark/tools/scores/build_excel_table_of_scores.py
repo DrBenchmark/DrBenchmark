@@ -1,4 +1,9 @@
-"""Build the table of the benchmark: the average of the runs of each task for each model."""
+"""Build the table of the benchmark: the average of the runs of each task for each model.
+
+A task has one row for each of its main scores: the ones of the table of the benchmark, or the
+one that a file gives to the task (`main_metric`, in its YAML file or in `config.yaml`), which
+`collect-and-average-scores` collected.
+"""
 
 import os
 import json
@@ -9,6 +14,7 @@ import pandas as pd
 
 from ...protocol import NB_RUNS
 from ... import paths
+from .collect_and_average_scores import main_metrics
 
 
 dataset2pretty = {
@@ -59,6 +65,12 @@ metric2pretty = {
     'overall_f1': 'F1',
     'weighted_f1': 'wF1',
     'spearman_correlation_coef': 'Spearman',
+    # The scores that a task may be given as its main one
+    'overall_accuracy': 'Acc',
+    'overall_precision': 'P',
+    'overall_recall': 'R',
+    'macro_f1': 'mF1',
+    'accuracy': 'Acc',
 }
 
 order = [
@@ -109,6 +121,32 @@ order = [
 ]
 
 
+def rows_of_the_table(main):
+    """The rows of the table, (dataset, task, score), in their order: the ones of `order`, with the main score that a file gives to a task in the place of its own.
+
+    `main` has this score by the name of the task. The table names `mcls` the classification of a
+    dataset whose examples have several labels.
+    """
+    rows = []
+    for dataset, task in dict.fromkeys((dataset, task) for dataset, task, _ in order):
+        chosen = main.get(f"{dataset}-{'cls' if task == 'mcls' else task}")
+        rows += [(dataset, task, score) for score in ([chosen] if chosen is not None else [score for *of_the_row, score in order if of_the_row == [dataset, task]])]
+    return rows
+
+
+def not_collected(results, main):
+    """The tasks that have scores, and none for the main score that a file gives to them: the scores were collected before the file said so.
+
+    `results` are the scores of the runs, {model: {`dataset|task|proportion`: {score: values}}}, and
+    `main` the main score that a file gives to a task, by the name of the task.
+    """
+    collected = {}
+    for of_a_model in results.values():
+        for key, scores in of_a_model.items():
+            collected.setdefault("-".join(key.split("|")[:2]), set()).update(scores)
+    return [name for name, score in main.items() if name in collected and score not in collected[name]]
+
+
 def arguments():
     parser = argparse.ArgumentParser(
         description='Outputs a benchmark to "reports/overall_results_<n>runs.xlsx": the average of the runs of each '
@@ -136,6 +174,12 @@ def main():
     logging.info("Loading results...")
     with open(args.results) as f:
         res = json.load(f)
+    # The rows of the table: the tool that collected the scores read the main scores of the tasks in the same files
+    main = main_metrics(f"{dataset}-{'cls' if task == 'mcls' else task}" for dataset, task in dict.fromkeys((dataset, task) for dataset, task, _ in order))
+    rows = rows_of_the_table(main)
+    for name in not_collected(res, main):
+        logging.warning(f"{args.results} has no {main[name]} for {name}, the main score that a file gives to this task: "
+                        "`python -m drbenchmark.tools.cli collect-and-average-scores` collects it.")
 
     df = pd.DataFrame(
         [[model, *task.split('|'), metric, score * 100]
@@ -171,7 +215,7 @@ def main():
         # Pretty table
         # Reorder lines and select metrics
         df = df.unstack([0, 3])
-        df = df.reindex(index=order)
+        df = df.reindex(index=rows)
         df = df.reset_index()
 
         # Remove the level of the proportion of the training set

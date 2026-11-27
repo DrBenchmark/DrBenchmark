@@ -3,19 +3,24 @@
 The scores are read in `reports/results.json`, which `collect_and_average_scores.py` writes, and
 averaged over the runs. One figure per task is written in `reports/train_ratio/`, with one
 line per model of `models.yaml`, under its short name. The proportions are 0.25, 0.5, 0.75 and 1.0.
+The score of a figure is the main score of its task: the first one of the table of the benchmark
+for its kind, or the one that a file gives to the task (`main_metric`).
 
 With more models than a figure has colours, two lines of one colour have two styles, and the
 legend is written next to the figure.
 """
 
 import os
+import sys
 import json
 import argparse
 
 import matplotlib.pyplot as plt
 
 from ... import paths
+from ...metrics import registry
 from ...model.store import short_names
+from .collect_and_average_scores import main_metrics
 
 # The directory of the figures, in `reports/`
 DIRECTORY = "train_ratio"
@@ -63,6 +68,16 @@ def styles_of(names, colours):
     return styles
 
 
+def score_of_the_figure(task, chosen=None):
+    """The score that the figure of a task draws: the main score that a file gives to the task, or the first one of the table of the benchmark for its kind.
+
+    The F1 of the entities, the weighted F1, the Hamming score or the EDRM. A task whose name does not
+    say its kind is drawn as a classification, as it always was.
+    """
+    scores = registry.main_scores_of(task, chosen)
+    return scores[0] if scores else registry.CLASSIFICATION.table[0]
+
+
 def arguments():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--results", type=str, required=False, default=os.path.join(paths.REPORTS_DIR, "results.json"),
@@ -107,6 +122,8 @@ def main():
     # bottom = [0.0, 0.25, 0.50, 0.75, 1.0]
 
     scores_of_tasks = {}
+    # The score that the figure of each task draws, by the key of the task
+    of_the_figures = {}
 
     for model in avg_results:
 
@@ -124,23 +141,13 @@ def main():
                 scores_of_tasks[key][model] = [0.0] * len(bottom)
                 # scores_of_tasks[key][model] = [0.0] * len(bottom)
 
-            if task.find("regr") != -1 or task.find("regr") != -1:
-                metric = float(f"{round(avg_results[model][taskf]['edrm'] * 100, 2)}")
-                # metric = f"{round(avg_results[model][taskf]['edrm'], 2)}" + " / " + f"{round(avg_results[model][taskf]['spearman_correlation_coef'], 2)}"
-
-            elif task.find("mcqa") != -1:
-                metric = float(f"{round(avg_results[model][taskf]['hamming_score'] * 100, 2)}")
-                # metric = f"{round(avg_results[model][taskf]['hamming_score'], 2)} / {round(avg_results[model][taskf]['exact_match'], 2)}"
-
-            elif task.find("pos") != -1 or task.find("ner") != -1:
-                metric = float(f"{round(avg_results[model][taskf]['overall_f1'] * 100, 2)}")
-                # metric = f"{round(avg_results[model][taskf]['overall_f1'], 2)}"
-
-            else:
-                metric = float(f"{round(avg_results[model][taskf]['weighted_f1'] * 100, 2)}")
-                # metric = f"{round(avg_results[model][taskf]['weighted_f1'] * 100, 2)}"
-
-            scores_of_tasks[key][model][idx_ratio] = metric
+            if key not in of_the_figures:
+                given = main_metrics([f"{corpus}-{task}"]).get(f"{corpus}-{task}")
+                of_the_figures[key] = score_of_the_figure(f"{corpus}-{task}", given)
+                if given is not None and given not in avg_results[model][taskf]:
+                    sys.exit(f"{args.results} has no {given} for {corpus}-{task}, the main score that a file gives to this task: "
+                             "`python -m drbenchmark.tools.cli collect-and-average-scores` collects it.")
+            scores_of_tasks[key][model][idx_ratio] = float(f"{round(avg_results[model][taskf][of_the_figures[key]] * 100, 2)}")
 
     os.makedirs(os.path.join(paths.REPORTS_DIR, DIRECTORY), exist_ok=True)
 

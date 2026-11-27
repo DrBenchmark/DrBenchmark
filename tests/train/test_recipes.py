@@ -495,6 +495,128 @@ def test_classification_keeps_the_checkpoint_with_the_highest_weighted_f1(task, 
     assert result["hyperparameters"]["kept_epoch"] == "highest weighted_f1"
 
 
+@pytest.mark.parametrize("task_name, score, kept_epoch", [
+    ("cas-cls", "accuracy", "highest accuracy"), ("cas-pos", "loss", "lowest loss"), ("quaero-ner_emea", "macro_f1", "highest macro_f1"),
+    ("clister-regr", "rmse", "lowest rmse"), ("frenchmedmcqa-mcqa", "accuracy", "highest accuracy"), ("morfitt-cls", "f1_micro", "highest f1_micro"),
+])
+def test_run_keeps_the_checkpoint_of_the_score_that_it_is_given(task_name, score, kept_epoch, run_recipe, tiny_bert):
+    """`--selection_metric`: the model of the run is the one of the epoch whose score is the best on the validation set, the lowest one for a loss or an error, and the run says so."""
+    run = run_recipe(task_name, tiny_bert, "--epochs", "3", "--learning_rate", "0.01", "--selection_metric", score)
+    result, state = run.result, run.result["trainer_state"]
+    # The evaluations of the epochs: the last one of the history is the one of the model that is kept, after the training
+    epochs = [log for log in state["log_history"] if "eval_loss" in log][:-1]
+    values = [log[f"eval_{score}"] for log in epochs]
+    best = min(values) if kept_epoch.startswith("lowest") else max(values)
+    assert len(values) in (2, 3) and state["best_metric"] == pytest.approx(best) and result["validation"] == {"metric": score, "score": state["best_metric"]}
+    # The checkpoint of this epoch is the one that the run read again, and what it shows says which epoch it is: the first one of the best score
+    kept = epochs[values.index(best)]
+    assert state["best_model_checkpoint"].endswith(f"checkpoint-{kept['step']}")
+    printed = run.log.splitlines()
+    assert f"* The model of epoch {kept['epoch']:g} is kept: {score.replace('_', ' ')} {best:.4f} on the validation set." in printed
+    # The line of each epoch has this score, also for a kind of task that names the ones of its lines: the star is the one of the model that is kept so far
+    header = next(line for line in printed if line.startswith(" epoch  train loss    loss"))
+    titles = [title.strip() for title in header.split("  ") if title.strip()]
+    assert score.replace("_", " ") in titles
+    if task_name == "frenchmedmcqa-mcqa":
+        assert titles == ["epoch", "train loss", "loss", "hamming score", "exact match", "accuracy"]
+    lines = printed[printed.index(header) + 1:printed.index(header) + 1 + len(epochs)]
+    so_far, starred = None, []
+    for value in values:
+        better = so_far is None or (value < so_far if kept_epoch.startswith("lowest") else value > so_far)
+        starred.append(better)
+        so_far = value if better else so_far
+    assert [line.endswith("  *") for line in lines] == starred
+    # The run says the score that it was given and the epoch that it keeps: it is another run than the one of the task
+    hyperparameters = result["hyperparameters"]
+    assert (hyperparameters["selection_metric"], hyperparameters["kept_epoch"]) == (score, kept_epoch)
+    of_the_task = run_recipe(task_name, tiny_bert, "--epochs", "3", "--learning_rate", "0.01")
+    assert of_the_task.result["hyperparameters"]["selection_metric"] is None and of_the_task.run_files[0].name != run.run_files[0].name
+    # The card of the model that it kept says which score chose it
+    assert f"the one that has the best `{score}`\non the validation set ({best:.4f})." in (run.model_dir / "README.md").read_text(encoding="utf-8")
+
+
+def test_run_that_is_given_the_score_of_its_task_is_the_run_of_the_task(run_recipe, tiny_bert):
+    """`--selection_metric` with the score that the task chooses its model on: the same run, under the same name, which keeps the same epoch."""
+    for task_name, score in (("cas-cls", "weighted_f1"), ("quaero-ner_emea", "overall_accuracy"), ("cas-pos", "overall_f1")):
+        of_the_task = run_recipe(task_name, tiny_bert, "--epochs", "2")
+        given = run_recipe(task_name, tiny_bert, "--epochs", "2", "--selection_metric", score)
+        assert given.run_files[0].name == of_the_task.run_files[0].name
+        assert given.result["validation"]["metric"] == of_the_task.result["validation"]["metric"] == score
+        assert given.result["hyperparameters"]["kept_epoch"] == of_the_task.result["hyperparameters"]["kept_epoch"]
+        assert (given.result["hyperparameters"]["selection_metric"], of_the_task.result["hyperparameters"]["selection_metric"]) == (score, None)
+
+
+def test_score_that_the_training_of_a_task_of_one_s_own_does_not_compute_stops_its_run(run_recipe, tiny_bert, tmp_path):
+    """A classification of one's own whose examples have several labels, which its name does not say: it may be given the scores of several labels, and its training says the ones that it computes."""
+    import yaml
+
+    file = tmp_path / "cls.yaml"
+    file.write_text(yaml.safe_dump({**Task("morfitt-cls").config, "task": "mine-cls"}), encoding="utf-8")
+    run = run_recipe("morfitt-cls", tiny_bert, "--config", str(file), "--epochs", "2", "--selection_metric", "f1_micro")
+    result = run.result
+    assert (result["hyperparameters"]["task"], result["hyperparameters"]["kept_epoch"], result["validation"]["metric"]) == ("mine-cls", "highest f1_micro", "f1_micro")
+    # The weighted F1 of one class is a score of the kind that its name says, and not one that its training computes: the run stops once its
+    # first epoch is evaluated, with any version of the library, and says what it may be given
+    run = run_recipe("morfitt-cls", tiny_bert, "--config", str(file), "--epochs", "2", "--selection_metric", "weighted_f1")
+    assert run.returncode == 1 and run.run_files == [] and "Traceback" not in run.log
+    assert ("`weighted_f1` is not a score that the training of mine-cls computes on its validation set: it computes f1_macro, f1_micro, f1_weighted, accuracy, roc, loss. "
+            "The model of a run is chosen on one of them.") in run.log
+    # The same score is refused to the task of the benchmark before anything is loaded: what its training computes is known
+    run = run_recipe("morfitt-cls", tiny_bert, "--selection_metric", "weighted_f1")
+    assert run.returncode == 1 and "Training: " not in run.log and "is not a score that the training of morfitt-cls computes on its validation set. " in run.log
+
+
+def test_score_that_a_run_is_given_and_does_not_compute_stops_it_before_it_trains(run_recipe, tiny_bert):
+    """A score that the training of the task does not compute on its validation set, or that is not one of its test set: the script says which ones there are, and loads nothing."""
+    run = run_recipe("cas-cls", tiny_bert, "--selection_metric", "overall_f1")
+    assert run.returncode == 1 and run.run_files == [] and "Traceback" not in run.log and "Training: " not in run.log
+    assert run.log.strip().splitlines()[-1] == ("`selection_metric`: 'overall_f1' is not a score that the training of cas-cls computes on its validation set. "
+                                                "The model of a run is chosen on one of them: accuracy, weighted_f1, precision, recall, loss.")
+    run = run_recipe("cas-cls", tiny_bert, "--main_metric", "overall_f1")
+    assert run.returncode == 1 and run.run_files == [] and "Traceback" not in run.log
+    assert run.log.strip().splitlines()[-1] == ("`main_metric`: 'overall_f1' is not a score of cas-cls. The main score of this task is one of the scores of its test set: "
+                                                "macro_f1, weighted_f1, accuracy.")
+
+
+@pytest.mark.parametrize("task_name, score, shown", [
+    ("cas-cls", "accuracy", ["accuracy", "macro f1", "weighted f1"]), ("cas-cls", "weighted_f1", ["weighted f1", "macro f1"]),
+    ("cas-pos", "overall_recall", ["overall recall", "overall f1", "overall accuracy"]), ("frenchmedmcqa-mcqa", "exact_match", ["exact match", "hamming score"]),
+])
+def test_run_shows_the_main_score_of_its_task_first(task_name, score, shown, run_recipe, tiny_bert, synthetic_data):
+    """`--main_metric`: the scores of the test set start with the main score of the task. The run is the one of the task: it computes the same scores, under the same name."""
+    run, of_the_task = run_recipe(task_name, tiny_bert, "--main_metric", score), run_recipe(task_name, tiny_bert)
+    assert run.run_files[0].name == of_the_task.run_files[0].name and run.result["hyperparameters"]["main_metric"] == score
+    assert of_the_task.result["hyperparameters"]["main_metric"] is None and set(run.result["metrics"]) == set(of_the_task.result["metrics"])
+
+    def scores_shown(printed):
+        first = next(index for index, line in enumerate(printed) if line.startswith("Test set: "))
+        last = next(index for index, line in enumerate(printed) if line.startswith("Results: "))
+        return [line.strip().rsplit("  ", 1)[0].strip() for line in printed[first + 1:last]], [float(line.split()[-1]) for line in printed[first + 1:last]]
+
+    names, values = scores_shown(run.log.splitlines())
+    assert names == shown
+    kept = registry_of_scores().every_score_of(task_name, run.result["metrics"])
+    assert values == [pytest.approx(kept[name.replace(" ", "_")], abs=1e-4) for name in names]
+    # Without it, the scores that are kept of the kind of the task, in their order
+    assert scores_shown(of_the_task.log.splitlines())[0] == [name.replace("_", " ") for name in registry_of_scores().scores_of(task_name, run.result["metrics"])]
+
+    # Started again with a main score, the run is not computed again: it shows the scores of its results, this one first. A score that is not
+    # the first one of the kind of the task: a run that is given none shows that one first
+    arguments = ["--data_dir", f"{synthetic_data}/", "--output_dir", f"{run.directory / 'models'}/", "--run_dir", f"{run.directory / 'runs'}/",
+                 "--offline", "True", "--seed", "0", "--epochs", "1"]
+    first = scores_shown(of_the_task.log.splitlines())[0][0].replace(" ", "_")
+    other = [name for name in registry_of_scores().may_be_main(task_name) if name != first][-1]
+    again = run_command(Task(task_name).command(tiny_bert) + arguments + ["--main_metric", other], cwd=run.directory)
+    assert again.returncode == 0 and f"This configuration was already computed (seed: 0, model: {tiny_bert})." in again.stdout, again.stdout + again.stderr
+    assert scores_shown(again.stdout.splitlines())[0][0] == other.replace("_", " ")
+
+
+def registry_of_scores():
+    from drbenchmark.metrics import registry
+
+    return registry
+
+
 @pytest.fixture(scope="module")
 def without_validation(tmp_path_factory):
     """The corpora of a few tasks, each with its training set and its test set alone: a directory of corpora, as `--data_dir` reads one."""

@@ -14,7 +14,8 @@ The loss of the training is the one of the epoch. What follows it is computed on
 set, at the end of the epoch, which the title above these columns says: its loss, then its scores.
 The scores are the ones of the kind of the task when it names some (`metrics.registry`), or all the
 ones that the training computes. A star marks an epoch whose model is the one that the run keeps so
-far: the one that the score of `metric_for_best_model` chooses, as the Trainer does.
+far: the one that the score of `metric_for_best_model` chooses, as the Trainer does. This score is
+shown with the ones that a kind names, when a run is given another one than them to choose its model.
 
 A corpus may have no validation set: a line is then the loss of the training of its epoch, and the
 run says at the end that it keeps the model of the last one.
@@ -121,6 +122,10 @@ class Epochs(TrainerCallback):
         if self.names is None:
             computed = [name[len("eval_"):] for name in metrics if name.startswith("eval_") and name not in NOT_SCORES]
             self.names = [name for name in self.shown if name in computed] or computed
+            # The score that chooses the model, when a run is given one that the kind of its task does not show: the loss has its column
+            chosen_by = (args.metric_for_best_model or "").removeprefix("eval_")
+            if chosen_by in computed and chosen_by not in self.names:
+                self.names.append(chosen_by)
             titles = ["epoch", "train loss", "loss"] + [title(name) for name in self.names]
             self.widths = [max(len(text), 6) for text in titles]
             self.write("")

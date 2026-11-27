@@ -415,7 +415,8 @@ def test_only_what_a_run_computes_is_in_its_name(parse):
         changed = dict(vars(args), **{argument: "something else"})
         assert (run_module.create_run_name(changed) == name) == (argument in run_module.NOT_IN_RUN_NAME), argument
     assert sorted(run_module.NOT_IN_RUN_NAME) == [
-        "config", "data_dir", "devices", "hub_model_name", "keep_model", "model_name", "offline", "output_dir", "prompt", "prompt_file", "run_dir", "strategy"]
+        "config", "data_dir", "devices", "hub_model_name", "keep_model", "main_metric", "model_name", "offline", "output_dir", "prompt", "prompt_file", "run_dir",
+        "selection_metric", "strategy"]
 
 
 @pytest.mark.parametrize("task", ALL_TASKS, ids=task_ids)
@@ -1544,6 +1545,288 @@ def test_run_that_trains_its_model_says_what_its_seed_draws(models_file, monkeyp
         args, origins = origins_of("cas-cls", "--seed", "1", *options, model="Writer")
         assert args["seed_draws"] is None and "seed_draws" not in origins, options
         assert run_module.create_run_name(args) == run_module.create_run_name({name: value for name, value in args.items() if name != "seed_draws"})
+
+
+# ---------------------------------------------------------------------------------------------
+# The score that chooses the model of a run, and the main score of its task
+# ---------------------------------------------------------------------------------------------
+
+def file_of_a_task(tmp_path, copied="cas-cls", **values):
+    """A copy of the YAML file of a task with other values, and what a command line gives of it: the file of a task that was edited, or of a task of one's own."""
+    of_the_task = Task(copied)
+    file = tmp_path / f"{copied}_{len(list(tmp_path.glob('*.yaml')))}.yaml"
+    file.write_text(yaml.safe_dump({**of_the_task.config, **values}), encoding="utf-8")
+    return file, [f"--config={file}", f"--model_name={MODEL}"] + ([f"--subset={of_the_task.cli_subset}"] if of_the_task.cli_subset else [])
+
+
+def arguments_of(*command_line):
+    origins = {}
+    return script_arguments.read_arguments(list(command_line), origins=origins), origins
+
+
+def name_with(args, **values):
+    return run_module.create_run_name({**args, **values})
+
+
+def test_run_is_given_the_score_that_chooses_its_model(models_file, monkeypatch):
+    """`--selection_metric`: a run that chooses its model on another score than the one of its task says the epoch that it keeps, and is another run. Given the score of its task, it is the run of the task."""
+    monkeypatch.chdir(REPO)
+    of_the_task, _ = origins_of("cas-cls", "--seed", "1")
+    assert of_the_task["selection_metric"] is None and of_the_task["kept_epoch"] == "highest weighted_f1"
+    args, origins = origins_of("cas-cls", "--seed", "1", "--selection_metric", "accuracy")
+    assert (args["selection_metric"], origins["selection_metric"]) == ("accuracy", "command line")
+    assert (args["kept_epoch"], origins["kept_epoch"]) == ("highest accuracy", "implicit: the score of the validation set that chooses the model of the run")
+    # Another run than the one of the task, and than the runs of before, which did not say that they kept the epoch of their highest accuracy
+    names = {name_with(args), name_with(of_the_task), name_with(of_the_task, kept_epoch=None)}
+    assert len(names) == 3 and name_with(args) == name_with(of_the_task, kept_epoch="highest accuracy")
+    # The score is in the name of the run by the epoch that the run keeps, and not by itself
+    assert name_with(args) == name_with(args, selection_metric=None) == name_with({name: value for name, value in args.items() if name != "selection_metric"})
+
+    # The score of the task: the run of the task, which says what it said
+    args, origins = origins_of("cas-cls", "--seed", "1", "--selection_metric", "weighted_f1")
+    assert (args["selection_metric"], args["kept_epoch"]) == ("weighted_f1", "highest weighted_f1") and name_with(args) == name_with(of_the_task)
+    assert origins["kept_epoch"] == "implicit: the score of the validation set that chooses the model of the task"
+
+    # Every kind of task, with the score of the task, which a script may name, then another one: (task, score, what the run says of its epoch)
+    said = {
+        ("cas-pos", "overall_f1"): None, ("cas-pos", "overall_accuracy"): "highest overall_accuracy", ("cas-pos", "macro_f1"): "highest macro_f1",
+        ("cas-pos", "loss"): "lowest loss", ("quaero-ner_emea", "overall_accuracy"): None, ("quaero-ner_emea", "overall_f1"): "highest overall_f1",
+        ("clister-regr", "edrm"): "highest edrm", ("clister-regr", "rmse"): "lowest rmse", ("clister-regr", "loss"): "lowest loss",
+        ("morfitt-cls", "f1_weighted"): None, ("morfitt-cls", "accuracy"): "highest accuracy", ("morfitt-cls", "roc"): "highest roc",
+        ("frbmedqa-mcqa", "hamming_score"): None, ("frbmedqa-mcqa", "exact_match"): "highest exact_match",
+        ("frenchmedmcqa-mcqa", "hamming_score"): "highest hamming_score", ("frenchmedmcqa-mcqa", "accuracy"): "highest accuracy",
+    }
+    for (task, score), kept_epoch in said.items():
+        of_the_task, _ = origins_of(task, "--seed", "1")
+        args, _ = origins_of(task, "--seed", "1", "--selection_metric", score)
+        assert (args["selection_metric"], args["kept_epoch"]) == (score, kept_epoch), (task, score)
+        assert (name_with(args) == name_with(of_the_task)) == (kept_epoch == of_the_task["kept_epoch"]), (task, score)
+        assert name_with(args) == name_with(of_the_task, kept_epoch=kept_epoch)
+    # The runs of a similarity that kept the epoch of their lowest RMSE said so in these words: a run that is given this score is one of them
+    assert name_with(origins_of("clister-regr", "--seed", "1", "--selection_metric", "rmse")[0]) == name_with(origins_of("clister-regr", "--seed", "1")[0], kept_epoch="lowest rmse")
+
+
+def test_score_that_a_run_cannot_choose_its_model_on_is_refused(models_file, monkeypatch):
+    """A score that the training of the task does not compute on its validation set, a decoder, which computes its loss alone, and a run that trains nothing."""
+    monkeypatch.chdir(REPO)
+    for task, score, computed in (
+            ("cas-cls", "overall_f1", "accuracy, weighted_f1, precision, recall, loss"), ("cas-cls", "macro_f1", "accuracy, weighted_f1, precision, recall, loss"),
+            ("cas-pos", "f1", "overall_precision, overall_recall, overall_f1, overall_accuracy, macro_f1, loss"),
+            ("morfitt-cls", "weighted_f1", "f1_macro, f1_micro, f1_weighted, accuracy, roc, loss"), ("clister-regr", "spearman_correlation_coef", "edrm, rmse, loss"),
+            ("frbmedqa-mcqa", "hamming", "hamming_score, exact_match, accuracy, weighted_f1, precision, recall, loss")):
+        with pytest.raises(script_arguments.Refused) as refused:
+            origins_of(task, "--seed", "1", "--selection_metric", score)
+        assert str(refused.value) == (f"`selection_metric`: {score!r} is not a score that the training of {task} computes on its validation set. "
+                                      f"The model of a run is chosen on one of them: {computed}.")
+    # A decoder that is trained keeps the epoch of its lowest loss: it may be told so, and is the same run
+    for method in ("lora", "full_finetuning"):
+        of_the_task, _ = origins_of("cas-cls", "--seed", "1", "--method", method, model="Writer")
+        args, origins = origins_of("cas-cls", "--seed", "1", "--method", method, "--selection_metric", "loss", model="Writer")
+        assert (args["selection_metric"], origins["selection_metric"], args["kept_epoch"]) == ("loss", "command line", None) and name_with(args) == name_with(of_the_task)
+        with pytest.raises(script_arguments.Refused) as refused:
+            origins_of("cas-cls", "--seed", "1", "--method", method, "--selection_metric", "accuracy", model="Writer")
+        assert str(refused.value) == ("`--selection_metric accuracy`: a decoder that is trained computes the loss of its validation set alone, and keeps the model of "
+                                      "the epoch whose loss is the lowest (`loss`).")
+    for options, method in (((), "zero_shot"), (("--shots", "3"), "few_shot")):
+        with pytest.raises(script_arguments.Refused) as refused:
+            origins_of("cas-cls", "--seed", "1", *options, "--selection_metric", "loss", model="Writer")
+        assert str(refused.value) == f"`--selection_metric loss`: a `{method}` run trains nothing, and has no model to choose among the ones of its epochs."
+
+
+def test_score_of_a_file_chooses_the_model_of_the_runs_that_compute_it(models_file, tmp_path, monkeypatch):
+    """`selection_metric` in `config.yaml` is for every task whose training computes it, and in the YAML file of a task for the encoders of this task."""
+    config = tmp_path / "config.yaml"
+    config.write_text("offline: True\nmax_position_embeddings: 512\nselection_metric: accuracy\n")
+    monkeypatch.setattr(paths, "CONFIG_FILE", str(config))
+    monkeypatch.chdir(REPO)
+    for task, kept_epoch in (("cas-cls", "highest accuracy"), ("morfitt-cls", "highest accuracy"), ("frbmedqa-mcqa", "highest accuracy")):
+        args, origins = origins_of(task, "--seed", "1")
+        assert (args["selection_metric"], origins["selection_metric"], args["kept_epoch"]) == ("accuracy", str(config), kept_epoch), task
+    # The tasks whose training does not compute it leave it, as a decoder and a run that trains nothing: they are the runs that they were
+    for task, options, model in (("cas-pos", (), MODEL), ("clister-regr", (), MODEL), ("cas-cls", ("--method", "lora"), "Writer"), ("cas-cls", (), "Writer")):
+        args, origins = origins_of(task, "--seed", "1", *options, model=model)
+        assert args["selection_metric"] is None and "selection_metric" not in origins, (task, options)
+        assert args["kept_epoch"] == (None if model == "Writer" or task == "cas-pos" else "highest edrm")
+    # The command line of a run has the last word
+    args, origins = origins_of("cas-cls", "--seed", "1", "--selection_metric", "recall")
+    assert (args["selection_metric"], origins["selection_metric"], args["kept_epoch"]) == ("recall", "command line", "highest recall")
+
+    # The YAML file of a task gives the score of this task: `config.yaml` comes before it, when the task computes its score
+    file, command_line = file_of_a_task(tmp_path, selection_metric="precision")
+    args, origins = arguments_of(*command_line, "--seed", "1")
+    assert (args["selection_metric"], origins["selection_metric"]) == ("accuracy", str(config))
+    config.write_text("offline: True\nmax_position_embeddings: 512\nselection_metric: overall_f1\n")
+    args, origins = arguments_of(*command_line, "--seed", "1")
+    assert (args["selection_metric"], origins["selection_metric"], args["kept_epoch"]) == ("precision", str(file), "highest precision")
+    # A decoder of the same task leaves what the file gives to its encoders
+    args, origins = arguments_of(*command_line, "--seed", "1", "--model_name", "Writer", "--prompt", str(REPO / "recipes" / "cas" / "prompts" / "cls.yaml"), "--method", "lora")
+    assert args["selection_metric"] is None and "selection_metric" not in origins and args["kept_epoch"] is None
+    # A score that the trainings of this task do not compute is refused, with the file that gives it
+    file, command_line = file_of_a_task(tmp_path, selection_metric="edrm")
+    with pytest.raises(script_arguments.Refused) as refused:
+        arguments_of(*command_line, "--seed", "1")
+    assert str(refused.value) == (f"`selection_metric`: 'edrm' is not a score that the training of cas-cls computes on its validation set, in {display.shown_path(str(file))}. "
+                                  "The model of a run is chosen on one of them: accuracy, weighted_f1, precision, recall, loss.")
+
+
+def test_run_of_a_task_of_one_s_own_that_is_given_a_score_says_so(tmp_path, monkeypatch):
+    """The script of a task of one's own may name another score than the one of its kind, which is not known when the arguments are read: every run that is given a score is named with it."""
+    from drbenchmark.task import registry as tasks
+
+    monkeypatch.chdir(REPO)
+    file, command_line = file_of_a_task(tmp_path, "cas-pos", task="mine-ner")
+    of_the_task, _ = arguments_of(*command_line, "--seed", "1")
+    assert of_the_task["task"] == "mine-ner" and of_the_task["kept_epoch"] is None
+    named = {}
+    for score in ("overall_f1", "overall_accuracy", "loss"):
+        args, _ = arguments_of(*command_line, "--seed", "1", "--selection_metric", score)
+        assert args["kept_epoch"] == ("lowest loss" if score == "loss" else f"highest {score}") and name_with(args) != name_with(of_the_task)
+        named[score] = name_with(args)
+    # Also once the task is in the table of the tasks, as the guide says to add it: its script is still the only one that knows its score
+    monkeypatch.setitem(tasks.TASKS, "mine-ner", tasks.Script("ner.py", "ner.yaml"))
+    assert "mine-ner" in script_arguments.TASKS
+    for score, name in named.items():
+        assert name_with(arguments_of(*command_line, "--seed", "1", "--selection_metric", score)[0]) == name
+    # The same task of the benchmark is known: a run that is given its score is its run
+    of_the_benchmark, _ = origins_of("cas-pos", "--seed", "1")
+    assert name_with(origins_of("cas-pos", "--seed", "1", "--selection_metric", "overall_f1")[0]) == name_with(of_the_benchmark)
+
+    # A classification of one's own says the epoch that it keeps: given the score of its kind, a run says the same words, and has the same name.
+    # What trains it stops when its script chooses on another score: see `test_run_that_would_have_the_name_of_the_run_of_its_task_stops`
+    file, command_line = file_of_a_task(tmp_path, task="mine-cls")
+    of_the_task, _ = arguments_of(*command_line, "--seed", "1")
+    args, _ = arguments_of(*command_line, "--seed", "1", "--selection_metric", "weighted_f1")
+    assert args["kept_epoch"] == of_the_task["kept_epoch"] == "highest weighted_f1" and name_with(args) == name_with(of_the_task)
+    # Its name does not say whether its examples have one class or several labels: it is given the scores of both, and those of neither are refused
+    for score in ("accuracy", "f1_micro", "f1_weighted", "roc", "recall"):
+        args, _ = arguments_of(*command_line, "--seed", "1", "--selection_metric", score)
+        assert (args["selection_metric"], args["kept_epoch"]) == (score, f"highest {score}") and name_with(args) != name_with(of_the_task)
+    with pytest.raises(script_arguments.Refused) as refused:
+        arguments_of(*command_line, "--seed", "1", "--selection_metric", "overall_f1")
+    assert str(refused.value) == ("`selection_metric`: 'overall_f1' is not a score that the training of mine-cls computes on its validation set. The model of a run is "
+                                  "chosen on one of them: accuracy, weighted_f1, precision, recall, f1_macro, f1_micro, f1_weighted, roc, loss.")
+
+    # A task whose name does not say its kind: what its training computes is not known, and its run chooses on what it is given
+    file, command_line = file_of_a_task(tmp_path, task="mine-something")
+    args, origins = arguments_of(*command_line, "--seed", "1", "--selection_metric", "my_score")
+    assert (args["selection_metric"], args["kept_epoch"]) == ("my_score", "highest my_score")
+    file, command_line = file_of_a_task(tmp_path, task="mine-something", selection_metric="my_score")
+    args, origins = arguments_of(*command_line, "--seed", "1")
+    assert (args["selection_metric"], origins["selection_metric"], args["kept_epoch"]) == ("my_score", str(file), "highest my_score")
+
+
+def test_score_of_every_task_is_left_by_a_task_whose_kind_is_not_known(tmp_path, monkeypatch):
+    """`config.yaml` gives its score to the tasks whose training computes it: a task whose name says no kind leaves it, and is the run that it was."""
+    monkeypatch.chdir(REPO)
+    file, command_line = file_of_a_task(tmp_path, task="mine-something")
+    of_the_task, _ = arguments_of(*command_line, "--seed", "1")
+    config = tmp_path / "config.yaml"
+    config.write_text("offline: True\nmax_position_embeddings: 512\nselection_metric: accuracy\n")
+    monkeypatch.setattr(paths, "CONFIG_FILE", str(config))
+    args, origins = arguments_of(*command_line, "--seed", "1")
+    assert args["selection_metric"] is None and "selection_metric" not in origins and args["kept_epoch"] is None and name_with(args) == name_with(of_the_task)
+    # Its own command line still gives it one
+    args, origins = arguments_of(*command_line, "--seed", "1", "--selection_metric", "loss")
+    assert (args["selection_metric"], origins["selection_metric"], args["kept_epoch"]) == ("loss", "command line", "lowest loss")
+
+
+def test_score_is_named_as_a_run_shows_it(models_file, tmp_path, monkeypatch):
+    """The library logs a score of the validation set as `eval_accuracy`: the score that a run is given under this name is `accuracy`. What is not a name is refused."""
+    monkeypatch.chdir(REPO)
+    args, _ = origins_of("cas-cls", "--seed", "1", "--selection_metric", "eval_accuracy")
+    assert (args["selection_metric"], args["kept_epoch"]) == ("accuracy", "highest accuracy")
+    assert name_with(args) == name_with(origins_of("cas-cls", "--seed", "1", "--selection_metric", "accuracy")[0])
+    args, _ = origins_of("cas-pos", "--seed", "1", "--selection_metric", "eval_loss")
+    assert (args["selection_metric"], args["kept_epoch"]) == ("loss", "lowest loss")
+    # The score of the task under this name is the run of the task
+    assert name_with(origins_of("cas-pos", "--seed", "1", "--selection_metric", "eval_overall_f1")[0]) == name_with(origins_of("cas-pos", "--seed", "1")[0])
+    file, command_line = file_of_a_task(tmp_path, task="mine-something")
+    assert arguments_of(*command_line, "--seed", "1", "--selection_metric", "eval_loss")[0]["kept_epoch"] == "lowest loss"
+    # A YAML file gives a number, or a list, where a name is expected
+    for written, shown in ((0.5, "0.5"), (["accuracy"], "['accuracy']"), (True, "True")):
+        for name in ("selection_metric", "main_metric"):
+            file, command_line = file_of_a_task(tmp_path, **{name: written})
+            with pytest.raises(script_arguments.Refused) as refused:
+                arguments_of(*command_line, "--seed", "1")
+            assert str(refused.value) == f"`{name}` must be the name of a score, got {shown}, in {display.shown_path(str(file))}."
+
+
+def test_task_is_given_its_main_score(models_file, tmp_path, monkeypatch):
+    """`--main_metric`: one of the scores of the test set of the task. It changes nothing to what a run computes, nor to its name."""
+    monkeypatch.chdir(REPO)
+    of_the_task, origins = origins_of("cas-cls", "--seed", "1")
+    assert of_the_task["main_metric"] is None and "main_metric" not in origins
+    for score in ("macro_f1", "weighted_f1", "accuracy"):
+        args, origins = origins_of("cas-cls", "--seed", "1", "--main_metric", score)
+        assert (args["main_metric"], origins["main_metric"]) == (score, "command line")
+        assert name_with(args) == name_with(of_the_task) and {**args, "main_metric": None} == of_the_task
+    # The run of a decoder computes the scores of the task too
+    for options in ((), ("--shots", "3"), ("--method", "lora")):
+        args, _ = origins_of("cas-cls", "--seed", "1", *options, "--main_metric", "accuracy", model="Writer")
+        assert args["main_metric"] == "accuracy" and name_with(args) == name_with(args, main_metric=None)
+    for task, score in (("cas-pos", "overall_recall"), ("quaero-ner_emea", "overall_accuracy"), ("frbmedqa-mcqa", "exact_match"), ("clister-regr", "spearman_correlation_coef")):
+        assert origins_of(task, "--seed", "1", "--main_metric", score)[0]["main_metric"] == score
+    for task, score, scores in (("cas-cls", "overall_f1", "macro_f1, weighted_f1, accuracy"), ("cas-pos", "f1", "overall_f1, overall_accuracy, overall_precision, overall_recall"),
+                                ("clister-regr", "rmse", "edrm, spearman_correlation_coef"), ("frbmedqa-mcqa", "accuracy", "hamming_score, exact_match")):
+        with pytest.raises(script_arguments.Refused) as refused:
+            origins_of(task, "--seed", "1", "--main_metric", score)
+        assert str(refused.value) == f"`main_metric`: {score!r} is not a score of {task}. The main score of this task is one of the scores of its test set: {scores}."
+
+    # `config.yaml` gives it to every task that has this score, and the other ones leave it
+    config = tmp_path / "config.yaml"
+    config.write_text("offline: True\nmax_position_embeddings: 512\nmain_metric: accuracy\n")
+    monkeypatch.setattr(paths, "CONFIG_FILE", str(config))
+    args, origins = origins_of("cas-cls", "--seed", "1")
+    assert (args["main_metric"], origins["main_metric"]) == ("accuracy", str(config)) and name_with(args) == name_with(of_the_task)
+    args, origins = origins_of("cas-pos", "--seed", "1")
+    assert args["main_metric"] is None and "main_metric" not in origins
+    # The YAML file of a task gives the one of this task, after `config.yaml` and the command line
+    file, command_line = file_of_a_task(tmp_path, main_metric="macro_f1")
+    assert arguments_of(*command_line, "--seed", "1")[0]["main_metric"] == "accuracy"
+    assert arguments_of(*command_line, "--seed", "1", "--main_metric", "weighted_f1")[0]["main_metric"] == "weighted_f1"
+    config.write_text("offline: True\nmax_position_embeddings: 512\nmain_metric: overall_accuracy\n")
+    args, origins = arguments_of(*command_line, "--seed", "1")
+    assert (args["main_metric"], origins["main_metric"]) == ("macro_f1", str(file))
+    file, command_line = file_of_a_task(tmp_path, main_metric="edrm")
+    with pytest.raises(script_arguments.Refused) as refused:
+        arguments_of(*command_line, "--seed", "1")
+    assert str(refused.value) == (f"`main_metric`: 'edrm' is not a score of cas-cls, in {display.shown_path(str(file))}. "
+                                  "The main score of this task is one of the scores of its test set: macro_f1, weighted_f1, accuracy.")
+    # A task whose name does not say its kind has no score that is known
+    file, command_line = file_of_a_task(tmp_path, task="mine-something")
+    with pytest.raises(script_arguments.Refused) as refused:
+        arguments_of(*command_line, "--seed", "1", "--main_metric", "accuracy")
+    assert str(refused.value) == ("`main_metric`: 'accuracy' is given to mine-something, whose name does not say its kind (pos, ner, cls, mcqa or regr): "
+                                  "the scores of a task are the ones of its kind.")
+    assert arguments_of(*command_line, "--seed", "1")[0]["main_metric"] is None
+
+
+def test_main_score_that_the_files_give_to_a_task(tmp_path, monkeypatch):
+    """What builds the tables reads the main score of a task in the files: `config.yaml`, for the tasks that have its score, then the YAML file of the task."""
+    recipes, config = tmp_path / "recipes", tmp_path / "config.yaml"
+    monkeypatch.setattr(paths, "RECIPES_DIR", str(recipes))
+    monkeypatch.setattr(paths, "CONFIG_FILE", str(config))
+    # Neither file is there: a copy of the tools reads the scores of a directory that has no recipe
+    assert script_arguments.main_metric_in_the_files("cas-cls") is None and script_arguments.main_metric_in_the_files("mine-cls") is None
+    (recipes / "cas" / "yaml").mkdir(parents=True)
+    (recipes / "cas" / "yaml" / "cls.yaml").write_text("task: cas-cls\nmain_metric: macro_f1\n")
+    (recipes / "cas" / "yaml" / "pos.yaml").write_text("task: cas-pos\n")
+    config.write_text("")
+    assert script_arguments.main_metric_in_the_files("cas-cls") == "macro_f1" and script_arguments.main_metric_in_the_files("cas-pos") is None
+    config.write_text("main_metric: accuracy\n")
+    found = {task: script_arguments.main_metric_in_the_files(task) for task in ("cas-cls", "essai-cls", "mine-cls", "cas-pos", "clister-regr", "mine-something")}
+    assert found == {"cas-cls": "accuracy", "essai-cls": "accuracy", "mine-cls": "accuracy", "cas-pos": None, "clister-regr": None, "mine-something": None}
+    config.write_text("main_metric: overall_recall\n")
+    assert script_arguments.main_metric_in_the_files("cas-cls") == "macro_f1" and script_arguments.main_metric_in_the_files("cas-pos") == "overall_recall"
+    # A score that the YAML file of a task gives and that the task does not have
+    (recipes / "cas" / "yaml" / "pos.yaml").write_text("task: cas-pos\nmain_metric: weighted_f1\n")
+    config.write_text("")
+    with pytest.raises(script_arguments.NotAScore, match="`main_metric`: 'weighted_f1' is not a score of cas-pos, in "):
+        script_arguments.main_metric_in_the_files("cas-pos")
+    # What shows the scores of the runs of a command: the score that the command is given, when the task has it, or else the one of the files
+    assert script_arguments.main_metric_shown("cas-cls", "accuracy") == "accuracy" and script_arguments.main_metric_shown("cas-cls", "overall_f1") == "macro_f1"
+    assert script_arguments.main_metric_shown("cas-cls") == "macro_f1" and script_arguments.main_metric_shown("cas-pos") is None
+    assert script_arguments.main_metric_shown("cas-pos", "overall_accuracy") == "overall_accuracy" and script_arguments.main_metric_shown("essai-cls") is None
 
 
 def test_run_of_flaubert_that_scores_one_label_per_word_is_not_a_run_of_before():

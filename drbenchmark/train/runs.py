@@ -58,12 +58,14 @@ def main_scores(metrics):
     return scores
 
 
-def shown_scores(task, metrics):
-    """The scores of the test set that a run shows: the ones that are kept of a task of its kind, or else its scores that are numbers."""
-    kind = registry.kind_of(task or "")
-    if kind is not None:
+def shown_scores(task, metrics, main=None):
+    """The scores of the test set that a run shows: the ones that are kept of a task of its kind, or else its scores that are numbers.
+
+    `main` is the main score that the task is given: it is shown first, before the ones that are kept.
+    """
+    if registry.kind_of(task or "") is not None:
         try:
-            return {score.name: score.of(metrics) for score in kind.scores}
+            return registry.scores_of(task, metrics, main)
         except (KeyError, TypeError):
             pass
     return main_scores(metrics)

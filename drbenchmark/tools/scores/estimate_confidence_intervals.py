@@ -22,8 +22,9 @@ zero. A small `p` says that the test set, with these runs, tells the two models 
 The runs are the ones on the whole sets of the corpus: neither a part of the training set
 (`--train_ratio`), nor a number of examples. The runs of a model were trained in the same way, as
 the ones that `collect-and-average-scores` averages: the tool stops when they were not, unless
-`--ignore` names what they may differ on. The scores are the ones of the table of the benchmark
-for the task, or the ones of `--score`.
+`--ignore` names what they may differ on. The scores are the main scores of the task, the ones of
+the table of the benchmark or the one that a file gives to the task (`main_metric`, in its YAML
+file or in `config.yaml`), or the ones of `--score`.
 """
 
 import argparse
@@ -38,7 +39,7 @@ from ...metrics import registry, similarity, stored
 from ...model.store import model_of_short_name, short_name
 from ...task.registry import TASKS
 from ...train.runs import on_the_whole_corpus, read_runs
-from .collect_and_average_scores import configuration, differences, name_of_model, name_of_the_runs, names_on_the_hub, report
+from .collect_and_average_scores import configuration, differences, main_metrics, name_of_model, name_of_the_runs, names_on_the_hub, report
 
 # The label of a word that is in no entity: the one of every word of a sentence that has no prediction
 OUTSIDE = "O"
@@ -62,7 +63,8 @@ def arguments(argv=None):
                              "each of the other ones. A decoder is named with what its runs did, as in the tables: \"name [zero_shot]\" "
                              "(default: every model that has runs of the task, without a comparison).")
     parser.add_argument("--score", type=str, nargs='+', required=False, default=None, metavar="NAME",
-                        help="Scores of the task that are given (default: the ones of the table of the benchmark for the task).")
+                        help="Scores of the task that are given (default: the main scores of the task, the ones of the table of the benchmark "
+                             "or the one that a file gives to it).")
     parser.add_argument("--samples", type=int, required=False, default=SAMPLES,
                         help=f"Number of times the examples of the test set are drawn again (default: {SAMPLES}).")
     parser.add_argument("--confidence", type=float, required=False, default=CONFIDENCE,
@@ -196,10 +198,14 @@ def score_of_a_draw(task, score, references, predictions):
     computes it: `metrics.stored`.
     """
     kind = registry.kind_of(task)
-    if kind is registry.TOKEN_CLASSIFICATION and score in ("overall_f1", "overall_accuracy"):
+    if kind is registry.TOKEN_CLASSIFICATION and score in ("overall_f1", "overall_accuracy", "overall_precision", "overall_recall"):
         counts = counts_of_sentences(references, [[OUTSIDE] * len(reference) if prediction is None else prediction for reference, prediction in zip(references, predictions)])
         if score == "overall_f1":
             return lambda indices: f1_of(*(int(count) for count in counts[indices, :3].sum(axis=0)))
+        if score in ("overall_precision", "overall_recall"):
+            # The entities that are found, among the ones that are predicted or among the ones that are expected: 0 when there is none
+            among = 1 if score == "overall_precision" else 2
+            return lambda indices: float(counts[indices, 0].sum() / counts[indices, among].sum()) if counts[indices, among].sum() else 0.0
         return lambda indices: float(counts[indices, 3].sum() / counts[indices, 4].sum()) if counts[indices, 4].sum() else 0.0
     if kind is registry.MULTIPLE_CHOICE:
         # What its task gives to each question alone: the scores of several questions are their averages
@@ -215,7 +221,7 @@ def score_of_a_draw(task, score, references, predictions):
         # The examples of a draw are named by their places in it: an example that is drawn twice is two examples
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            return float(stored.scores(task, range(len(indices)), [references[index] for index in indices], [predictions[index] for index in indices])[score])
+            return float(stored.every_score(task, range(len(indices)), [references[index] for index in indices], [predictions[index] for index in indices])[score])
     return computed_again
 
 
@@ -237,7 +243,7 @@ class Model:
                 raise IntervalError(f"The runs of {shown(name)} did not predict the same examples: {self.runs[0].path} and {run.path}. They are not runs on one test set.")
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore")
-                computed = stored.scores(task, identifiers, references, predictions)
+                computed = stored.every_score(task, identifiers, references, predictions)
             everything = np.arange(len(references))
             for score in scores:
                 function = score_of_a_draw(task, score, references, predictions)
@@ -358,9 +364,8 @@ def main(argv=None):
     try:
         if args.task not in TASKS:
             raise IntervalError(f"{args.task} is not a task of the benchmark. Its tasks are: {', '.join(sorted(TASKS))}")
-        kind = registry.kind_of(args.task)
-        kept = [score.name for score in kind.scores]
-        scores = list(dict.fromkeys(args.score)) if args.score else [name for name in kept if name in kind.table]
+        kept = list(registry.may_be_main(args.task))
+        scores = list(dict.fromkeys(args.score)) if args.score else list(registry.main_scores_of(args.task, main_metrics([args.task]).get(args.task)))
         unknown = [score for score in scores if score not in kept]
         if unknown:
             raise IntervalError(f"{', '.join(unknown)}: not a score of {args.task}. Its scores are: {', '.join(kept)}")

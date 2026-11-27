@@ -135,9 +135,19 @@ def test_star_is_on_the_model_that_the_trainer_keeps():
 def test_scores_that_are_shown_are_the_ones_of_the_kind_of_the_task():
     scores = {"hamming_score": 0.3227, "exact_match": 0.1399, "accuracy": 0.1399, "f1": 0.1, "precision": 0.2, "recall": 0.1399}
     epochs, written = epochs_of(shown=registry.MULTIPLE_CHOICE.validation)
-    epochs.on_evaluate(arguments(), state_of(), None, metrics=evaluation(1, 2.5, **scores))
+    epochs.on_evaluate(arguments(chosen_by="hamming_score"), state_of(), None, metrics=evaluation(1, 2.5, **scores))
     assert registry.MULTIPLE_CHOICE.validation == ("hamming_score", "exact_match")
     assert written == ["", "                    validation set", " epoch  train loss    loss  hamming score  exact match", "     1           -  2.5000         0.3227       0.1399  *"]
+    # The score that chooses the model of a run is shown with them when the run is given another one: after them, also under the name that the Trainer logs
+    for chosen_by in ("accuracy", "eval_accuracy"):
+        epochs, written = epochs_of(shown=registry.MULTIPLE_CHOICE.validation)
+        epochs.on_evaluate(arguments(chosen_by=chosen_by), state_of(), None, metrics=evaluation(1, 2.5, **scores))
+        assert written[2:] == [" epoch  train loss    loss  hamming score  exact match  accuracy", "     1           -  2.5000         0.3227       0.1399    0.1399  *"]
+    # The loss has its column already. A score that the training does not compute has none, and a run that keeps its last model chooses on nothing
+    for chosen_by, starred in (("loss", True), ("eval_loss", True), ("edrm", False), (None, False)):
+        epochs, written = epochs_of(shown=registry.MULTIPLE_CHOICE.validation)
+        epochs.on_evaluate(arguments(chosen_by=chosen_by, greater_is_better=False), state_of(), None, metrics=evaluation(1, 2.5, **scores))
+        assert written[2] == " epoch  train loss    loss  hamming score  exact match" and written[3].endswith("  *") is starred, chosen_by
     # Every score of a kind that names none, in the order that the training computes them in
     assert registry.CLASSIFICATION.validation == registry.TOKEN_CLASSIFICATION.validation == registry.SIMILARITY.validation == ()
     epochs, written = epochs_of()

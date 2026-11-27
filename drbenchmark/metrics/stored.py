@@ -76,3 +76,8 @@ def metrics(task, identifiers, references, predictions):
 def scores(task, identifiers, references, predictions):
     """The scores that are kept of a run of a task, from what it wrote of its predictions: {name: score}."""
     return registry.scores_of(task, metrics(task, identifiers, references, predictions))
+
+
+def every_score(task, identifiers, references, predictions):
+    """Every score of a run of a task that may be the main one of the task, from what it wrote of its predictions: {name: score}."""
+    return registry.every_score_of(task, metrics(task, identifiers, references, predictions))

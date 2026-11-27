@@ -21,9 +21,13 @@ from .. import paths
 # used, what is kept of it and what it is computed on do not change what it computes: a run has the
 # same name wherever the repository is, with or without the network, on every machine. The model is
 # named by `model`: see `model.store.resolve`. The prompt of a decoder is named by what it has, `prompt_digest`, and neither
-# by its name nor by its file: see `model.decoders.prompts`.
+# by its name nor by its file: see `model.decoders.prompts`. The main score of a task, `main_metric`, is the one that is
+# shown first among the scores that a run computes: it changes none of them. And the score that a run is given to choose its
+# model, `selection_metric`, is in its name by what the run says of the epoch that it keeps, `kept_epoch`: the run that is
+# given the score of its task is the run of the task.
 NOT_IN_RUN_NAME = (
-    "config", "model_name", "hub_model_name", "output_dir", "run_dir", "data_dir", "offline", "keep_model", "devices", "strategy", "prompt", "prompt_file")
+    "config", "model_name", "hub_model_name", "output_dir", "run_dir", "data_dir", "offline", "keep_model", "devices", "strategy", "prompt", "prompt_file",
+    "main_metric", "selection_metric")
 
 # The arguments that had another name: {name: earlier name}. `train_ratio`, the proportion of the training set that a
 # run uses, was `fewshot`. A run is still named with the earlier name: the runs that were computed before the argument

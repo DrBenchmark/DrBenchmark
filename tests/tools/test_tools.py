@@ -898,6 +898,145 @@ def test_runs_in_half_precision_are_not_averaged_with_the_ones_in_single_precisi
     assert completed.returncode == 0 and sorted(runs.results()["some/model"]["morfitt|cls|1.0"]["macro_f1"]) == [0.5, 0.6, 0.7]
 
 
+def run_with_scores(runs, name, task, metrics, **hyperparameters):
+    """Write the results of a run with the scores that a run of today computes on its test set."""
+    directory = runs.repository / "runs" / task
+    directory.mkdir(parents=True, exist_ok=True)
+    written = {"task": task, "model": "some/model", "model_name": "models/pretrained/some/model", "train_ratio": 1.0, "epochs": 10, "seed_draws": "order and dropout"}
+    (directory / f"{name}.json").write_text(json.dumps({"hyperparameters": {**written, **hyperparameters}, "metrics": metrics}))
+
+
+def classification_scores(accuracy, macro, weighted):
+    return {"0": {"f1-score": 0.5}, "accuracy": accuracy, "macro avg": {"f1-score": macro}, "weighted avg": {"f1-score": weighted}}
+
+
+def tagging_scores(f1, accuracy, precision, recall):
+    return {"DISO": {"f1": 0.5}, "overall_f1": f1, "overall_accuracy": accuracy, "overall_precision": precision, "overall_recall": recall}
+
+
+def test_main_score_that_a_file_gives_to_a_task_is_collected(runs):
+    """`main_metric`, in `config.yaml` or in the YAML file of a task: the tool collects it with the scores that are kept of the runs of the task, and the table shows it."""
+    run_with_scores(runs, "first", "cas-cls", classification_scores(0.9, 0.6, 0.7), seed=0)
+    run_with_scores(runs, "labels", "morfitt-cls", classification_scores(0.4, 0.3, 0.2), seed=0)
+    run_with_scores(runs, "words", "cas-pos", tagging_scores(0.5, 0.75, 0.25, 0.125), seed=0)
+    run_with_scores(runs, "questions", "frenchmedmcqa-mcqa", {"hamming_score": 0.5, "exact_match": 0.25}, seed=0)
+
+    def table():
+        completed = run_tool("build-excel-table-of-scores", runs.repository, "--nb-run", "1", "--csv", cwd=runs.elsewhere)
+        assert completed.returncode == 0, completed.stderr[-3000:]
+        return [line for line in completed.stdout.splitlines() if line and not line.endswith(",")]
+
+    # Without it: the scores that are kept of each kind of task, and the ones of the table of the benchmark
+    completed = runs.collect_and_average_scores()
+    assert completed.returncode == 0 and "Main scores" not in completed.stdout, completed.stderr[-3000:]
+    of_the_benchmark = runs.results()["some/model"]
+    assert {task: list(scores) for task, scores in of_the_benchmark.items()} == {
+        "cas|cls|1.0": ["macro_f1", "weighted_f1"], "morfitt|cls|1.0": ["macro_f1", "weighted_f1"], "cas|pos|1.0": ["overall_f1", "overall_accuracy"],
+        "frenchmedmcqa|mcqa|1.0": ["hamming_score", "exact_match"]}
+    assert table()[1:] == ["CAS,POS,F1,50.0", "MorFITT,Multi-Label CLS,wF1,20.0", "FrenchMedMCQA,MCQA,Hammings,50.0", "FrenchMedMCQA,MCQA,EMR,25.0", "CAS,CLS,wF1,70.0"]
+
+    # `config.yaml` gives it to every task that has this score: the classifications, whatever the number of their labels
+    (runs.repository / "config.yaml").write_text("offline: True\nmain_metric: accuracy\n")
+    completed = runs.collect_and_average_scores()
+    assert completed.returncode == 0, completed.stderr[-3000:]
+    assert "Main scores that the files give: accuracy for cas-cls, accuracy for morfitt-cls.\n" in completed.stdout
+    collected = runs.results()["some/model"]
+    assert collected["cas|cls|1.0"] == {"accuracy": [0.9], "macro_f1": [0.6], "weighted_f1": [0.7]} and list(collected["cas|cls|1.0"]) == ["accuracy", "macro_f1", "weighted_f1"]
+    assert collected["morfitt|cls|1.0"]["accuracy"] == [0.4] and collected["cas|pos|1.0"] == of_the_benchmark["cas|pos|1.0"]
+    assert read_json(runs.reports / "overall_averaged_metrics.json")["some/model"]["cas|cls|1.0"]["accuracy"] == pytest.approx(0.9)
+    assert table()[1:] == ["CAS,POS,F1,50.0", "MorFITT,Multi-Label CLS,Acc,40.0", "FrenchMedMCQA,MCQA,Hammings,50.0", "FrenchMedMCQA,MCQA,EMR,25.0", "CAS,CLS,Acc,90.0"]
+
+    # The YAML file of a task gives the one of this task, and a task that has two scores in the table then has one
+    for recipe, file, score in (("cas", "pos.yaml", "overall_recall"), ("frenchmedmcqa", "mcqa.yaml", "exact_match"), ("cas", "cls.yaml", "macro_f1")):
+        (runs.repository / "recipes" / recipe / "yaml").mkdir(parents=True, exist_ok=True)
+        (runs.repository / "recipes" / recipe / "yaml" / file).write_text(f"main_metric: {score}\n")
+    completed = runs.collect_and_average_scores()
+    assert completed.returncode == 0, completed.stderr[-3000:]
+    assert ("Main scores that the files give: accuracy for cas-cls, overall_recall for cas-pos, exact_match for frenchmedmcqa-mcqa, accuracy for morfitt-cls.\n"
+            in completed.stdout)
+    collected = runs.results()["some/model"]
+    assert collected["cas|pos|1.0"] == {"overall_recall": [0.125], "overall_f1": [0.5], "overall_accuracy": [0.75]}
+    assert collected["frenchmedmcqa|mcqa|1.0"] == {"exact_match": [0.25], "hamming_score": [0.5]} and list(collected["frenchmedmcqa|mcqa|1.0"]) == ["exact_match", "hamming_score"]
+    assert table()[1:] == ["CAS,POS,R,12.5", "MorFITT,Multi-Label CLS,Acc,40.0", "FrenchMedMCQA,MCQA,EMR,25.0", "CAS,CLS,Acc,90.0"]
+    # Without `config.yaml`, the YAML file of the classification gives its own
+    (runs.repository / "config.yaml").unlink()
+    assert runs.collect_and_average_scores().returncode == 0
+    assert list(runs.results()["some/model"]["cas|cls|1.0"]) == ["macro_f1", "weighted_f1"] and list(runs.results()["some/model"]["morfitt|cls|1.0"]) == ["macro_f1", "weighted_f1"]
+    assert table()[1:] == ["CAS,POS,R,12.5", "MorFITT,Multi-Label CLS,wF1,20.0", "FrenchMedMCQA,MCQA,EMR,25.0", "CAS,CLS,mF1,60.0"]
+
+    # A run whose results do not have the main score of its task: a run of the first scripts, for instance
+    (runs.repository / "config.yaml").write_text("main_metric: accuracy\n")
+    runs.write_run("of_the_first_scripts", task="essai-cls", seed=0)
+    completed = runs.collect_and_average_scores()
+    assert completed.returncode == 1 and completed.stdout.endswith("Reading run results...\n")
+    assert completed.stderr.splitlines()[-1] == ("runs/essai-cls/of_the_first_scripts.json: the results of this run do not have `accuracy`, the main score that a file gives to "
+                                                 "essai-cls (`main_metric`, in the YAML file of the task or in config.yaml).")
+    (runs.repository / "runs" / "essai-cls" / "of_the_first_scripts.json").unlink()
+    # A score that the YAML file of a task gives and that the task does not have
+    (runs.repository / "recipes" / "cas" / "yaml" / "pos.yaml").write_text("main_metric: weighted_f1\n")
+    completed = runs.collect_and_average_scores()
+    assert completed.returncode == 1 and "Traceback" not in completed.stderr
+    assert completed.stderr.splitlines()[-1] == (f"`main_metric`: 'weighted_f1' is not a score of cas-pos, in {runs.repository / 'recipes' / 'cas' / 'yaml' / 'pos.yaml'}. "
+                                                 "The main score of this task is one of the scores of its test set: overall_f1, overall_accuracy, overall_precision, overall_recall.")
+
+
+def test_runs_that_were_given_their_scores_are_averaged_by_the_epoch_that_they_keep(runs):
+    """The main score of a task changes nothing to a run, and the score that a run is given for its model is compared by the epoch that the run keeps."""
+    kept = {"kept_epoch": "highest weighted_f1"}
+    run_with_scores(runs, "of_the_task", "cas-cls", classification_scores(0.9, 0.6, 0.7), seed=0, **kept)
+    # A run that was given the score of its task, and a main score: the run of the task
+    run_with_scores(runs, "given", "cas-cls", classification_scores(0.8, 0.5, 0.6), seed=1, selection_metric="weighted_f1", main_metric="accuracy", **kept)
+    completed = runs.collect_and_average_scores()
+    assert completed.returncode == 0, completed.stderr[-3000:]
+    assert sorted(runs.results()["some/model"]["cas|cls|1.0"]["weighted_f1"]) == [0.6, 0.7] and "Main scores" not in completed.stdout
+    # A run that chose its model on another score keeps another epoch: it is not averaged with them
+    run_with_scores(runs, "on_the_accuracy", "cas-cls", classification_scores(0.7, 0.4, 0.5), seed=2, selection_metric="accuracy", kept_epoch="highest accuracy")
+    completed = runs.collect_and_average_scores()
+    assert completed.returncode == 1 and "    kept_epoch (" in completed.stderr and "selection_metric" not in completed.stderr and "main_metric" not in completed.stderr
+    assert "        highest accuracy: 1 run(s)\n            runs/cas-cls/on_the_accuracy.json\n" in completed.stderr
+
+
+def test_table_of_the_benchmark_says_the_main_score_that_was_not_collected(runs):
+    """The scores were collected before a file gave its main score to a task: the row of the task is empty, and the tool says which tool collects it."""
+    from drbenchmark.tools.scores import build_excel_table_of_scores as table
+
+    run_with_scores(runs, "first", "cas-cls", classification_scores(0.9, 0.6, 0.7), seed=0)
+    run_with_scores(runs, "words", "cas-pos", tagging_scores(0.5, 0.75, 0.25, 0.125), seed=0)
+    assert runs.collect_and_average_scores().returncode == 0
+    (runs.repository / "config.yaml").write_text("main_metric: accuracy\n")
+    completed = run_tool("build-excel-table-of-scores", runs.repository, "--nb-run", "1", "--csv", cwd=runs.elsewhere)
+    assert completed.returncode == 0, completed.stderr[-3000:]
+    lines = completed.stdout.splitlines()
+    assert "CAS,POS,F1,50.0" in lines and "CAS,CLS,Acc," in lines and not [line for line in lines if line.startswith("CAS,CLS,wF1")]
+    said = [line for line in completed.stderr.splitlines() if " has no " in line]
+    assert said == [f"WARNING:root:{runs.reports / 'results.json'} has no accuracy for cas-cls, the main score that a file gives to this task: "
+                    "`python -m drbenchmark.tools.cli collect-and-average-scores` collects it."]
+    # Once they are collected again, nothing is said
+    assert runs.collect_and_average_scores().returncode == 0
+    completed = run_tool("build-excel-table-of-scores", runs.repository, "--nb-run", "1", "--csv", cwd=runs.elsewhere)
+    assert "CAS,CLS,Acc,90.0" in completed.stdout.splitlines() and " has no " not in completed.stderr
+    # A task that has no score at all lacks nothing, and neither does one whose main score is among the scores of one of its models
+    results = {"a/model": {"cas|cls|1.0": {"macro_f1": [0.5]}, "morfitt|cls|1.0": {"accuracy": [0.5], "macro_f1": [0.5]}},
+               "another/model": {"cas|cls|0.5": {"weighted_f1": [0.5]}, "morfitt|cls|1.0": {"macro_f1": [0.4]}}}
+    assert table.not_collected(results, {"cas-cls": "accuracy", "morfitt-cls": "accuracy", "essai-cls": "accuracy", "cas-pos": "overall_recall"}) == ["cas-cls"]
+    assert table.not_collected(results, {}) == [] and table.not_collected({}, {"cas-cls": "accuracy"}) == []
+
+
+def test_rows_of_the_table_of_the_benchmark_have_the_main_score_of_their_task():
+    """The rows of the table are the ones of the benchmark, but for the tasks that a file gives a main score: one row, for this score."""
+    from drbenchmark.tools.scores import build_excel_table_of_scores as table
+
+    assert table.rows_of_the_table({}) == table.order
+    rows = table.rows_of_the_table({"cas-cls": "macro_f1", "morfitt-cls": "accuracy", "clister-regr": "spearman_correlation_coef", "quaero-ner_emea": "overall_f1",
+                                    "mine-cls": "accuracy", "deft2019-ner": "overall_recall"})
+    assert len(rows) == len(table.order) - 1 and [row for row in rows if row not in table.order] == [("morfitt", "mcls", "accuracy"), ("cas", "cls", "macro_f1")]
+    assert [row for row in table.order if row not in rows] == [("morfitt", "mcls", "weighted_f1"), ("clister", "regr", "edrm"), ("cas", "cls", "weighted_f1")]
+    # In their places, and every score has a name
+    assert [row[:2] for row in rows if row[:2] != ("clister", "regr")] == [row[:2] for row in table.order if row[:2] != ("clister", "regr")]
+    assert rows[rows.index(("clister", "regr", "spearman_correlation_coef")) + 1] == ("deft2020", "regr", "edrm")
+    assert all(score in table.metric2pretty for _, _, score in rows)
+
+
 BEFORE_THE_SEED_DREW_THE_TRAINING = (
     " trained before the seed of a run drew the order of its examples and what its training drops: these runs all have the order and the dropout of one seed, "
     "and the standard deviation of their scores is the one of the weights that are added to their model alone. "

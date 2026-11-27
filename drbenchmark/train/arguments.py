@@ -18,6 +18,7 @@ from ..metrics import registry as scores_registry
 from ..model import encoders, methods
 from ..model.decoders import prompts
 from ..model.store import DECODER, TRUSTED_CODE, ModelsFileError, architecture_in_the_file, resolve
+from ..task.registry import TASKS, config_of
 from .run import ALREADY_COMPUTED, EARLIER_NAMES, ORDER_AND_DROPOUT, get_run_path, report_status
 from .runs import shown_scores
 
@@ -231,6 +232,13 @@ def add_arguments(parser, but=()):
     add("--prompt", type=str, required=False,
         help="For a decoder, the prompt of the run: its name in the file of the prompts of the task, recipes/<recipe>/prompts/<task>.yaml "
              "(default: the first prompt of this file), or the path of another file of prompts, whose first prompt is taken.")
+    add("--selection_metric", type=str, required=False,
+        help="The score of the validation set that chooses the model of a run that fine-tunes an encoder: the one of the epoch whose score is the best. "
+             "One of the scores that the training of the task computes on this set, or loss (default: the score of the task). A run that chooses its "
+             "model on another score than the one of its task is another run. A decoder that is trained chooses on its loss.")
+    add("--main_metric", type=str, required=False,
+        help="The main score of the task, among the scores of its test set: the run shows it first. Written in the YAML file of the task or in "
+             "config.yaml, it is also the score of the task in the tables (default: the score of the table of the benchmark for the kind of the task).")
     add("--offline", type=str2bool, required=False, metavar="{true,false}",
         help="Do not use the network: the corpus and the model have to be saved already")
     add("--max_train_samples", type=int, required=False,
@@ -308,6 +316,127 @@ def read_or_stop():
         return parse_args()
     except Refused as error:
         sys.exit(str(error))
+
+
+class NotAScore(ValueError):
+    """A score that a task, or a run, is given and does not have: the message says which ones it has."""
+
+
+def what_gives(name, of_the_command_line, of_every_task, of_the_task):
+    """What gives a value to an argument of a run, from the last word to the first one: [(value, where it is given, whether it is given to this task alone)].
+
+    The command line of the run, then `config.yaml`, then the YAML file of its task: the three
+    dictionaries of their values. The command line and the YAML file of a task are about this task:
+    what they give has to be a value of it. `config.yaml` gives its values to every task, and the
+    tasks that cannot use one leave it.
+    """
+    file_of_the_task = os.path.abspath(of_the_command_line["config"]) if of_the_command_line.get("config") else None
+    places = ((of_the_command_line, COMMAND_LINE, True), (of_every_task, paths.CONFIG_FILE, False), (of_the_task, file_of_the_task, True))
+    return [(values[name], where, of_this_task) for values, where, of_this_task in places if values.get(name) is not None]
+
+
+def said_in(where):
+    """Where a value is given, in a sentence: nothing for the command line, whose option the sentence names."""
+    return "" if where == COMMAND_LINE else f", in {display.shown_path(where) if where else 'the YAML file of the task'}"
+
+
+def main_metric_among(task, values):
+    """The main score of a task, among the ones that it is given, and where it is given: (None, None) when it is given none that it has.
+
+    `values` are the ones of `what_gives`. The score is one of the scores of the test set that may be the
+    main one of the task: `metrics.registry.may_be_main`. `NotAScore` for another one, unless
+    `config.yaml` gives it: the file gives it to the tasks that have it.
+    """
+    names = scores_registry.may_be_main(task or "")
+    for value, where, of_this_task in values:
+        if not isinstance(value, str):
+            raise NotAScore(f"`main_metric` must be the name of a score, got {value!r}{said_in(where)}.")
+        if names is not None and value in names:
+            return value, where
+        if of_this_task:
+            if names is None:
+                raise NotAScore(f"`main_metric`: {value!r} is given to {task}{said_in(where)}, whose name does not say its kind (pos, ner, cls, mcqa or regr): "
+                                "the scores of a task are the ones of its kind.")
+            raise NotAScore(f"`main_metric`: {value!r} is not a score of {task}{said_in(where)}. The main score of this task is one of the scores of "
+                            f"its test set: {', '.join(names)}.")
+    return None, None
+
+
+def selection_metric_among(args, values):
+    """The score of the validation set that chooses the model of a run, among the ones that it is given, and where it is given: (None, None) when it is given none that it computes.
+
+    `args` are the arguments of the run, with its task, its architecture and its method, and
+    `values` the ones of `what_gives`. A run that fine-tunes an encoder chooses on one of the scores
+    that its training computes on the validation set, `metrics.registry.selections_of`, or on any
+    score that is given to its task alone when the name of this task does not say its kind: what its
+    training computes is then not known, and it leaves what `config.yaml` gives to every task. A
+    decoder that is trained computes its loss alone, and a run that trains nothing chooses nothing:
+    what a file gives is for the runs that fine-tune an encoder, and they leave it. `NotAScore` for
+    what the command line of a run gives and the run cannot use, and for a score of the YAML file of
+    a task that the trainings of this task do not compute.
+
+    A score is named as a run shows it, `accuracy`: the name that the library logs it under,
+    `eval_accuracy`, is read as this one.
+    """
+    task, of_a_decoder = args['task'] or "", args['architecture'] == DECODER
+    names = (scores_registry.LOSS,) if of_a_decoder else scores_registry.selections_of(task)
+    for value, where, of_this_task in values:
+        typed = where == COMMAND_LINE
+        if not isinstance(value, str):
+            raise NotAScore(f"`selection_metric` must be the name of a score, got {value!r}{said_in(where)}.")
+        value = value.removeprefix("eval_")
+        if args['method'] in methods.WITHOUT_TRAINING:
+            if typed:
+                raise NotAScore(f"`--selection_metric {value}`: a `{args['method']}` run trains nothing, and has no model to choose among the ones of its epochs.")
+            continue
+        if names is None:
+            # The name of the task does not say its kind: the score that is given to this task alone is taken as it is
+            if of_this_task:
+                return value, where
+            continue
+        if value in names:
+            return value, where
+        if typed and of_a_decoder:
+            raise NotAScore(f"`--selection_metric {value}`: a decoder that is trained computes the loss of its validation set alone, and keeps the model "
+                            f"of the epoch whose loss is the lowest (`{scores_registry.LOSS}`).")
+        if not of_a_decoder and of_this_task:
+            raise NotAScore(f"`selection_metric`: {value!r} is not a score that the training of {task} computes on its validation set{said_in(where)}. "
+                            f"The model of a run is chosen on one of them: {', '.join(names)}.")
+    return None, None
+
+
+def main_metric_in_the_files(task):
+    """The main score that the files give to a task, for what builds the tables: the one of `config.yaml` when the task has it, or else the one of its YAML file.
+
+    None when no file gives one: the main scores of the task are then the ones of its kind.
+    `NotAScore` for a score that the YAML file of the task gives and that the task does not have.
+    A task that is not one of the benchmark has no YAML file that is known here: `config.yaml` alone
+    is read for it.
+    """
+    import yaml
+
+    def values_of(file):
+        try:
+            with open(file, encoding="utf-8") as f:
+                return yaml.safe_load(f) or {}
+        except FileNotFoundError:
+            return {}
+
+    of_the_task = config_of(task) if task in TASKS else None
+    return main_metric_among(task, what_gives('main_metric', {"config": of_the_task}, values_of(paths.CONFIG_FILE), values_of(of_the_task) if of_the_task else {}))[0]
+
+
+def main_metric_shown(task, typed=None):
+    """The main score of a task for what shows the scores of its runs: the one that a command line gives, when the task has it, or else the one of the files.
+
+    None when nothing gives one that the task has: what is shown is not what refuses a score.
+    """
+    if typed is not None and typed in (scores_registry.may_be_main(task or "") or ()):
+        return typed
+    try:
+        return main_metric_in_the_files(task)
+    except NotAScore:
+        return None
 
 
 def read_arguments(argv=None, origins=None):
@@ -579,15 +708,39 @@ def read_arguments(argv=None, origins=None):
         for name in ('prompt', 'prompt_file', 'prompt_digest'):
             decided(name, None)
 
+    # The two scores that a run may be given: the main score of its task, and the score that chooses its model
+    try:
+        main, where = main_metric_among(args['task'], what_gives('main_metric', args_cli, args_global, args_local))
+        decided('main_metric', None)
+        if main is not None:
+            args['main_metric'], origins['main_metric'] = main, where
+        chosen, where = selection_metric_among(args, what_gives('selection_metric', args_cli, args_global, args_local))
+        decided('selection_metric', None)
+        if chosen is not None:
+            args['selection_metric'], origins['selection_metric'] = chosen, where
+    except NotAScore as error:
+        raise Refused(str(error))
+
     # The epoch whose model a run keeps is the one of the best score of its validation set. A run that fine-tunes an encoder
     # says which one for the tasks whose runs did not always keep this one. A similarity: the epoch of its highest EDRM, the
     # score of the task, after the RMSE chose it, of which the runs kept the epoch of the highest value and do not say it, then
     # the one of the lowest. A classification: the epoch of its highest weighted F1, the score of its table, after the accuracy
     # chose it, and questions that have several right answers: the epoch of their highest Hamming score, after the same
     # accuracy. The runs of before are other runs, under other names. A decoder that is trained keeps the epoch of its lowest
-    # loss, whatever its task
-    said = scores_registry.kept_epoch_of(args['task'] or "") if args['architecture'] != DECODER else None
-    decided('kept_epoch', said, "the score of the validation set that chooses the model of the task")
+    # loss, whatever its task.
+    # A run that is given another score than the one of its task for its model, `selection_metric`, says the epoch that this
+    # score keeps, and is another run too: the name of a run has the score that chooses its model in this way, and no other.
+    # The score of a task of the benchmark is known here, `metrics.registry.CHECKPOINTS`, and the run that is given it is the
+    # run of the task. The script of a task of one's own may name another score than the one of its kind, which is only known
+    # once it is loaded: a run of such a task that is given a score says the epoch that this score keeps, and what trains it
+    # stops when this would be the name of the run of the task for another score, see `trainer.training_arguments`
+    chosen = args['selection_metric']
+    if args['architecture'] == DECODER:
+        decided('kept_epoch', None)
+    elif chosen is None or chosen == scores_registry.checkpoint_of(args['task'] or ""):
+        decided('kept_epoch', scores_registry.kept_epoch_of(args['task'] or ""), "the score of the validation set that chooses the model of the task")
+    else:
+        decided('kept_epoch', scores_registry.kept_epoch_with(chosen), "the score of the validation set that chooses the model of the run")
 
     # The label of a word is the one that the model gives to its first sub-token. FlauBERT is given the words of a sentence
     # one by one, and each sub-token of a word learns the label of the word: a run that fine-tunes it for a task that labels
@@ -637,7 +790,7 @@ def show_computed(args):
     try:
         with open(path, encoding="utf-8") as f:
             results = json.load(f)
-        scores, examples = shown_scores(args["task"], results["metrics"]), len(results["predictions"]["real_labels"])
+        scores, examples = shown_scores(args["task"], results["metrics"], args.get("main_metric")), len(results["predictions"]["real_labels"])
         # The answers of a decoder that could not be read, which its results count
         unread = (results.get("answers") or {}).get("unread")
     except (OSError, ValueError, KeyError, TypeError, AttributeError):

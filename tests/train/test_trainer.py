@@ -19,6 +19,10 @@ def arguments_of(trainer, tmp_path, metric, devices="cpu", half_precision=None, 
     """The arguments that the Trainer of a run is given, for a score that chooses its checkpoint."""
     args = argparse.Namespace(output_dir=str(tmp_path / "models"), batch_size=4, learning_rate=2e-5, gradient_accumulation_steps=1, epochs=more.pop("epochs", 2),
                               weight_decay=0.01, devices=devices, strategy=strategy, half_precision=half_precision, seed=more.pop("seed", 0))
+    for name in ("selection_metric", "task", "kept_epoch"):
+        if name in more:
+            # The score that the run is given to choose its model, its task and what it says of its epoch: the earlier runs had no such arguments
+            setattr(args, name, more.pop(name))
     # The splits of the corpus of the run: it has a validation set, unless a test takes it away
     splits = more.pop("splits", ("train", "validation", "test"))
     run = types.SimpleNamespace(args=args, checkpoints=str(tmp_path / "models" / "run.checkpoints"), dataset=dict.fromkeys(splits))
@@ -88,6 +92,86 @@ def test_best_checkpoint_is_the_one_of_the_best_score(trainer, tmp_path):
     assert arguments_of(trainer, tmp_path, "f1", greater_is_better=True).greater_is_better is True
     assert arguments_of(trainer, tmp_path, "rmse", greater_is_better=True).greater_is_better is True
     assert arguments_of(trainer, tmp_path, "rmse", prediction_loss_only=True).greater_is_better is False
+
+
+def test_score_that_a_run_is_given_chooses_its_checkpoint(trainer, tmp_path):
+    """`--selection_metric`: the score of the run takes the place of the one of its task, and what the task says of its own score is not said of it."""
+    # Without a score of its own, and with none: the score of the task
+    assert arguments_of(trainer, tmp_path, "weighted_f1", selection_metric=None).metric_for_best_model == "weighted_f1"
+    asked = arguments_of(trainer, tmp_path, "weighted_f1", selection_metric="accuracy")
+    assert (asked.metric_for_best_model, asked.greater_is_better, asked.load_best_model_at_end) == ("accuracy", True, True)
+    # The lowest value of the loss and of an error is the best one, whatever the task says of the score that it names
+    for score in ("loss", "rmse"):
+        for of_the_task, more in (("overall_f1", {"greater_is_better": True}), ("edrm", {}), ("weighted_f1", {})):
+            asked = arguments_of(trainer, tmp_path, of_the_task, selection_metric=score, **more)
+            assert (asked.metric_for_best_model, asked.greater_is_better) == (score, False), (score, of_the_task)
+    # What the task says of its score is still said when the run is given none, and what else it gives to the Trainer is kept
+    assert arguments_of(trainer, tmp_path, "rmse", selection_metric=None, greater_is_better=True).greater_is_better is True
+    asked = arguments_of(trainer, tmp_path, "loss", selection_metric="loss", prediction_loss_only=True)
+    assert (asked.metric_for_best_model, asked.greater_is_better, asked.prediction_loss_only) == ("loss", False, True)
+    asked = arguments_of(trainer, tmp_path, "edrm", selection_metric="edrm", greater_is_better=False)
+    assert (asked.metric_for_best_model, asked.greater_is_better) == ("edrm", True)
+    # A corpus without a validation set has nothing to choose on
+    assert arguments_of(trainer, tmp_path, "weighted_f1", selection_metric="accuracy", splits=("train", "test")).metric_for_best_model is None
+
+
+def test_run_that_would_have_the_name_of_the_run_of_its_task_stops(trainer, tmp_path):
+    """The script of a task of one's own may choose on another score than the one of its kind: a run that is given the score of the kind has the name of the run of the task, and stops."""
+    # A classification of one's own whose script names the accuracy: its runs are named as the ones of a classification, which keep the epoch of their highest weighted F1
+    with pytest.raises(SystemExit) as stopped:
+        arguments_of(trainer, tmp_path, "accuracy", selection_metric="weighted_f1", task="mine-cls", kept_epoch="highest weighted_f1")
+    assert str(stopped.value) == (
+        "`selection_metric`: the script of mine-cls chooses its checkpoint on `accuracy`, and a run that is given `weighted_f1` has the name of the run of the task, "
+        "which keeps another epoch: its results would be taken for the ones of that run. Remove this score from the script, and give it to the task in its YAML file, "
+        "`selection_metric: accuracy`: its runs then say which epoch they keep.")
+    # The script of a task of the benchmark that was changed: what reads the arguments of a run took the score of the benchmark for the one of the task
+    with pytest.raises(SystemExit, match="the script of cas-pos chooses its checkpoint on `overall_accuracy`, and a run that is given `overall_f1` has the name"):
+        arguments_of(trainer, tmp_path, "overall_accuracy", selection_metric="overall_f1", task="cas-pos", kept_epoch=None, greater_is_better=True)
+    # A run that says the epoch of its own score is another run than the one of the task, and so is one that is given the score of the script
+    for of_the_script, given, task, kept_epoch in (
+            ("accuracy", "recall", "mine-cls", "highest recall"), ("accuracy", "accuracy", "mine-cls", "highest accuracy"),
+            ("weighted_f1", "weighted_f1", "mine-cls", "highest weighted_f1"), ("weighted_f1", "weighted_f1", "cas-cls", "highest weighted_f1"),
+            ("overall_accuracy", "overall_f1", "mine-ner", "highest overall_f1"), ("overall_f1", "overall_f1", "cas-pos", None),
+            ("overall_accuracy", "overall_f1", "quaero-ner_emea", "highest overall_f1"), ("my_score", "loss", "mine-something", "lowest loss")):
+        assert arguments_of(trainer, tmp_path, of_the_script, selection_metric=given, task=task, kept_epoch=kept_epoch).metric_for_best_model == given
+    # The weighted F1 of a task of one's own that has several labels, under the name of the one of one class: the same score, which its training does not
+    # compute under this name. The run is not stopped for its name: its training says what it computes
+    assert arguments_of(trainer, tmp_path, "f1_weighted", selection_metric="weighted_f1", task="mine-cls", kept_epoch="highest weighted_f1").metric_for_best_model == "weighted_f1"
+    # A run that was given no task, as the ones of the tests of before, is stopped by nothing
+    assert arguments_of(trainer, tmp_path, "accuracy", selection_metric="recall").metric_for_best_model == "recall"
+
+
+def test_score_that_a_training_does_not_compute_stops_the_run_with_the_ones_that_it_computes(trainer):
+    """The library fails on the name of a score that it does not find in the first evaluation: the run stops, and says the scores that its training computes."""
+    evaluation = {"eval_loss": 0.7, "eval_f1_macro": 0.5, "eval_f1_weighted": 0.6, "eval_runtime": 0.2, "eval_samples_per_second": 30.0, "eval_steps_per_second": 5.0, "epoch": 1.0, "step": 3}
+    run = types.SimpleNamespace(args=argparse.Namespace(task="mine-cls"))
+
+    def of_a_run(chosen, history=({"loss": 1.2, "epoch": 1.0, "step": 3}, evaluation)):
+        return types.SimpleNamespace(args=types.SimpleNamespace(metric_for_best_model=chosen), state=types.SimpleNamespace(log_history=list(history)))
+
+    said = ("`weighted_f1` is not a score that the training of mine-cls computes on its validation set: it computes f1_macro, f1_weighted, loss. "
+            "The model of a run is chosen on one of them.")
+    # As the earlier versions of the library say it, then as the recent ones do
+    for error in (KeyError("eval_weighted_f1"), KeyError("The `metric_for_best_model` training argument is set to 'eval_weighted_f1', which is not found in the evaluation metrics.")):
+        with pytest.raises(SystemExit) as stopped:
+            trainer.stop_if_not_computed(run, of_a_run("weighted_f1"), error)
+        assert str(stopped.value) == said
+    with pytest.raises(SystemExit) as stopped:
+        trainer.stop_if_not_computed(run, of_a_run("eval_weighted_f1"), KeyError("eval_weighted_f1"))
+    assert str(stopped.value) == said.replace("`weighted_f1`", "`eval_weighted_f1`")
+    # Another error of this kind is not about the score of the run, and a run that chooses on nothing has no score to look for
+    assert trainer.stop_if_not_computed(run, of_a_run("weighted_f1"), KeyError("something_else")) is None
+    assert trainer.stop_if_not_computed(run, of_a_run("f1"), KeyError("eval_f1_weighted")) is None
+    assert trainer.stop_if_not_computed(run, of_a_run(None), KeyError("eval_weighted_f1")) is None
+    # The scores are the ones of the last evaluation of the training
+    earlier = {**evaluation, "eval_roc": 0.5, "epoch": 0.5}
+    with pytest.raises(SystemExit, match="computes on its validation set: it computes f1_macro, f1_weighted, loss. The model"):
+        trainer.stop_if_not_computed(run, of_a_run("weighted_f1", history=(earlier, evaluation)), KeyError("eval_weighted_f1"))
+    with pytest.raises(SystemExit, match="computes on its validation set: it computes f1_macro, f1_weighted, roc, loss. The model"):
+        trainer.stop_if_not_computed(run, of_a_run("weighted_f1", history=(evaluation, earlier)), KeyError("eval_weighted_f1"))
+    # A training that failed before it evaluated anything computes nothing that is known
+    with pytest.raises(SystemExit, match="computes on its validation set: it computes loss. The model"):
+        trainer.stop_if_not_computed(run, of_a_run("weighted_f1", history=()), KeyError("eval_weighted_f1"))
 
 
 def test_half_precision_is_asked_of_the_trainer_on_a_gpu(trainer, tmp_path, monkeypatch):

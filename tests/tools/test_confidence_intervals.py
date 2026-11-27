@@ -311,6 +311,65 @@ def test_every_kind_of_task_has_its_intervals(results):
     assert model["score"] == pytest.approx(stored.scores("diamed-cls", None, names, answers)["weighted_f1"]) and model["interval"][0] < model["score"] < model["interval"][1]
 
 
+def test_intervals_of_the_main_score_that_a_file_gives_to_a_task(results):
+    """`main_metric`, in `config.yaml` or in the YAML file of a task: the tool gives the interval of this score, and `--score` those of any score that a task may have as its main one."""
+    drawn = random.Random(7)
+    sentences = sentences_of(60)
+    results.write("first", sentences, with_errors(sentences, 0.3, 1), seed=0)
+    results.write("second", sentences, with_errors(sentences, 0.3, 2), seed=1)
+    classes = [drawn.randrange(3) for _ in range(60)]
+    results.write("classes", classes, [value if drawn.random() > 0.3 else drawn.randrange(3) for value in classes], task="cas-cls")
+
+    assert list(results.found("--task", "quaero-ner_emea", "--samples", "50")["scores"]) == ["overall_f1"]
+    assert list(results.found("--task", "cas-cls", "--samples", "50")["scores"]) == ["weighted_f1"]
+    # `config.yaml` gives it to the tasks that have this score
+    (results.repository / "config.yaml").write_text("main_metric: overall_recall\n")
+    found = results.found("--task", "quaero-ner_emea", "--samples", "50")
+    assert list(found["scores"]) == ["overall_recall"] and list(results.found("--task", "cas-cls", "--samples", "50")["scores"]) == ["weighted_f1"]
+    # The score of the model is the average of the ones of its runs, as its task computes them
+    of_the_runs = [seqeval.scores(sentences, with_errors(sentences, 0.3, seed))["overall_recall"] for seed in (1, 2)]
+    model = found["scores"]["overall_recall"]["models"]["some/model"]
+    assert model["score"] == pytest.approx(sum(of_the_runs) / 2) and model["interval"][0] < model["score"] < model["interval"][1]
+    # The YAML file of the task gives the one of this task
+    (results.repository / "recipes" / "cas" / "yaml" / "cls.yaml").write_text("task: cas-cls\nmain_metric: accuracy\n")
+    found = results.found("--task", "cas-cls", "--samples", "50")
+    assert list(found["scores"]) == ["accuracy"]
+    predicted = json.loads((results.repository / "runs" / "cas-cls" / "classes.json").read_text())["predictions"]["system_predictions"]
+    assert found["scores"]["accuracy"]["models"]["some/model"]["score"] == pytest.approx(sum(one == other for one, other in zip(classes, predicted)) / 60)
+
+    # `--score` names any of them, whatever the files say: what is counted sentence by sentence is the score of the task
+    found = results.found("--task", "quaero-ner_emea", "--samples", "50", "--score", "overall_precision", "overall_recall", "overall_f1", "overall_accuracy")
+    assert list(found["scores"]) == ["overall_precision", "overall_recall", "overall_f1", "overall_accuracy"]
+    for score in found["scores"]:
+        of_the_runs = [seqeval.scores(sentences, with_errors(sentences, 0.3, seed))[score] for seed in (1, 2)]
+        assert found["scores"][score]["models"]["some/model"]["score"] == pytest.approx(sum(of_the_runs) / 2), score
+    assert list(results.found("--task", "cas-cls", "--samples", "50", "--score", "macro_f1", "accuracy")["scores"]) == ["macro_f1", "accuracy"]
+    completed = results.run("--task", "cas-cls", "--score", "overall_f1")
+    assert completed.returncode == 1 and completed.stderr == "overall_f1: not a score of cas-cls. Its scores are: macro_f1, weighted_f1, accuracy\n"
+    # A score that the YAML file of a task gives and that the task does not have
+    (results.repository / "recipes" / "cas" / "yaml" / "cls.yaml").write_text("task: cas-cls\nmain_metric: edrm\n")
+    completed = results.run("--task", "cas-cls")
+    assert completed.returncode == 1 and completed.stderr.startswith("`main_metric`: 'edrm' is not a score of cas-cls, in ") and "Traceback" not in completed.stderr
+
+
+def test_precision_and_recall_of_the_entities_are_the_sums_of_what_each_sentence_counts_for():
+    """The precision and the recall of the entities of a draw, from what each sentence counts for: the ones that `seqeval` computes on the sentences that are drawn."""
+    sentences = sentences_of(40, seed=3)
+    predicted = with_errors(sentences, 0.4, 5)
+    drawn = np.random.default_rng(3)
+    for score in ("overall_precision", "overall_recall"):
+        function = tool.score_of_a_draw("quaero-ner_emea", score, sentences, predicted)
+        for _ in range(5):
+            indices = drawn.integers(0, len(sentences), size=len(sentences))
+            expected = seqeval.scores([sentences[index] for index in indices], [predicted[index] for index in indices])[score]
+            assert function(indices) == pytest.approx(expected), score
+    # No entity is predicted, or none is expected: the score is 0, as the one of a run
+    nothing = [["O", "O"], ["O"]]
+    everything = np.arange(2)
+    assert tool.score_of_a_draw("quaero-ner_emea", "overall_precision", [["B-DISO", "O"], ["O"]], nothing)(everything) == 0.0
+    assert tool.score_of_a_draw("quaero-ner_emea", "overall_recall", nothing, [["B-DISO", "O"], ["O"]])(everything) == 0.0
+
+
 def test_runs_that_are_tries_or_parts_of_the_training_set_are_left_out(results):
     """The runs on the whole sets of the corpus are the ones of the tables: a part of the training set, or a number of examples, is another thing."""
     references = [["B-DISO", "O"]] * 10
@@ -370,7 +429,7 @@ def test_what_cannot_be_drawn_is_said(results):
     assert refused("--task", "quaero-ner_emea", "--models", "some/decoder") == (
         f"The runs of some/decoder for quaero-ner_emea did several things with it: name one of them. {have}")
     assert refused("--task", "quaero-ner_emea", "--models", "some/model", "some/model") == "some/model is given twice: a model is compared with another one."
-    assert refused("--task", "quaero-ner_emea", "--score", "macro_f1") == "macro_f1: not a score of quaero-ner_emea. Its scores are: overall_f1, overall_accuracy"
+    assert refused("--task", "quaero-ner_emea", "--score", "macro_f1") == "macro_f1: not a score of quaero-ner_emea. Its scores are: overall_f1, overall_accuracy, overall_precision, overall_recall"
     # The two things that a decoder did are two columns of the tables: they are compared as two models
     assert results.found("--task", "quaero-ner_emea", "--models", "some/decoder [zero_shot]", "some/decoder [few_shot 5]", "--samples", "20")["scores"]["overall_f1"]["differences_with"] == "some/decoder [zero_shot]"
 

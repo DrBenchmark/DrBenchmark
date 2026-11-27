@@ -393,6 +393,57 @@ def test_latex_table_has_the_rows_of_the_table_of_the_benchmark(latex):
     assert rows[9].startswith("\\multirow{2}{*}{QUAERO} & ")
 
 
+def test_latex_table_shows_the_main_score_that_a_file_gives_to_a_task(latex):
+    """`main_metric`, in `config.yaml` or in the YAML file of a task: the row of the task has this score, and the caption or the row says which one it is."""
+    scores = {
+        "cas|cls|1.0": {"accuracy": 0.9, "macro_f1": 0.6, "weighted_f1": 0.7}, "essai|cls|1.0": {"accuracy": 0.8, "macro_f1": 0.5, "weighted_f1": 0.65},
+        "cas|pos|1.0": {"overall_recall": 0.125, **tagging(0.5)}, "frenchmedmcqa|mcqa|1.0": question(0.5, 0.25), "clister|regr|1.0": similarity(0.75, 0.5),
+    }
+    latex.write({"second/model": scores})
+    of_the_benchmark = ["\\multirow{2}{*}{CAS} & POS & 50.00 \\\\", " & CLS & 70.00 \\\\", "ESSAI & CLS & 65.00 \\\\", "FrenchMedMCQA & MCQA & 50.00 / 25.00 \\\\",
+                        "CLISTER & STS & 0.75 / 0.50 \\\\"]
+    said = " Scores, out of 100 unless said otherwise: F1 for POS and NER; weighted F1 for CLS; Hamming score / exact match ratio for MCQA; EDRM / Spearman correlation for STS, between 0 and 1.}"
+    assert latex.rows() == (of_the_benchmark, CAPTION + said)
+
+    # `config.yaml` gives it to every classification: the caption says it for all of them
+    (latex.repository / "config.yaml").write_text("main_metric: macro_f1\n")
+    rows, caption = latex.rows()
+    assert rows == [of_the_benchmark[0], " & CLS & 60.00 \\\\", "ESSAI & CLS & 50.00 \\\\", *of_the_benchmark[3:]]
+    assert caption == CAPTION + said.replace("weighted F1 for CLS", "macro F1 for CLS")
+
+    # The YAML file of a task gives the one of this task: its row names it, where the other tasks of its kind have another one
+    for recipe, file, score in (("cas", "pos.yaml", "overall_recall"), ("frenchmedmcqa", "mcqa.yaml", "exact_match"), ("clister", "regr.yaml", "spearman_correlation_coef")):
+        (latex.repository / "recipes" / recipe / "yaml").mkdir(parents=True, exist_ok=True)
+        (latex.repository / "recipes" / recipe / "yaml" / file).write_text(f"main_metric: {score}\n")
+    (latex.repository / "config.yaml").unlink()
+    (latex.repository / "recipes" / "cas" / "yaml" / "cls.yaml").write_text("main_metric: accuracy\n")
+    rows, caption = latex.rows()
+    assert rows == ["\\multirow{2}{*}{CAS} & POS & 12.50 \\\\", " & CLS (accuracy) & 90.00 \\\\", "ESSAI & CLS & 65.00 \\\\", "FrenchMedMCQA & MCQA & 25.00 \\\\", "CLISTER & STS & 0.50 \\\\"]
+    assert caption == CAPTION + (" Scores, out of 100 unless said otherwise: recall for POS and NER; weighted F1 for CLS; exact match ratio for MCQA; "
+                                 "Spearman correlation for STS, between 0 and 1.}")
+
+    # Each task of a kind has a score of its own: the caption says nothing of this kind, and each row names its score
+    (latex.repository / "recipes" / "essai" / "yaml").mkdir(parents=True)
+    (latex.repository / "recipes" / "essai" / "yaml" / "cls.yaml").write_text("main_metric: macro_f1\n")
+    rows, caption = latex.rows()
+    assert rows[1:3] == [" & CLS (accuracy) & 90.00 \\\\", "ESSAI & CLS (macro F1) & 50.00 \\\\"]
+    assert caption == CAPTION + " Scores, out of 100 unless said otherwise: recall for POS and NER; exact match ratio for MCQA; Spearman correlation for STS, between 0 and 1.}"
+    shutil.rmtree(latex.repository / "recipes" / "essai")
+
+    # A score that the tool which collects the scores did not collect: the row has none, and the tool says how to have it
+    (latex.repository / "recipes" / "essai" / "yaml").mkdir(parents=True)
+    (latex.repository / "recipes" / "essai" / "yaml" / "cls.yaml").write_text("main_metric: accuracy\n")
+    latex.write({"second/model": {**scores, "essai|cls|1.0": classes(0.65)}})
+    lines, said = latex.lines()
+    assert "ESSAI & CLS & - \\\\" in lines and " & CLS & 90.00 \\\\" in lines
+    assert said.splitlines()[-1] == ("reports/overall_averaged_metrics.json has no accuracy for essai-cls, the main score that a file gives to this task: "
+                                     "`python -m drbenchmark.tools.cli collect-and-average-scores` collects it.")
+    assert said.count("has no ") == 1
+    # A score that the YAML file of a task gives and that the task does not have
+    (latex.repository / "recipes" / "essai" / "yaml" / "cls.yaml").write_text("main_metric: edrm\n")
+    assert latex.refused().splitlines()[-1].startswith("`main_metric`: 'edrm' is not a score of essai-cls, in ")
+
+
 def test_latex_table_marks_the_best_score_and_the_second_one(latex):
     """In a row, the best score is in bold and the second one is underlined: the scores are compared as they are written, and each score of a cell with the same one of the other models."""
     latex.write({
@@ -565,6 +616,34 @@ def test_plot_train_ratio_scores(repository, elsewhere):
     assert all(path.read_bytes().startswith(b"%PDF") for path in figures.iterdir())
     assert completed.stdout.splitlines() == [str(figures / "cas@pos.pdf"), str(figures / "clister@regr.pdf")]
     assert not list(elsewhere.iterdir())
+
+
+def test_figure_of_a_task_draws_its_main_score(repository, elsewhere):
+    """The first score of the table of the benchmark for the kind of the task, or the one that a file gives to the task."""
+    from drbenchmark.tools.scores import plot_train_ratio_scores as plot
+
+    assert [plot.score_of_the_figure(task) for task in ("cas-pos", "quaero-ner_emea", "cas-cls", "morfitt-cls", "frenchmedmcqa-mcqa", "clister-regr")] == [
+        "overall_f1", "overall_f1", "weighted_f1", "weighted_f1", "hamming_score", "edrm"]
+    assert plot.score_of_the_figure("cas-cls", "macro_f1") == "macro_f1" and plot.score_of_the_figure("clister-regr", "spearman_correlation_coef") == "spearman_correlation_coef"
+    # A task whose name does not say its kind is drawn as a classification, as it always was
+    assert plot.score_of_the_figure("corpus-something") == "weighted_f1"
+
+    # Scores that only have the accuracy of the labels: the figure of the task is drawn once a file says that it is its main score
+    (repository / "models.yaml").write_text("DrBERT-FS: Dr-BERT/DrBERT-7GB\n")
+    scores = {f"cas|pos|{proportion}": {"overall_accuracy": [proportion]} for proportion in (0.25, 0.5, 0.75, 1.0)}
+    (repository / "reports" / "results.json").write_text(json.dumps({"Dr-BERT/DrBERT-7GB": scores}))
+    completed = run_tool("plot-train-ratio-scores", repository, cwd=elsewhere)
+    assert completed.returncode == 1 and "KeyError: 'overall_f1'" in completed.stderr
+    (repository / "config.yaml").write_text("main_metric: overall_accuracy\n")
+    completed = run_tool("plot-train-ratio-scores", repository, cwd=elsewhere)
+    assert completed.returncode == 0, completed.stderr[-3000:]
+    assert completed.stdout.splitlines() == [str(repository / "reports" / "train_ratio" / "cas@pos.pdf")]
+    # Scores that were collected before the file gave this main score to the task: the tool says which tool collects it
+    (repository / "config.yaml").write_text("main_metric: overall_recall\n")
+    completed = run_tool("plot-train-ratio-scores", repository, cwd=elsewhere)
+    assert completed.returncode == 1 and "Traceback" not in completed.stderr
+    assert completed.stderr.splitlines()[-1] == (f"{repository / 'reports' / 'results.json'} has no overall_recall for cas-pos, the main score that a file gives to this task: "
+                                                 "`python -m drbenchmark.tools.cli collect-and-average-scores` collects it.")
 
 
 def test_tool_is_still_run_under_its_earlier_name(repository, elsewhere):

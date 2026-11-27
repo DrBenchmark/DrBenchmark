@@ -9,9 +9,12 @@ which `collect-and-average-scores` writes: the ones of the runs on the whole tra
 - One row per task that has a score for one of these models. The tasks of a dataset follow each
   other, in the order of the table of the benchmark (`build-excel-table-of-scores`), then the
   tasks that this table does not have.
-- The scores of a row are the ones that the table of the benchmark shows for its kind of task
-  (`drbenchmark.metrics.registry`), out of 100 with two decimals. The two scores of a similarity
-  stay between 0 and 1, as in the paper.
+- The scores of a row are the main scores of its task: the ones that the table of the benchmark
+  shows for its kind of task (`drbenchmark.metrics.registry`), or the one that a file gives to the
+  task (`main_metric`, in its YAML file or in `config.yaml`), which `collect-and-average-scores`
+  collected. They are out of 100 with two decimals, and the scores of a similarity stay between 0
+  and 1, as in the paper. A row whose score is not the one that the caption says for its kind
+  names it after its task.
 - In a row, the best score is in bold and the second one is underlined, when several models
   have a score: they are compared as they are written.
 
@@ -32,6 +35,7 @@ from ...model.store import ModelsFileError, model_of_short_name, models_to_evalu
 from ...task.registry import TASKS
 from ... import paths
 from .build_excel_table_of_scores import dataset2pretty, order, task2pretty
+from .collect_and_average_scores import main_metrics
 
 
 # The characters that LaTeX reads as commands, and what writes them in a text
@@ -49,13 +53,19 @@ BETWEEN_0_AND_1 = registry.SIMILARITY.table
 # The table of the benchmark names `mcls` the classification of a dataset whose examples have several labels
 SEVERAL_LABELS = "mcls"
 
-# The scores of each kind of task, as the caption names them
+# The kinds of tasks, as the caption names their tasks, and the scores, as the table names them
 IN_THE_CAPTION = (
-    (registry.TOKEN_CLASSIFICATION, "F1 for POS and NER"),
-    (registry.CLASSIFICATION, "weighted F1 for CLS"),
-    (registry.MULTIPLE_CHOICE, "Hamming score / exact match ratio for MCQA"),
-    (registry.SIMILARITY, "EDRM / Spearman correlation for STS, between 0 and 1"),
+    (registry.TOKEN_CLASSIFICATION, "POS and NER"),
+    (registry.CLASSIFICATION, "CLS"),
+    (registry.MULTIPLE_CHOICE, "MCQA"),
+    (registry.SIMILARITY, "STS"),
 )
+IN_WORDS = {
+    "overall_f1": "F1", "overall_accuracy": "accuracy", "overall_precision": "precision", "overall_recall": "recall",
+    "macro_f1": "macro F1", "weighted_f1": "weighted F1", "accuracy": "accuracy",
+    "hamming_score": "Hamming score", "exact_match": "exact match ratio",
+    "edrm": "EDRM", "spearman_correlation_coef": "Spearman correlation",
+}
 
 
 class TableError(Exception):
@@ -191,12 +201,37 @@ def title_of(name):
     return escaped(short_name(model) + bracket + what)
 
 
-def scores_of_a_row(dataset, task, key, data, columns):
-    """The names of the scores that a row shows: the ones of the table of the benchmark for its kind of task, or else every score that its models have."""
-    kind = registry.kind_of(f"{dataset}-{task}")
-    if kind is not None:
-        return kind.table
+def scores_of_a_row(dataset, task, key, data, columns, main=None):
+    """The names of the scores that a row shows: the main scores of its task, or else every score that its models have.
+
+    `main` has the main score that a file gives to a task, by the name of the task: the other tasks
+    have the scores of the table of the benchmark for their kind.
+    """
+    of_the_row = f"{dataset}-{task}"
+    if registry.kind_of(of_the_row) is not None:
+        return registry.main_scores_of(of_the_row, (main or {}).get(of_the_row))
     return tuple(dict.fromkeys(score for name in columns for score in data[name].get(key, {})))
+
+
+def in_words(scores):
+    """Scores as the table names them: `Hamming score / exact match ratio`."""
+    return " / ".join(IN_WORDS.get(score, score.replace("_", " ")) for score in scores)
+
+
+def scores_of_the_kinds(rows, main=None):
+    """The scores that the caption says for each kind of task that the table has: {kind: names}.
+
+    The ones that every row of the kind shows, when they all show the same ones, or else the ones of
+    the table of the benchmark for the kind, when a row shows them: a row that shows other ones names
+    them. A kind whose rows each name their own scores has none here.
+    """
+    shown = {}
+    for dataset, task in rows:
+        kind = registry.kind_of(f"{dataset}-{task}")
+        if kind is not None:
+            shown.setdefault(kind, set()).add(registry.main_scores_of(f"{dataset}-{task}", (main or {}).get(f"{dataset}-{task}")))
+    said = {kind: next(iter(of_the_rows)) if len(of_the_rows) == 1 else kind.table for kind, of_the_rows in shown.items()}
+    return {kind: scores for kind, scores in said.items() if scores in shown[kind]}
 
 
 def written(value, score):
@@ -235,13 +270,13 @@ def cells_of(key, scores, data, deviations, columns):
     return [" / ".join(parts[column]) if column in parts else MISSING for column in columns]
 
 
-def caption_of(rows, columns, deviations):
+def caption_of(rows, columns, deviations, main=None):
     """The caption of the table: what its scores are, and what is done to them."""
-    kinds = {registry.kind_of(f"{dataset}-{task}") for dataset, task in rows}
+    of_the_kinds = scores_of_the_kinds(rows, main)
     said = ["Performance of the baselines on the set of biomedical tasks in French."]
     if len(columns) > 1:
         said.append("Best model in bold and second is underlined.")
-    scores = [words for kind, words in IN_THE_CAPTION if kind in kinds]
+    scores = [f"{in_words(of_the_kinds[kind])} for {tasks}" + (", between 0 and 1" if kind is registry.SIMILARITY else "") for kind, tasks in IN_THE_CAPTION if kind in of_the_kinds]
     if scores:
         said.append(f"Scores, out of 100 unless said otherwise: {'; '.join(scores)}.")
     if deviations is not None:
@@ -249,8 +284,9 @@ def caption_of(rows, columns, deviations):
     return " ".join(said)
 
 
-def table(data, deviations, columns, rows):
-    """The lines of the LaTeX table."""
+def table(data, deviations, columns, rows, main=None):
+    """The lines of the LaTeX table. `main` has the main score that a file gives to a task, by the name of the task."""
+    of_the_kinds = scores_of_the_kinds(rows, main)
     lines = [
         "% This table needs \\usepackage{multirow} in the preamble of its document.",
         "\\begin{table*}[t!]",
@@ -269,12 +305,16 @@ def table(data, deviations, columns, rows):
             key = rows[dataset, task]
             # The name of a dataset is written once, in front of all its tasks
             first = "" if index else label_of_dataset(dataset) if len(tasks) == 1 else "\\multirow{" + str(len(tasks)) + "}{*}{" + label_of_dataset(dataset) + "}"
-            cells = cells_of(key, scores_of_a_row(dataset, task, key, data, columns), data, deviations, columns)
-            lines.append(f"{first} & {label_of_task(dataset, task)} & " + " & ".join(cells) + " \\\\")
+            scores = scores_of_a_row(dataset, task, key, data, columns, main)
+            cells = cells_of(key, scores, data, deviations, columns)
+            # A row whose scores are not the ones that the caption says for its kind of task names them
+            kind = registry.kind_of(f"{dataset}-{task}")
+            named = f" ({escaped(in_words(scores))})" if kind is not None and scores != of_the_kinds.get(kind) else ""
+            lines.append(f"{first} & {label_of_task(dataset, task)}{named} & " + " & ".join(cells) + " \\\\")
     return lines + [
         "\\hline",
         "\\end{tabular}",
-        "\\caption{" + caption_of(rows, columns, deviations) + "}",
+        "\\caption{" + caption_of(rows, columns, deviations, main) + "}",
         "\\label{table:results}",
         "\\end{table*}",
     ]
@@ -285,7 +325,15 @@ def lines_of(args):
     data = read(args.results)
     deviations = read(args.std) if args.std is not None else None
     columns = chosen_columns(data, args.models, args.results)
-    return table(data, deviations, columns, rows_of(data, columns))
+    rows = rows_of(data, columns)
+    # The main score that a file gives to a task of the table: the tool that collected the scores read the same files
+    main = main_metrics(f"{dataset}-{task}" for dataset, task in rows)
+    for (dataset, task), key in rows.items():
+        score = main.get(f"{dataset}-{task}")
+        if score is not None and not any(data[column].get(key, {}).get(score) is not None for column in columns):
+            print(f"{shown(args.results)} has no {score} for {dataset}-{task}, the main score that a file gives to this task: "
+                  "`python -m drbenchmark.tools.cli collect-and-average-scores` collects it.", file=sys.stderr)
+    return table(data, deviations, columns, rows, main)
 
 
 def main():
