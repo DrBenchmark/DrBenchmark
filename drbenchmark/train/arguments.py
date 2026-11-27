@@ -579,17 +579,19 @@ def read_arguments(argv=None, origins=None):
             decided(name, None)
 
     # The epoch whose model a run keeps is the one of the best score of its validation set. A run that fine-tunes an encoder
-    # for a similarity task says which one: the one of its highest EDRM, the score of the task. The runs that were computed
-    # before chose it on the RMSE: they kept the epoch of the highest one and do not say it, then the one of the lowest one.
-    # They are other runs, under other names. A decoder that is trained keeps the epoch of its lowest loss, whatever its task
-    kind = scores_registry.kind_of(args['task'] or "")
-    said = kind.kept_epoch if args['architecture'] != DECODER and kind is not None else None
-    decided('kept_epoch', said, "the score of the validation set that chooses the model of a similarity")
+    # says which one for the tasks whose runs did not always keep this one. A similarity: the epoch of its highest EDRM, the
+    # score of the task, after the RMSE chose it, of which the runs kept the epoch of the highest value and do not say it, then
+    # the one of the lowest. A classification: the epoch of its highest weighted F1, the score of its table, after the accuracy
+    # chose it. The runs of before are other runs, under other names. A decoder that is trained keeps the epoch of its lowest
+    # loss, whatever its task
+    said = scores_registry.kept_epoch_of(args['task'] or "") if args['architecture'] != DECODER else None
+    decided('kept_epoch', said, "the score of the validation set that chooses the model of the task")
 
     # The label of a word is the one that the model gives to its first sub-token. FlauBERT is given the words of a sentence
     # one by one, and each sub-token of a word learns the label of the word: a run that fine-tunes it for a task that labels
     # words says that it scores one label per word, as the runs of the other models. The runs that were computed before
     # scored one label per sub-token: they do not say it, are other runs, and have other names
+    kind = scores_registry.kind_of(args['task'] or "")
     one_by_one = args['architecture'] != DECODER and kind is scores_registry.TOKEN_CLASSIFICATION and encoders.word_by_word(args['model'])
     decided('label_of_a_word', "first sub-token" if one_by_one else None, "every sub-token of a word has a label for this model")
 

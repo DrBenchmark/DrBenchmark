@@ -725,6 +725,33 @@ def test_runs_of_a_decoder_are_gathered_by_what_they_did_with_it(runs):
     assert "        almanach/camembert-base: 1 run(s)\n" in completed.stderr and "--ignore shot_encoder" in completed.stderr
 
 
+def test_classification_runs_that_did_not_keep_the_same_epoch_are_not_averaged(runs):
+    """A run of a classification that keeps the epoch of its highest weighted F1 says so: the runs that chose their epoch on the accuracy are other runs, and no message is needed for them."""
+    runs.write_run("before", task="cas-cls", scores=(0.5, 0.6), seed=0)
+    runs.write_run("before_too", task="cas-cls", scores=(0.7, 0.8), seed=1)
+    completed = runs.collect_and_average_scores()
+    assert completed.returncode == 0, completed.stderr[-3000:]
+    # The runs of before were not wrong: nothing is said of them, and they are averaged as they were
+    assert "computed before" not in completed.stdout and sorted(runs.results()["some/model"]["cas|cls|1.0"]["weighted_f1"]) == [0.6, 0.8]
+
+    runs.write_run("now", task="cas-cls", scores=(0.9, 0.9), seed=0, kept_epoch="highest weighted_f1")
+    completed = runs.collect_and_average_scores()
+    assert completed.returncode == 1
+    assert ("some/model | cas-cls | 1.0 of the training set\n"
+            "    kept_epoch (the epoch whose model a run keeps, for a similarity and for a classification: a run that does not say it kept the one of the highest RMSE "
+            "of the validation set for a similarity, and of the highest accuracy for a classification)\n"
+            "        not set: 2 run(s)\n") in completed.stderr
+    assert "        highest weighted_f1: 1 run(s)\n            runs/cas-cls/now.json\n" in completed.stderr and "--ignore kept_epoch" in completed.stderr
+    # The runs of a task that has several labels always kept this epoch, and say nothing: the ones of before and of today are the same runs
+    runs.write_run("several", scores=(0.5, 0.5), seed=0)
+    runs.write_run("several_too", scores=(0.25, 0.25), seed=1, kept_epoch=None)
+    for name in ("before", "before_too"):
+        (runs.repository / "runs" / "cas-cls" / f"{name}.json").unlink()
+    completed = runs.collect_and_average_scores()
+    assert completed.returncode == 0, completed.stderr[-3000:]
+    assert sorted(runs.results()["some/model"]["morfitt|cls|1.0"]["macro_f1"]) == [0.25, 0.5] and runs.results()["some/model"]["cas|cls|1.0"]["macro_f1"] == [0.9]
+
+
 def test_tries_are_left_out_of_the_scores(runs):
     """A run that was given a number of examples: its scores are the ones of a few examples, not the ones of its task."""
     runs.write_run("whole", scores=(0.5, 0.5))
@@ -839,7 +866,8 @@ def test_similarity_runs_of_before_are_not_averaged_with_the_ones_that_keep_thei
     completed = runs.collect_and_average_scores()
     assert completed.returncode == 1 and not (runs.reports / "results.json").exists()
     assert ("some/model | clister-regr | 1.0 of the training set\n"
-            "    kept_epoch (the epoch whose model a run of a similarity task keeps: a run that does not say it kept the one of the highest RMSE of the validation set)\n"
+            "    kept_epoch (the epoch whose model a run keeps, for a similarity and for a classification: a run that does not say it kept the one of the highest RMSE "
+            "of the validation set for a similarity, and of the highest accuracy for a classification)\n"
             "        not set: 2 run(s)\n") in completed.stderr
     assert "        highest edrm: 1 run(s)\n            runs/clister-regr/now.json\n" in completed.stderr and "--ignore kept_epoch" in completed.stderr
     assert "        lowest rmse: 1 run(s)\n            runs/clister-regr/between.json\n" in completed.stderr

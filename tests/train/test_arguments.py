@@ -1360,7 +1360,7 @@ def test_every_argument_of_a_run_says_where_its_value_comes_from(models_file, tm
 
     # A similarity run says which epoch it keeps
     args, origins = origins_of("clister-regr", "--seed", "1")
-    assert origins["kept_epoch"] == "implicit: the score of the validation set that chooses the model of a similarity" and "kept_epoch" not in origins_of("cas-pos", "--seed", "1")[1]
+    assert origins["kept_epoch"] == "implicit: the score of the validation set that chooses the model of the task" and "kept_epoch" not in origins_of("cas-pos", "--seed", "1")[1]
     # A run of FlauBERT on a task that labels words says which label it scores for a word
     args, origins = origins_of("cas-pos", "--seed", "1", model="flaubert/flaubert_base_uncased")
     assert origins["label_of_a_word"] == "implicit: every sub-token of a word has a label for this model"
@@ -1428,12 +1428,34 @@ def test_run_of_a_similarity_says_that_it_keeps_the_epoch_of_its_highest_score(p
         earlier = run_module.create_run_name({**vars(args), "kept_epoch": None})
         assert run_module.create_run_name(args) != earlier and earlier == run_module.create_run_name(but(args, "kept_epoch"))
     # The other kinds of tasks keep the epoch of their highest score, as they did: their runs say nothing, and keep their names
-    for task in ("cas-pos", "cas-cls", "morfitt-cls", "frenchmedmcqa-mcqa", "quaero-ner_emea"):
+    for task in ("cas-pos", "morfitt-cls", "frenchmedmcqa-mcqa", "quaero-ner_emea"):
         args = parse(task, "--seed", "1")
         assert args.kept_epoch is None and run_module.create_run_name(args) == run_module.create_run_name(but(args, "kept_epoch"))
     # A decoder is not fine-tuned on this error: it is asked as it is, or trained on its loss, whose lowest value the library takes
     for options in ((), ("--shots", "3"), ("--method", "lora")):
         args = parse("clister-regr", "--seed", "1", *options, model="Writer")
+        assert args.kept_epoch is None and run_module.create_run_name(args) == run_module.create_run_name(but(args, "kept_epoch"))
+
+
+def test_run_of_a_classification_says_that_it_keeps_the_epoch_of_its_highest_weighted_f1(parse, models_file):
+    """The checkpoint of a classification is chosen on the weighted F1 of its validation set, after it was on its accuracy: the run that fine-tunes an encoder for it says so, and is named with it."""
+    arguments = {"task": "cas-cls", "seed": 0, "epochs": 10, "train_ratio": 1.0}
+    assert run_module.create_run_name(arguments) == run_module.create_run_name({**arguments, "kept_epoch": None}) == "DrBenchmark-cas-cls-8707ebcee531e214"
+    assert run_module.create_run_name({**arguments, "kept_epoch": "highest weighted_f1"}) == "DrBenchmark-cas-cls-0a56c5c53410507c"
+    for task in ("cas-cls", "essai-cls", "diamed-cls", "frenchmedmcqa-cls", "deft2020-cls", "pxcorpus-cls", "parhaf-cls"):
+        args = parse(task, "--seed", "1")
+        assert args.kept_epoch == "highest weighted_f1"
+        # The name of before is the one of the same arguments, without what the run says of its epoch
+        earlier = run_module.create_run_name({**vars(args), "kept_epoch": None})
+        assert run_module.create_run_name(args) != earlier and earlier == run_module.create_run_name(but(args, "kept_epoch"))
+    # The tasks that give several labels to an example always kept the epoch of the highest weighted F1 of their labels, and the
+    # questions the one of their highest accuracy, which is their exact match ratio: their runs say nothing, and keep their names
+    for task in ("morfitt-cls", "deft2021-cls", "frenchmedmcqa-mcqa", "mediqal-mcqa_mcqu", "mediqal-mcqa_mcqm", "medexpqa-mcqa", "frbmedqa-mcqa"):
+        args = parse(task, "--seed", "1")
+        assert args.kept_epoch is None and run_module.create_run_name(args) == run_module.create_run_name(but(args, "kept_epoch"))
+    # A decoder is not fine-tuned for its classes: it is asked as it is, or trained on its loss
+    for options in ((), ("--shots", "3"), ("--method", "lora")):
+        args = parse("cas-cls", "--seed", "1", *options, model="Writer")
         assert args.kept_epoch is None and run_module.create_run_name(args) == run_module.create_run_name(but(args, "kept_epoch"))
 
 

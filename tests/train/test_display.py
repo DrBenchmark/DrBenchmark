@@ -397,7 +397,8 @@ def test_run_shows_a_line_for_its_epoch_then_the_scores_of_its_test_set(task, ru
     assert cells["method"] == ("full_finetuning", "implicit: the first method of an encoder")
     assert cells["devices"] == ("1", "implicit: one GPU, the first one that is visible, or the CPU")
     assert cells["max_position_embeddings"] == ("512", str(REPO / "config.yaml")) and cells["keep_model"] == ("true", "implicit: a run keeps its best model")
-    assert cells.get("kept_epoch") == (("highest edrm", "implicit: the score of the validation set that chooses the model of a similarity") if task.kind == "regr" else None)
+    kept = {"regr": "highest edrm", "cls": None if task.name in ("morfitt-cls", "deft2021-cls") else "highest weighted_f1"}.get(task.kind)
+    assert cells.get("kept_epoch") == ((kept, "implicit: the score of the validation set that chooses the model of the task") if kept else None)
     # The tokenizer of this model says the word of a sub-token: the run has nothing to say of the label of a word
     assert "label_of_a_word" not in cells and "label_of_a_word" not in without and hyperparameters["label_of_a_word"] is None
     assert all(origin == "command line" or origin.startswith("implicit: ") or origin.endswith(".yaml") for _, origin in cells.values())
@@ -448,7 +449,7 @@ def test_scores_of_the_questions_are_computed_on_the_validation_set(task_name, r
     ]
     # The scores of the questions come first in what an evaluation logs, and the ones of the classes are still there
     assert all(list(entry)[:3] == ["eval_loss", "eval_hamming_score", "eval_exact_match"] for entry in evaluations)
-    assert all({"eval_accuracy", "eval_f1", "eval_precision", "eval_recall"} <= set(entry) for entry in evaluations)
+    assert all({"eval_accuracy", "eval_weighted_f1", "eval_precision", "eval_recall"} <= set(entry) for entry in evaluations)
     # The exact match ratio is the accuracy of the classes, which chooses the model: nothing changes in what is kept
     assert all(entry["eval_exact_match"] == pytest.approx(entry["eval_accuracy"]) for entry in evaluations)
     assert all(0.0 <= entry["eval_exact_match"] <= entry["eval_hamming_score"] <= 1.0 for entry in evaluations)

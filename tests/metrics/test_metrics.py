@@ -49,9 +49,14 @@ def test_scores_of_classes():
     from drbenchmark.metrics import classification
 
     references, predictions = [0, 1, 1, 2], [0, 1, 0, 2]
+    # The weighted F1 of the validation set chooses the model that a run keeps: the F1 of each class for its number of examples, and not their plain average
     assert classification.validation(references, predictions) == {
-        "accuracy": 0.75, "f1": pytest.approx(0.75), "precision": pytest.approx(0.875), "recall": 0.75,
+        "accuracy": 0.75, "weighted_f1": pytest.approx(0.75), "precision": pytest.approx(0.875), "recall": 0.75,
     }
+    assert classification.validation(references, predictions)["weighted_f1"] == pytest.approx((2 / 3 + 2 * 2 / 3 + 1) / 4) != pytest.approx((2 / 3 + 2 / 3 + 1) / 3)
+    # Nor the accuracy: three sentences of four of the first class are right, the one of the second class, and not the one of the third class
+    of_six = classification.validation([0, 0, 0, 0, 1, 2], [0, 0, 0, 1, 1, 0])
+    assert of_six["accuracy"] == pytest.approx(4 / 6) and of_six["weighted_f1"] == pytest.approx((4 * 0.75 + 2 / 3) / 6) != pytest.approx(of_six["accuracy"])
     scores = classification.scores(references, predictions)
     assert set(scores) == {"0", "1", "2", "accuracy", "macro avg", "weighted avg"}
     assert scores["1"] == {"precision": 1.0, "recall": 0.5, "f1-score": pytest.approx(2 / 3), "support": 2.0}
@@ -301,11 +306,22 @@ def test_score_that_chooses_the_checkpoint():
     from drbenchmark.task import token_classification
 
     assert token_classification.Task(dataset="DrBenchmark/Corpus").metric_for_best_model == registry.TOKEN_CLASSIFICATION.checkpoint == "f1"
-    assert (registry.CLASSIFICATION.checkpoint, registry.MULTI_LABEL_CLASSIFICATION.checkpoint) == ("accuracy", "f1_weighted")
+    # The weighted F1 of a classification, the score of its table: of its labels for a task that has several, whose validation names it in its own way
+    assert (registry.CLASSIFICATION.checkpoint, registry.MULTI_LABEL_CLASSIFICATION.checkpoint) == ("weighted_f1", "f1_weighted")
+    assert registry.CLASSIFICATION.checkpoint in registry.CLASSIFICATION.table and registry.MULTIPLE_CHOICE.checkpoint == "accuracy"
     assert registry.MULTI_LABEL_CLASSIFICATION.scores == registry.CLASSIFICATION.scores
     # The EDRM of a similarity, the score of its table: the runs of this kind say that they keep the epoch of the highest one, which the other kinds always kept
     assert (registry.SIMILARITY.checkpoint, registry.SIMILARITY.kept_epoch) == ("edrm", "highest edrm") and registry.SIMILARITY.checkpoint in registry.SIMILARITY.table
-    assert [kind.kept_epoch for kind in registry.KINDS] == [None, None, None, "highest edrm"] and registry.MULTI_LABEL_CLASSIFICATION.kept_epoch is None
+    # A classification chose its checkpoint on the accuracy: its runs say that they keep the epoch of the highest weighted F1. The tasks that have
+    # several labels always kept it, and the other kinds the epoch of their own score: they say nothing
+    assert [kind.kept_epoch for kind in registry.KINDS] == [None, "highest weighted_f1", None, "highest edrm"] and registry.MULTI_LABEL_CLASSIFICATION.kept_epoch is None
+    assert registry.SEVERAL_LABELS == ("morfitt-cls", "deft2021-cls")
+    said = {task.name: registry.kept_epoch_of(task.name) for task in ALL_TASKS}
+    assert {name for name, epoch in said.items() if epoch == "highest weighted_f1"} == {
+        "cas-cls", "essai-cls", "diamed-cls", "frenchmedmcqa-cls", "deft2020-cls", "pxcorpus-cls", "parhaf-cls"}
+    assert {name for name, epoch in said.items() if epoch == "highest edrm"} == {"clister-regr", "deft2020-regr"}
+    assert set(said.values()) == {None, "highest weighted_f1", "highest edrm"} and said["morfitt-cls"] is None and said["frenchmedmcqa-mcqa"] is None
+    assert registry.kept_epoch_of("mine-cls") == "highest weighted_f1" and registry.kept_epoch_of("mine-something") is None
     # An error is better when it is lower: no kind chooses its checkpoint with one, and the results of the runs that did still name it
     assert registry.LOWER_IS_BETTER == {"rmse"} and not any(kind.checkpoint in registry.LOWER_IS_BETTER for kind in registry.KINDS)
 

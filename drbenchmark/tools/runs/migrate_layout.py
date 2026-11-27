@@ -11,6 +11,8 @@ A run is named after what it computes: its task, its model, its seed and its hyp
 Its earlier name also depended on where its files were and on the offline mode. A run that is
 moved gets the name that it has now: the command that trains does not compute it again.
 Its results say which model it fine-tuned (`model`) and where they were (`migrated_from`).
+The run of a task whose checkpoint is now chosen on another score does not say which epoch it
+kept: it gets the name of such a run, a run of before, and the run of today is another one.
 
 The YAML file of a recipe of your own that still gives the three directories of the earlier
 layout loses these lines: the directories are now the ones of the repository.

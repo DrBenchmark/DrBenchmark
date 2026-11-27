@@ -55,14 +55,22 @@ TOKEN_CLASSIFICATION = Kind(
     table=("overall_f1",),
     checkpoint="f1",
 )
+# The model that a run keeps is the one of the epoch whose weighted F1, the score of the table, is the highest on the
+# validation set. It was chosen on the accuracy of this set before: a run says which epoch it keeps, and the runs of these
+# two choices are other runs, under other names
 CLASSIFICATION = Kind(
     words=("cls",),
     scores=(Score("macro_f1", ("macro avg", "f1-score"), "macro_f1"), Score("weighted_f1", ("weighted avg", "f1-score"), "weighted_f1")),
     table=("weighted_f1",),
-    checkpoint="accuracy",
+    checkpoint="weighted_f1",
+    kept_epoch="highest weighted_f1",
 )
-# The name of a task does not say that it has several labels: its scores are the ones of a classification
-MULTI_LABEL_CLASSIFICATION = dataclasses.replace(CLASSIFICATION, words=(), checkpoint="f1_weighted")
+# The name of a task does not say that it has several labels: its scores are the ones of a classification. Its runs always
+# kept the epoch of the highest weighted F1 of their labels, which the validation of these tasks names in its own way: they
+# say nothing of it, and keep their names
+MULTI_LABEL_CLASSIFICATION = dataclasses.replace(CLASSIFICATION, words=(), checkpoint="f1_weighted", kept_epoch=None)
+# The tasks of the benchmark whose examples have several labels
+SEVERAL_LABELS = ("morfitt-cls", "deft2021-cls")
 MULTIPLE_CHOICE = Kind(
     words=("mcqa",),
     scores=(Score("hamming_score", ("hamming_score",), "hamming"), Score("exact_match", ("exact_match",), "exact_match")),
@@ -97,6 +105,17 @@ def kind_of(task):
         if any(word in detail for word in kind.words):
             return kind
     return None
+
+
+def kept_epoch_of(task):
+    """What a run that fine-tunes an encoder for a task says of the epoch whose model it keeps: None for a task whose runs always kept the same one.
+
+    The task is named as the benchmark names it, `cas-cls`. A task of one's own whose examples have
+    several labels, which its name does not say, is taken for a classification: its runs say that they
+    keep the epoch of their highest weighted F1, which is what they do.
+    """
+    kind = MULTI_LABEL_CLASSIFICATION if task in SEVERAL_LABELS else kind_of(task)
+    return None if kind is None else kind.kept_epoch
 
 
 def scores_of(task, metrics):

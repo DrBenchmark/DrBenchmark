@@ -1152,7 +1152,7 @@ def test_list_of_the_models_that_were_trained(trained_repository, tiny_bert, tmp
         runs = runs_of(trained_repository, task_name)
         for row in task_rows:
             seed = int(row[2])
-            metric = "accuracy" if task_name == "cas-cls" else "f1"
+            metric = "weighted_f1" if task_name == "cas-cls" else "f1"
             assert row[3] == f"{runs[seed]['validation']['score']:.4f} ({metric})"
             assert row[5] == ("yes, taken" if seed == taken_run(trained_repository, task_name)[0] else "yes")
     assert rows[2][4] == "f1 {overall_f1:.4f}, accuracy {overall_accuracy:.4f}".format(**runs_of(trained_repository, "cas-pos")[0]["metrics"])
@@ -1342,7 +1342,8 @@ def test_directory_of_a_kept_model_is_enough(trained_repository, tiny_bert, tmp_
     completed = run_predict(trained_repository, "--model-dir", moved, "le patient présente une douleur", cwd=tmp_path)
     assert completed.returncode == 0, completed.stderr[-3000:]
     assert completed.stdout.strip() in synthetic.NEGATION_CLASSES
-    assert f"Model: tiny-bert fine-tuned on cas-cls, seed 0 (validation accuracy: {run['validation']['score']:.4f})" in completed.stderr
+    # The score that chose the model: the weighted F1 of a classification
+    assert f"Model: tiny-bert fine-tuned on cas-cls, seed 0 (validation weighted_f1: {run['validation']['score']:.4f})" in completed.stderr
 
     # A model that an earlier version of the scripts kept has no description: its task has to be given
     (moved / "drbenchmark.json").unlink()

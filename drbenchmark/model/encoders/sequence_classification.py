@@ -67,7 +67,10 @@ def fine_tune(task, args=None):
     for split in (dataset_train, dataset_val, dataset_test):
         split.set_format("torch")
 
-    training_args = training.training_arguments(run, registry.CLASSIFICATION.checkpoint)
+    # The score of the kind of the task: the weighted F1 of a classification, and the accuracy of the questions that are answered
+    # as classes are, which is their exact match ratio
+    kind = registry.kind_of(args.task or "") or registry.CLASSIFICATION
+    training_args = training.training_arguments(run, kind.checkpoint)
 
     trainer = training.create_trainer(model, training_args, dataset_train, dataset_val, tokenizer, task.validation(labels_list))
 

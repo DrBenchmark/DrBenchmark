@@ -8,12 +8,16 @@ NO_CLASS = -1
 
 
 def validation(labels, predictions):
-    """The scores that a training computes on the validation set: the accuracy, and the weighted precision, recall and F1."""
+    """The scores that a training computes on the validation set: the accuracy, and the weighted F1, precision and recall.
+
+    The weighted F1 is the average of the F1 of the classes, each for its number of examples: the
+    score of the table, on this set. It chooses the model that a run of a classification keeps.
+    """
     precision, recall, f1, _ = precision_recall_fscore_support(labels, predictions, average='weighted', zero_division=.0)
     acc = accuracy_score(labels, predictions)
     return {
         'accuracy': acc,
-        'f1': f1,
+        'weighted_f1': f1,
         'precision': precision,
         'recall': recall
     }

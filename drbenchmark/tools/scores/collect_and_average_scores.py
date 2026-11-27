@@ -53,7 +53,7 @@ EFFECTIVE_BATCH_SIZE = "effective_batch_size"
 UPDATES_PER_EPOCH = "updates_per_epoch"
 CORPUS_FINGERPRINT = "corpus_fingerprint"
 MODEL_REVISION = "model_revision"
-# The epoch whose model a run keeps, among its hyper-parameters: only the runs of a similarity task say it, see `earlier_similarity`
+# The epoch whose model a run keeps, among its hyper-parameters: the runs of a similarity and of a classification say it, see `earlier_similarity`
 KEPT_EPOCH = "kept_epoch"
 # The sub-token whose label is the one of its word: only the runs of a model that is given its words one by one say it, see `earlier_word_by_word`
 LABEL_OF_A_WORD = "label_of_a_word"
@@ -63,7 +63,8 @@ DESCRIPTIONS = {
     CORPUS_FINGERPRINT: "the examples of the corpus that the run read",
     MODEL_REVISION: "the commit, on the HuggingFace Hub, of the model that the run fine-tuned",
     "prompt_digest": "what the prompt of a decoder has: its texts, and the number of tokens that the model may generate",
-    KEPT_EPOCH: "the epoch whose model a run of a similarity task keeps: a run that does not say it kept the one of the highest RMSE of the validation set",
+    KEPT_EPOCH: ("the epoch whose model a run keeps, for a similarity and for a classification: a run that does not say it kept the one of the highest RMSE "
+                 "of the validation set for a similarity, and of the highest accuracy for a classification"),
     "half_precision": "the fine-tuning of an encoder with numbers of 16 bits where 32 are not needed: a run that does not say it was computed in single precision",
     "shot_selection": "how the examples that a decoder is shown are chosen: a run that does not say it drew them with its seed",
     "shot_encoder": "the encoder that says which examples are the closest to an example, for the runs that show these ones",

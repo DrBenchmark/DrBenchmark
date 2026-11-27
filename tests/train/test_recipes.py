@@ -472,6 +472,37 @@ def test_regression_keeps_the_checkpoint_with_the_highest_edrm(task, run_recipe,
     assert result["hyperparameters"]["kept_epoch"] == "highest edrm"
 
 
+@pytest.mark.parametrize("task", [task for task in ALL_TASKS if task.name in ("cas-cls", "diamed-cls", "frenchmedmcqa-cls", "parhaf-cls")], ids=task_ids)
+def test_classification_keeps_the_checkpoint_with_the_highest_weighted_f1(task, run_recipe, tiny_bert):
+    """The model of a run of a classification is the one of the epoch whose weighted F1, the score of its table, is the highest on the validation set.
+
+    It was chosen on the accuracy of this set, which each epoch still shows.
+    """
+    run = run_recipe(task.name, tiny_bert, "--epochs", "3", "--learning_rate", "0.01")
+    result, state = run.result, run.result["trainer_state"]
+    # The evaluations of the epochs: the last one of the history is the one of the model that is kept, after the training. A task that
+    # updates its weights every few batches (DiaMED) has fewer steps than batches, and an earlier version of the library ends its
+    # training with them, before the third epoch
+    epochs = [log for log in state["log_history"] if "eval_weighted_f1" in log][:-1]
+    weighted, accuracy = [log["eval_weighted_f1"] for log in epochs], [log["eval_accuracy"] for log in epochs]
+    assert len(weighted) in (2, 3) and all(0 <= value <= 1 for value in weighted + accuracy) and not any("eval_f1" in log for log in epochs)
+    assert state["best_metric"] == pytest.approx(max(weighted)) and result["validation"] == {"metric": "weighted_f1", "score": state["best_metric"]}
+    # The checkpoint of this epoch is the one that the run read again, and what it shows says which epoch it is: the first one of the highest score
+    best = epochs[weighted.index(max(weighted))]
+    assert state["best_model_checkpoint"].endswith(f"checkpoint-{best['step']}")
+    assert f"* The model of epoch {best['epoch']:g} is kept: weighted f1 {max(weighted):.4f} on the validation set." in run.log.splitlines()
+    # The run says which epoch it keeps: it is not a run of before, which chose it on its accuracy
+    assert result["hyperparameters"]["kept_epoch"] == "highest weighted_f1"
+
+
+@pytest.mark.parametrize("task, metric", [("morfitt-cls", "f1_weighted"), ("deft2021-cls", "f1_weighted"), ("frenchmedmcqa-mcqa", "accuracy"), ("frbmedqa-mcqa", "accuracy")])
+def test_tasks_that_are_not_a_classification_keep_the_epoch_that_they_kept(task, metric, run_recipe, tiny_bert):
+    """Several labels for an example, and the questions that are answered as classes are: their runs choose their epoch as they did, and say nothing of it."""
+    result = run_recipe(task, tiny_bert).result
+    assert result["validation"]["metric"] == metric and result["hyperparameters"]["kept_epoch"] is None
+    assert result["validation"]["score"] == pytest.approx(max(log[f"eval_{metric}"] for log in result["trainer_state"]["log_history"] if f"eval_{metric}" in log))
+
+
 @pytest.fixture(scope="module")
 def bert_that_scores_above_the_scale(tiny_bert, tmp_path_factory):
     """The tiny BERT with a head that gives a score, whose first scores are far above the highest one: a short training leaves them there."""

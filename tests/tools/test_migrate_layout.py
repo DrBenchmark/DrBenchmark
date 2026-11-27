@@ -254,7 +254,11 @@ def test_name_of_a_model_is_the_one_that_another_run_wrote(repository, migrate, 
     other = arguments_now(monkeypatch, "cas-cls", "Other-Org/Other-Model", "--seed", "0")
     earlier_results(repository, other, "DrBenchmark-with-its-name", "../../../models/other-org_other-model", "Other-Org/Other-Model", offline=True)
     migrate("--move")
-    assert tree(repository / "runs") == [f"cas-cls/{run_module.create_run_name(other)}.json", f"cas-pos/{run_module.create_run_name(now)}.json"]
+    # The run of a classification of before did not say which epoch it kept: it is moved under the name of a run that does not,
+    # which is not the run of today, whose model is the one of the epoch of the highest weighted F1
+    before = {**other, "kept_epoch": None}
+    assert other["kept_epoch"] == "highest weighted_f1" and run_module.create_run_name(before) != run_module.create_run_name(other)
+    assert tree(repository / "runs") == [f"cas-cls/{run_module.create_run_name(before)}.json", f"cas-pos/{run_module.create_run_name(now)}.json"]
 
 
 def test_runs_without_their_model_are_moved(repository, migrate, monkeypatch):
