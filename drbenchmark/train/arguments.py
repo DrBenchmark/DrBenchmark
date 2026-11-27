@@ -18,7 +18,7 @@ from ..metrics import registry as scores_registry
 from ..model import encoders, methods
 from ..model.decoders import prompts
 from ..model.store import DECODER, TRUSTED_CODE, ModelsFileError, architecture_in_the_file, resolve
-from .run import ALREADY_COMPUTED, EARLIER_NAMES, get_run_path, report_status
+from .run import ALREADY_COMPUTED, EARLIER_NAMES, ORDER_AND_DROPOUT, get_run_path, report_status
 from .runs import shown_scores
 
 
@@ -183,7 +183,8 @@ def add_arguments(parser, but=()):
     add("--data_dir", type=str, required=False,
         help="Directory of the corpora, where the one of the task is read in <corpus>/<subset>/ (default: corpora/, in the repository)")
     add("--seed", type=int, required=False,
-        help="Seed to be used (between 0 and 2**32-1) in `transformers.set_seed` for reproducibility.")
+        help="Seed of the run, between 0 and 2**32-1: it draws the weights that are added to the model, the order of the examples "
+             "of each epoch and what the training drops (default: a seed is drawn).")
     add("--epochs", type=int, required=False,
         help="Training epochs")
     add("--batch_size", type=int, required=False,
@@ -595,6 +596,14 @@ def read_arguments(argv=None, origins=None):
     kind = scores_registry.kind_of(args['task'] or "")
     one_by_one = args['architecture'] != DECODER and kind is scores_registry.TOKEN_CLASSIFICATION and encoders.word_by_word(args['model'])
     decided('label_of_a_word', "first sub-token" if one_by_one else None, "every sub-token of a word has a label for this model")
+
+    # The seed of a run that trains its model draws the weights that are added to the model, a head or small matrices, then
+    # the order of the examples of each epoch and what the training drops: see `trainer.arguments_of_the_trainer`. The runs that
+    # were computed before only drew these weights with it: the library that trains seeded the rest again, with one seed for
+    # every run. They do not say what their seed draws: they are other runs, and have other names. A run that trains nothing
+    # draws nothing of this: the examples that it shows are chosen by a digest of its seed
+    trains = args['method'] not in methods.WITHOUT_TRAINING
+    decided('seed_draws', ORDER_AND_DROPOUT if trains else None, "what the seed of the run draws while the run trains")
 
     # What the run is computed on: one GPU, unless it is said otherwise
     try:

@@ -27,7 +27,7 @@ TRAINING = ["python", "-m", "drbenchmark.train.cli", "--tasks", TASK, "--models"
 # What follows the tasks and the model in this command: the options of the runs
 OPTIONS = TRAINING[7:]
 # The runs of the tutorial, by seed: their names are built from the arguments of this command
-RUNS = ["DrBenchmark-quaero-ner_medline-988fab3d3f682c77", "DrBenchmark-quaero-ner_medline-21c0011d339ba72a"]
+RUNS = ["DrBenchmark-quaero-ner_medline-66765a58aa49255c", "DrBenchmark-quaero-ner_medline-349383b8efbd1cfb"]
 # What the first run says of where its values come from: the files that it reads, typed at the root of the repository, then its options
 CONFIGURATION = "Configuration: recipes/quaero/yaml/ner.yaml, then config.yaml, then the command line (--model_name Dr-BERT/DrBERT-7GB --seed 0 --epochs 5 --subset medline --offline false)"
 # Where the tutorial says that the repository is, in the outputs that have its path
@@ -236,7 +236,8 @@ def test_commands_of_the_tutorial_print_what_it_shows(tiny_bert, synthetic_data,
                 assert [shape(line) for line in shown_of_the_run][1:5] == [
                     "Training: N examples, N epochs, N steps", "validation set (N examples)", "epoch train loss loss overall precision overall recall overall fN overall accuracy macro fN",
                     "N N N N N N N N *"]
-                assert len([line for line in shown_of_the_run if shape(line) == "N N N N N N N N *"]) == 5
+                # Its five epochs: the first one is the best one so far, and each of the next ones has a star when it is
+                assert len([line for line in shown_of_the_run if shape(line).removesuffix(" *") == "N N N N N N N N"]) == 5
                 assert [shape(line) for line in shown_of_the_run][-5:] == [
                     "* The model of epoch N is kept: overall accuracy N on the validation set.", "Test set: N examples", "overall fN N", "overall accuracy N",
                     "Results: runs/quaero-ner_medline/RUN.json"]

@@ -351,6 +351,7 @@ def test_run_shows_every_argument_with_where_its_value_comes_from(tmp_path, monk
     args = {
         "config": str(tmp_path / "recipes" / "cas" / "yaml" / "pos.yaml"), "task": "cas-pos", "model": "Dr-BERT/DrBERT-7GB", "method": "full_finetuning",
         "seed": 0, "epochs": 10, "learning_rate": 1e-05, "offline": True, "keep_model": False, "shots": None, "strategy": None, "kept_epoch": None, "label_of_a_word": None,
+        "seed_draws": None,
         "run_dir": str(tmp_path / "runs" / "cas-pos"), "data_dir": "/somewhere/else/corpora", "something_new": 3,
     }
     origins = {
@@ -378,12 +379,12 @@ def test_run_shows_every_argument_with_where_its_value_comes_from(tmp_path, monk
         # What the run says of itself is not something that it lacks, and the YAML file of the task is in the line of the configuration
         "    without a value: shots, strategy",
     ]
-    assert display.NOT_PARAMETERS == ("config",) and display.ONLY_WITH_A_VALUE == ("kept_epoch", "label_of_a_word")
+    assert display.NOT_PARAMETERS == ("config",) and display.ONLY_WITH_A_VALUE == ("kept_epoch", "label_of_a_word", "seed_draws")
     assert len(set(display.PARAMETERS)) == len(display.PARAMETERS) and set(display.PATHS) <= set(display.PARAMETERS)
 
     # A run that has a value for each of its arguments has no last line
     written = []
-    display.parameters({"task": "cas-pos", "kept_epoch": None, "label_of_a_word": None}, {"task": "command line"}, write=written.append)
+    display.parameters({"task": "cas-pos", "kept_epoch": None, "label_of_a_word": None, "seed_draws": None}, {"task": "command line"}, write=written.append)
     assert written == ["Parameters: every argument of the run, and where its value comes from", "    task  cas-pos  command line"]
 
 
@@ -428,6 +429,8 @@ def test_run_shows_a_line_for_its_epoch_then_the_scores_of_its_test_set(task, ru
     assert cells.get("kept_epoch") == ((kept, "implicit: the score of the validation set that chooses the model of the task") if kept else None)
     # The tokenizer of this model says the word of a sub-token: the run has nothing to say of the label of a word
     assert "label_of_a_word" not in cells and "label_of_a_word" not in without and hyperparameters["label_of_a_word"] is None
+    # The seed of the run draws its training: the run says so, after what it says of its epoch
+    assert cells["seed_draws"] == ("order and dropout", "implicit: what the seed of the run draws while the run trains") and "seed_draws" not in without
     assert all(origin == "command line" or origin.startswith("implicit: ") or origin.endswith(".yaml") for _, origin in cells.values())
     state = result["trainer_state"]
     evaluation = next(entry for entry in state["log_history"] if "eval_loss" in entry)

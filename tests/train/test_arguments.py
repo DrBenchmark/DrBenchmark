@@ -1283,7 +1283,7 @@ def test_name_of_a_run_does_not_have_the_method_of_the_earlier_runs():
     assert len(others) == 10 and earlier not in others
     assert run_module.UNNAMED_VALUES == {
         "method": "full_finetuning", "architecture": "encoder", "prompt_digest": None, "shots": None, "lora_r": None, "lora_alpha": None, "lora_dropout": None,
-        "kept_epoch": None, "label_of_a_word": None, "half_precision": None, "shot_selection": None, "shot_encoder": None}
+        "kept_epoch": None, "label_of_a_word": None, "half_precision": None, "shot_selection": None, "shot_encoder": None, "seed_draws": None}
 
 
 def origins_of(task, *options, model=MODEL):
@@ -1514,6 +1514,36 @@ def test_half_precision_of_a_file_is_the_one_of_the_encoders(models_file, tmp_pa
     assert (args["half_precision"], origins["half_precision"]) == (True, str(config))
     args, origins = origins_of("cas-cls", "--seed", "1", "--method", "lora", model="Writer")
     assert args["half_precision"] is None and "half_precision" not in origins
+
+
+def test_run_that_draws_its_training_with_its_seed_is_not_a_run_of_before():
+    """A run was trained with the order of the examples and the dropout of one seed, whatever its own, until it said what its seed draws: the runs of before keep their names."""
+    arguments = {"task": "cas-pos", "model": MODEL, "seed": 0, "epochs": 10, "train_ratio": 1.0}
+    earlier = "DrBenchmark-cas-pos-18a79828a6db8664"
+    assert run_module.create_run_name(arguments) == run_module.create_run_name({**arguments, "seed_draws": None}) == earlier
+    assert run_module.ORDER_AND_DROPOUT == "order and dropout"
+    assert run_module.create_run_name({**arguments, "seed_draws": run_module.ORDER_AND_DROPOUT}) == "DrBenchmark-cas-pos-5106d00e44d4f153"
+
+
+def test_run_that_trains_its_model_says_what_its_seed_draws(models_file, monkeypatch):
+    """The seed of a run draws the order of its examples and what its training drops: every run that trains its model says so, and is named with it."""
+    monkeypatch.chdir(REPO)
+    trained = [(task, (), MODEL) for task in ("cas-pos", "cas-cls", "morfitt-cls", "frenchmedmcqa-mcqa", "clister-regr", "quaero-ner_emea")]
+    trained += [("cas-cls", ("--method", method), "Writer") for method in ("full_finetuning", "lora", "dora")]
+    for task, options, model in trained:
+        args, origins = origins_of(task, "--seed", "1", *options, model=model)
+        assert args["seed_draws"] == "order and dropout" and origins["seed_draws"] == "implicit: what the seed of the run draws while the run trains", (task, options)
+        # The name of before is the one of the same arguments, without what the run says of its seed
+        earlier = run_module.create_run_name({**args, "seed_draws": None})
+        assert run_module.create_run_name(args) != earlier and earlier == run_module.create_run_name({name: value for name, value in args.items() if name != "seed_draws"})
+    # `qlora` loads its weights on a GPU of NVIDIA, which is looked for when the run starts: its arguments are read as the ones of the other methods
+    args, _ = origins_of("cas-cls", "--seed", "1", "--method", "qlora", model="Writer")
+    assert args["seed_draws"] == "order and dropout"
+    # A run that trains nothing draws nothing while it trains: the examples that it shows are chosen by a digest of its seed. It keeps its name
+    for options in ((), ("--shots", "1"), ("--shots", "3"), ("--shots", "4", "--shot_selection", "balanced")):
+        args, origins = origins_of("cas-cls", "--seed", "1", *options, model="Writer")
+        assert args["seed_draws"] is None and "seed_draws" not in origins, options
+        assert run_module.create_run_name(args) == run_module.create_run_name({name: value for name, value in args.items() if name != "seed_draws"})
 
 
 def test_run_of_flaubert_that_scores_one_label_per_word_is_not_a_run_of_before():
@@ -1751,9 +1781,14 @@ def test_name_of_a_run_is_stable(parse):
     computes: if this test fails, the change gives a new name to all the runs, even to the ones
     it does not affect, and they are all computed again. The value of `config.yaml` is given,
     for the test not to depend on that file.
+
+    A run that trains its model says what its seed draws, since its seed draws the order of its
+    examples and what its training drops: it is another run than the one of before, whose name is the
+    one of the same arguments without it, as since the first scripts.
     """
     args = parse("cas-pos", "--seed", "0", "--max_position_embeddings", "512")
-    assert run_module.create_run_name(args) == "DrBenchmark-cas-pos-9eeabbd198d738d8"
+    assert run_module.create_run_name(args) == "DrBenchmark-cas-pos-d6e5ceddfd323fba"
+    assert run_module.create_run_name(but(args, "seed_draws")) == "DrBenchmark-cas-pos-9eeabbd198d738d8"
 
 
 @pytest.mark.parametrize("value, expected", [

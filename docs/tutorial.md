@@ -35,7 +35,7 @@ python -m drbenchmark.train.cli --tasks quaero-ner_medline --models Dr-BERT/DrBE
 - `--epochs 5`: 5 epochs instead of the 15 of the task, to make the tutorial short. The hyper-parameters of a task are in its YAML file, [recipes/quaero/yaml/ner.yaml](../recipes/quaero/yaml/ner.yaml): a run of the benchmark is given none on its command line.
 
 ```plain
-2026-11-22 14:37:36 INFO::Run 1 of 1: quaero-ner_medline, Dr-BERT/DrBERT-7GB, seed 0
+2026-11-26 18:46:19 INFO::Run 1 of 1: quaero-ner_medline, Dr-BERT/DrBERT-7GB, seed 0
 ...
 Configuration: recipes/quaero/yaml/ner.yaml, then config.yaml, then the command line (--model_name Dr-BERT/DrBERT-7GB --seed 0 --epochs 5 --subset medline --offline false)
 ...
@@ -43,27 +43,27 @@ Training: 833 examples, 5 epochs, 265 steps
 
                     validation set (832 examples)
  epoch  train loss    loss  overall precision  overall recall  overall f1  overall accuracy  macro f1
-     1      0.8822  0.6114             0.5017          0.5131      0.5074            0.8210    0.3029  *
-     2      0.4207  0.5852             0.5702          0.5167      0.5421            0.8358    0.3739  *
-     3      0.2199  0.6400             0.5377          0.5581      0.5477            0.8364    0.4244  *
-     4      0.1007  0.6976             0.5424          0.5665      0.5542            0.8396    0.4365  *
-     5      0.0440  0.7527             0.5379          0.5754      0.5560            0.8426    0.4415  *
+     1      0.8764  0.6365             0.4920          0.4953      0.4937            0.8144    0.3183  *
+     2      0.4132  0.5982             0.5027          0.5381      0.5198            0.8285    0.3838  *
+     3      0.2016  0.6705             0.4981          0.5812      0.5365            0.8256    0.4077
+     4      0.0965  0.6954             0.5571          0.5705      0.5638            0.8456    0.4485  *
+     5      0.0424  0.7424             0.5636          0.5781      0.5707            0.8459    0.4609  *
 
-* The model of epoch 5 is kept: overall accuracy 0.8426 on the validation set.
+* The model of epoch 5 is kept: overall accuracy 0.8459 on the validation set.
 ...
 Test set: 833 examples
-    overall f1        0.5664
-    overall accuracy  0.8424
-Results: runs/quaero-ner_medline/DrBenchmark-quaero-ner_medline-988fab3d3f682c77.json
-2026-11-22 14:38:46 INFO::1 run(s): 1 computed, 0 already computed, 0 failed
+    overall f1        0.5671
+    overall accuracy  0.8412
+Results: runs/quaero-ner_medline/DrBenchmark-quaero-ner_medline-66765a58aa49255c.json
+2026-11-26 18:47:32 INFO::1 run(s): 1 computed, 0 already computed, 0 failed
 ```
 
 The run first says where its values come from: the YAML file of its task, then `config.yaml`, whose values are the ones of every task, then the options of its command line, which the command gives it. Each one takes the place of the values before it: `--epochs 5` is here instead of the 15 epochs of the YAML file. It then lists every argument that it has, `Parameters:`, with where each value comes from: one of these files, the command line, or `implicit` for what nothing gave to it, as its method and the device that it is computed on ([train.md](./train.md) shows this list).
 
 The model is trained on the training set, and evaluated on the validation set after each epoch: each line of the table is an epoch, with the loss of the training, then the loss and the scores of the validation set, under the title that names it. A star marks an epoch whose model is the best one so far, by the score that chooses the model of the task: the accuracy for this one. The best one is the model of the run: it is evaluated on the test set, whose scores come last, and kept. The run writes:
 
-- its results, `runs/quaero-ner_medline/DrBenchmark-quaero-ner_medline-988fab3d3f682c77.json`: its scores and its predictions on the test set, its hyper-parameters and the versions that computed it;
-- its model, `models/fine_tuned/quaero-ner_medline/DrBenchmark-quaero-ner_medline-988fab3d3f682c77/`.
+- its results, `runs/quaero-ner_medline/DrBenchmark-quaero-ner_medline-66765a58aa49255c.json`: its scores and its predictions on the test set, its hyper-parameters and the versions that computed it;
+- its model, `models/fine_tuned/quaero-ner_medline/DrBenchmark-quaero-ner_medline-66765a58aa49255c/`.
 
 The name of a run is built from what it computes: its task, its model, its seed and its hyper-parameters. The same command names the same run, on every machine, with or without the network.
 
@@ -76,15 +76,15 @@ python -m drbenchmark.train.cli --tasks quaero-ner_medline --models Dr-BERT/DrBE
 ```
 
 ```plain
-2026-11-22 14:39:41 INFO::Run 1 of 1: quaero-ner_medline, Dr-BERT/DrBERT-7GB, seed 0
+2026-11-26 18:47:32 INFO::Run 1 of 1: quaero-ner_medline, Dr-BERT/DrBERT-7GB, seed 0
 ...
 This configuration was already computed (seed: 0, model: Dr-BERT/DrBERT-7GB).
 
 Test set: 833 examples
-    overall f1        0.5664
-    overall accuracy  0.8424
-Results: runs/quaero-ner_medline/DrBenchmark-quaero-ner_medline-988fab3d3f682c77.json
-2026-11-22 14:39:41 INFO::1 run(s): 0 computed, 1 already computed, 0 failed
+    overall f1        0.5671
+    overall accuracy  0.8412
+Results: runs/quaero-ner_medline/DrBenchmark-quaero-ner_medline-66765a58aa49255c.json
+2026-11-26 18:47:32 INFO::1 run(s): 0 computed, 1 already computed, 0 failed
 ```
 
 A score of the benchmark is the average of several runs that only differ by their seed: 4 runs in the paper. The command gives the seed 0 to the first run of a task for a model, the seed 1 to the second one, and so on. With `--nb-run 2`, the first run is skipped and the second one is computed:
@@ -94,17 +94,17 @@ python -m drbenchmark.train.cli --tasks quaero-ner_medline --models Dr-BERT/DrBE
 ```
 
 ```plain
-2026-11-22 14:39:41 INFO::Run 1 of 2: quaero-ner_medline, Dr-BERT/DrBERT-7GB, seed 0
+2026-11-26 18:47:32 INFO::Run 1 of 2: quaero-ner_medline, Dr-BERT/DrBERT-7GB, seed 0
 ...
 This configuration was already computed (seed: 0, model: Dr-BERT/DrBERT-7GB).
 ...
-2026-11-22 14:39:41 INFO::Run 2 of 2: quaero-ner_medline, Dr-BERT/DrBERT-7GB, seed 1
+2026-11-26 18:47:33 INFO::Run 2 of 2: quaero-ner_medline, Dr-BERT/DrBERT-7GB, seed 1
 ...
 
 task                model               seed  run               test set
-quaero-ner_medline  Dr-BERT/DrBERT-7GB  0     already computed  overall f1 0.5664, overall accuracy 0.8424
-quaero-ner_medline  Dr-BERT/DrBERT-7GB  1     computed          overall f1 0.5623, overall accuracy 0.8410
-2026-11-22 14:40:54 INFO::2 run(s): 1 computed, 1 already computed, 0 failed
+quaero-ner_medline  Dr-BERT/DrBERT-7GB  0     already computed  overall f1 0.5671, overall accuracy 0.8412
+quaero-ner_medline  Dr-BERT/DrBERT-7GB  1     computed          overall f1 0.5653, overall accuracy 0.8399
+2026-11-26 18:48:47 INFO::2 run(s): 1 computed, 1 already computed, 0 failed
 ```
 
 With several runs, the command ends with a table of them: what each run did, and what it got on its test set.
@@ -132,12 +132,12 @@ The tool reads the results of every run of every task. `reports/results.json` ha
     "Dr-BERT/DrBERT-7GB": {
         "quaero|ner_medline|1.0": {
             "overall_f1": [
-                0.5622881355932203,
-                0.5663716814159292
+                0.5653355634538993,
+                0.567062818336163
             ],
             "overall_accuracy": [
-                0.8410449820623678,
-                0.8424247999264097
+                0.8399411277711342,
+                0.8412289577775733
             ]
         }
     }
@@ -157,12 +157,12 @@ dataset,task,metric,Dr-BERT/DrBERT-7GB,Dr-BERT/DrBERT-7GB (std)
 CAS,POS,F1,,
 ESSAI,POS,F1,,
 QUAERO,NER EMEA,F1,,
-QUAERO,NER MEDLINE,F1,56.43,0.29
+QUAERO,NER MEDLINE,F1,56.62,0.12
 E3C,NER Clinical,F1,,
 ...
 ```
 
-The F1 of the two runs is 56.43 on average, and their standard deviation is 0.29. The other tasks have no run. The table expects 4 runs for a task: `--nb-run 2` is for the two runs of the tutorial. Without `--csv`, it is written in an Excel file, `reports/overall_results_2runs.xlsx`. The other tools that read the runs are described in [tools.md](./tools.md).
+The F1 of the two runs is 56.62 on average, and their standard deviation is 0.12. The other tasks have no run. The table expects 4 runs for a task: `--nb-run 2` is for the two runs of the tutorial. Without `--csv`, it is written in an Excel file, `reports/overall_results_2runs.xlsx`. The other tools that read the runs are described in [tools.md](./tools.md).
 
 ## 4. Test the model on a sentence
 
@@ -174,8 +174,8 @@ python -m drbenchmark.predict.cli --list
 
 ```plain
 task                model               seed  validation                 test                        kept model
-quaero-ner_medline  Dr-BERT/DrBERT-7GB  0     0.8426 (overall_accuracy)  f1 0.5664, accuracy 0.8424  yes, taken
-quaero-ner_medline  Dr-BERT/DrBERT-7GB  1     0.8419 (overall_accuracy)  f1 0.5623, accuracy 0.8410  yes
+quaero-ner_medline  Dr-BERT/DrBERT-7GB  0     0.8459 (overall_accuracy)  f1 0.5671, accuracy 0.8412  yes, taken
+quaero-ner_medline  Dr-BERT/DrBERT-7GB  1     0.8416 (overall_accuracy)  f1 0.5653, accuracy 0.8399  yes
 
 validation: score, on the validation set, of the checkpoint that the run kept. For a task and a model, the model that is taken is the one of the run with the best one, among the runs on the whole training set.
 ```
@@ -187,11 +187,11 @@ python -m drbenchmark.predict.cli --task quaero-ner_medline --model Dr-BERT/DrBE
 ```
 
 ```plain
-Model: Dr-BERT/DrBERT-7GB fine-tuned on quaero-ner_medline, seed 0 (validation overall_accuracy: 0.8426, the best of the 2 runs that kept their model)
-Une [femme de 44 ans]/LIVB était hospitalisée pour une [toux sèche]/DISO .
+Model: Dr-BERT/DrBERT-7GB fine-tuned on quaero-ner_medline, seed 0 (validation overall_accuracy: 0.8459, the best of the 2 runs that kept their model)
+Une [femme de 44 ans]/LIVB était hospitalisée/PROC pour une [toux sèche]/DISO .
 ```
 
-The words between brackets are an entity, followed by its class: a living being (`LIVB`) and a disorder (`DISO`), two of the ten classes of QUAERO, which [its README](../recipes/quaero/README.md) lists. The other words are in no entity.
+An entity is followed by its class, and its words are between brackets when it has several: a living being (`LIVB`), a procedure (`PROC`) and a disorder (`DISO`), three of the ten classes of QUAERO, which [its README](../recipes/quaero/README.md) lists. The other words are in no entity.
 
 - Without a sentence, the command asks for sentences, until an empty line.
 - `--input sentences.txt` labels the sentences of a file, and `--evaluate corpus.conll` scores the model on an annotated corpus of yours: [predict.md](./predict.md#files) has the forms of these files.
@@ -204,23 +204,23 @@ python -m drbenchmark.tools.cli show-prediction-errors --task quaero-ner_medline
 ```
 
 ```plain
-Run: /path/to/DrBenchmark/runs/quaero-ner_medline/DrBenchmark-quaero-ner_medline-988fab3d3f682c77.json
+Run: /path/to/DrBenchmark/runs/quaero-ner_medline/DrBenchmark-quaero-ner_medline-66765a58aa49255c.json
 Task quaero-ner_medline, model Dr-BERT/DrBERT-7GB, seed 0 (other seeds: 1)
-833 examples of the test set, 635 with an error
+833 examples of the test set, 630 with an error
 
-Confusions: 1713 wrong labels among the ones of 10871 words
+Confusions: 1726 wrong labels among the ones of 10871 words
     expected -> predicted: number of times
-    I-DISO -> O: 117
-    B-PROC -> O: 86
-    O -> I-DISO: 77
-    O -> B-PROC: 76
-    I-PROC -> O: 73
-    ... and 170 other confusions, 1284 times in all
+    I-DISO -> O: 132
+    B-PROC -> O: 92
+    I-PROC -> O: 84
+    O -> B-PROC: 78
+    O -> B-DISO: 66
+    ... and 161 other confusions, 1274 times in all
 
-Examples with an error: 2 of 635
+Examples with an error: 2 of 630
 
-[0] 3 wrong labels
-    Etude du contenu du trou [O -> B-ANAT] transversaire [O -> I-ANAT] chez l' Africain [B-LIVB -> B-GEOG] à Dakar
+[0] 2 wrong labels
+    Etude du contenu du trou [O -> B-ANAT] transversaire [O -> I-ANAT] chez l' Africain à Dakar
 
 [2] 5 wrong labels
     Note concernant les récents cas de tuberculose bovine [I-DISO -> B-LIVB] ( Mycobacterium [B-DISO -> B-LIVB] bovis [I-DISO -> I-LIVB] ) observés [B-PROC -> O] à l' abattoir [B-OBJC -> B-PROC] de Dakar
@@ -237,7 +237,7 @@ python -m drbenchmark.model.cli remove --fine-tuned
 ```
 
 ```plain
-/path/to/DrBenchmark/models/fine_tuned/quaero-ner_medline/DrBenchmark-quaero-ner_medline-21c0011d339ba72a  445.3 MB  (quaero-ner_medline, Dr-BERT/DrBERT-7GB, seed 1)
+/path/to/DrBenchmark/models/fine_tuned/quaero-ner_medline/DrBenchmark-quaero-ner_medline-349383b8efbd1cfb  445.3 MB  (quaero-ner_medline, Dr-BERT/DrBERT-7GB, seed 1)
 1 model to remove, 445.3 MB: 1 model stays. Nothing was removed: give --yes to remove them.
 ```
 
@@ -249,7 +249,7 @@ python -m drbenchmark.model.cli remove --fine-tuned
 
 ```bash
 python -m drbenchmark.model.cli remove --fine-tuned --task quaero-ner_medline --model Dr-BERT/DrBERT-7GB --all --yes
-rm runs/quaero-ner_medline/DrBenchmark-quaero-ner_medline-988fab3d3f682c77.json runs/quaero-ner_medline/DrBenchmark-quaero-ner_medline-21c0011d339ba72a.json
+rm runs/quaero-ner_medline/DrBenchmark-quaero-ner_medline-66765a58aa49255c.json runs/quaero-ner_medline/DrBenchmark-quaero-ner_medline-349383b8efbd1cfb.json
 ```
 
 - **The whole benchmark**: `python -m drbenchmark.train.cli --tasks all --nb-run 4` does 4 runs of every task for each model of `models.yaml`, which is where [other models](../README.md#evaluate-other-models) are added. With `--devices 4`, four runs are done at the same time, each on a GPU of its own, and on a cluster `--slurm <profile>` writes a job array with one job per run: see [What the runs are computed on](../README.md#what-the-runs-are-computed-on) and [Running with SLURM](../README.md#running-with-slurm).

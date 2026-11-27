@@ -43,10 +43,17 @@ EARLIER_NAMES = {"train_ratio": "fewshot"}
 # until they said that they score the one of the first sub-token of each word: other runs too, under other names.
 # `half_precision` is asked by the runs that fine-tune an encoder with numbers of 16 bits: the other ones have no value for it.
 # `shot_selection` is how a run chooses the examples that it shows to a decoder, when it does not draw them with its seed
-# as every run did before there was a choice, and `shot_encoder` the encoder of the ones that are the closest to an example
+# as every run did before there was a choice, and `shot_encoder` the encoder of the ones that are the closest to an example.
+# `seed_draws` is what the seed of a run draws while the run trains, for the runs that say it: the order of the examples of
+# each epoch and what the training drops. The runs that were computed before only drew with their seed the weights that
+# are added to their model, a head or small matrices: they were all trained with the order and the dropout of one seed,
+# the one of the library that trains. A run that says it is another run, under another name.
 UNNAMED_VALUES = {
     "method": "full_finetuning", "architecture": "encoder", "prompt_digest": None, "shots": None, "lora_r": None, "lora_alpha": None, "lora_dropout": None,
-    "kept_epoch": None, "label_of_a_word": None, "half_precision": None, "shot_selection": None, "shot_encoder": None}
+    "kept_epoch": None, "label_of_a_word": None, "half_precision": None, "shot_selection": None, "shot_encoder": None, "seed_draws": None}
+
+# What a run that trains its model says of its seed, `seed_draws`: see `UNNAMED_VALUES`
+ORDER_AND_DROPOUT = "order and dropout"
 
 # What follows the name of a run in the name of the directory of its checkpoints, which is removed at its end
 CHECKPOINTS = ".checkpoints"

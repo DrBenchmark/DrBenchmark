@@ -9,10 +9,12 @@ Before the package `drbenchmark`, each recipe had its data, its results and its 
 
 A run is named after what it computes: its task, its model, its seed and its hyper-parameters.
 Its earlier name also depended on where its files were and on the offline mode. A run that is
-moved gets the name that it has now: the command that trains does not compute it again.
+moved is read by the tools where it is: its scores are collected, and its model predicts.
 Its results say which model it fine-tuned (`model`) and where they were (`migrated_from`).
-The run of a task whose checkpoint is now chosen on another score does not say which epoch it
-kept: it gets the name of such a run, a run of before, and the run of today is another one.
+It was trained with the order of the examples and the dropout of one seed, whatever its own, and
+does not say what its seed draws: it gets the name of such a run, a run of before, and the run of
+today, which the command that trains computes, is another one. In the same way, the run of a task
+whose checkpoint is now chosen on another score does not say which epoch it kept.
 
 The YAML file of a recipe of your own that still gives the three directories of the earlier
 layout loses these lines: the directories are now the ones of the repository.

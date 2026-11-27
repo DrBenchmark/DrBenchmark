@@ -62,6 +62,16 @@ def arguments_now(monkeypatch, task_name, model, *options):
     return vars(script_arguments.parse_args())
 
 
+def name_before(arguments):
+    """The name that a run of the earlier scripts has now, from the arguments of the run of today: the one of a run that does not say what its seed draws.
+
+    The earlier scripts trained every run with the order of the examples and the dropout of one
+    seed. A run of today says that its seed draws them: it is another run, under another name.
+    """
+    assert arguments["seed_draws"] == run_module.ORDER_AND_DROPOUT
+    return run_module.create_run_name({**arguments, "seed_draws": None})
+
+
 def earlier_results(repository, arguments, name, model_name, hub_model_name=..., kept=True, **changes):
     """Write the results of a run as the earlier scripts did, in the recipe of its task, with the model that it kept.
 
@@ -119,20 +129,25 @@ WAYS_TO_WRITE_THE_MODEL = {
     ("e3c-ner_clinical", ["--seed", "0", "--epochs", "2", "--train_ratio", "0.5"]),
     ("morfitt-cls", ["--seed", "1", "--max_position_embeddings", "128", "--batch_size", "4"]),
 ])
-def test_moved_run_has_the_name_that_the_scripts_give_it_now(task_name, options, way, repository, migrate, monkeypatch):
-    """The command that trains finds the runs that are moved: it does not compute them again."""
+def test_moved_run_has_the_name_of_a_run_of_before(task_name, options, way, repository, migrate, monkeypatch):
+    """A run that is moved has the name that the scripts give now to a run of before, whatever wrote its model: the same arguments, without what a run of today says of its seed.
+
+    The command that trains does not take it for the run of today, which draws the order of its
+    examples and what its training drops with its seed: it computes this one.
+    """
     now = arguments_now(monkeypatch, task_name, MODEL, *options)
     earlier_results(repository, now, "DrBenchmark-earlier-name", **WAYS_TO_WRITE_THE_MODEL[way])
 
     migrate("--move")
-    assert tree(repository / "runs") == [f"{task_name}/{run_module.create_run_name(now)}.json"]
-    assert os.path.isfile(run_module.get_run_path(now))
-    with pytest.raises(SystemExit) as stopped:
-        arguments_now(monkeypatch, task_name, MODEL, *options)
-    assert stopped.value.code == 0
+    assert tree(repository / "runs") == [f"{task_name}/{name_before(now)}.json"]
+    assert name_before(now) != run_module.create_run_name(now) and not os.path.exists(run_module.get_run_path(now))
+    # The script of the run of today does not stop on it
+    assert arguments_now(monkeypatch, task_name, MODEL, *options) == now
+    # The run of before is the one that a script of before the seed drew anything else would look for: it is not computed again by such a script
+    assert os.path.isfile(os.path.join(now["run_dir"], f"{name_before(now)}.json"))
 
 
-def test_run_of_the_first_scripts_has_the_name_that_the_scripts_give_it_now(repository, migrate, monkeypatch):
+def test_run_of_the_first_scripts_has_the_name_of_a_run_of_before(repository, migrate, monkeypatch):
     """They had neither the options that came later, nor numbers for what their YAML files wrote `1e-5`."""
     now = arguments_now(monkeypatch, "cas-pos", MODEL, "--seed", "2")
     assert (now["learning_rate"], now["gradient_accumulation_steps"], now["max_train_samples"]) == (1e-5, 1, None)
@@ -140,7 +155,7 @@ def test_run_of_the_first_scripts_has_the_name_that_the_scripts_give_it_now(repo
         repository, now, "DrBenchmark-first-scripts", MODEL, learning_rate="1e-5", weight_decay="0.01", gradient_accumulation_steps=...,
         max_train_samples=..., max_val_samples=..., max_test_samples=..., keep_model=...)
     migrate("--move")
-    assert tree(repository / "runs") == [f"cas-pos/{run_module.create_run_name(now)}.json"]
+    assert tree(repository / "runs") == [f"cas-pos/{name_before(now)}.json"]
 
 
 @pytest.mark.parametrize("in_the_repository", [True, False])
@@ -155,7 +170,7 @@ def test_run_of_a_model_that_is_a_directory_keeps_its_model(in_the_repository, r
     earlier_results(repository, now, "DrBenchmark-directory", written, None)
     migrate("--move")
     (results,) = (repository / "runs" / "cas-pos").glob("*.json")
-    assert results.stem == run_module.create_run_name(now)
+    assert results.stem == name_before(now)
     assert read_json(results)["hyperparameters"]["model"] == now["model"]
 
 
@@ -163,7 +178,7 @@ def test_results_and_kept_model_are_moved(repository, migrate, monkeypatch):
     now = arguments_now(monkeypatch, "cas-pos", MODEL, "--seed", "0")
     earlier = earlier_results(repository, now, "DrBenchmark-cas-pos-0123456789abcdef", COPY, MODEL)
     before = read_json(earlier)
-    name = run_module.create_run_name(now)
+    name = name_before(now)
 
     assert migrate("--move") == [
         "runs:",
@@ -195,7 +210,7 @@ def test_nothing_is_moved_unless_it_is_asked(repository, migrate, monkeypatch):
     now = arguments_now(monkeypatch, "cas-pos", MODEL, "--seed", "0")
     earlier_results(repository, now, "DrBenchmark-earlier", MODEL, MODEL)
     before = tree(repository)
-    name = run_module.create_run_name(now)
+    name = name_before(now)
 
     lines = migrate()
     assert lines == [
@@ -215,7 +230,7 @@ def test_run_computed_with_and_without_the_network_is_one_run(repository, migrat
     now = arguments_now(monkeypatch, "cas-pos", MODEL, "--seed", "0")
     earlier_results(repository, now, "DrBenchmark-a-with-the-network", MODEL, MODEL, offline=False)
     second = earlier_results(repository, now, "DrBenchmark-b-without-the-network", COPY, MODEL, offline=True)
-    name = run_module.create_run_name(now)
+    name = name_before(now)
 
     lines = migrate("--move")
     assert lines[-3:] == [
@@ -244,7 +259,7 @@ def test_run_whose_model_is_not_known_is_left(repository, migrate, monkeypatch):
 
     (repository / "models.yaml").write_text(f"DrBERT-FS: {MODEL}\nOther: Other-Org/Other-Model\n")
     migrate("--move")
-    assert tree(repository / "runs") == [f"cas-pos/{run_module.create_run_name(now)}.json"]
+    assert tree(repository / "runs") == [f"cas-pos/{name_before(now)}.json"]
 
 
 def test_name_of_a_model_is_the_one_that_another_run_wrote(repository, migrate, monkeypatch):
@@ -254,11 +269,11 @@ def test_name_of_a_model_is_the_one_that_another_run_wrote(repository, migrate, 
     other = arguments_now(monkeypatch, "cas-cls", "Other-Org/Other-Model", "--seed", "0")
     earlier_results(repository, other, "DrBenchmark-with-its-name", "../../../models/other-org_other-model", "Other-Org/Other-Model", offline=True)
     migrate("--move")
-    # The run of a classification of before did not say which epoch it kept: it is moved under the name of a run that does not,
-    # which is not the run of today, whose model is the one of the epoch of the highest weighted F1
-    before = {**other, "kept_epoch": None}
-    assert other["kept_epoch"] == "highest weighted_f1" and run_module.create_run_name(before) != run_module.create_run_name(other)
-    assert tree(repository / "runs") == [f"cas-cls/{run_module.create_run_name(before)}.json", f"cas-pos/{run_module.create_run_name(now)}.json"]
+    # The run of a classification of before did not say which epoch it kept either: it is moved under the name of a run that says
+    # neither, which is not the run of today, whose model is the one of the epoch of the highest weighted F1
+    before = {**other, "kept_epoch": None, "seed_draws": None}
+    assert other["kept_epoch"] == "highest weighted_f1" and run_module.create_run_name(before) != run_module.create_run_name({**other, "seed_draws": None})
+    assert tree(repository / "runs") == [f"cas-cls/{run_module.create_run_name(before)}.json", f"cas-pos/{name_before(now)}.json"]
 
 
 def test_runs_without_their_model_are_moved(repository, migrate, monkeypatch):
@@ -268,7 +283,7 @@ def test_runs_without_their_model_are_moved(repository, migrate, monkeypatch):
     earlier_results(repository, removed, "DrBenchmark-removed", MODEL, MODEL, kept=False)
 
     lines = migrate("--move")
-    names = [run_module.create_run_name(arguments) for arguments in (not_kept, removed)]
+    names = [name_before(arguments) for arguments in (not_kept, removed)]
     assert lines[1:3] == [
         f"  recipes/cas/runs/DrBenchmark-not-kept.json -> runs/cas-pos/{names[0]}.json (its model was not kept)",
         f"  recipes/cas/runs/DrBenchmark-removed.json -> runs/cas-pos/{names[1]}.json (its model is not there any more)",
@@ -290,7 +305,7 @@ def test_model_that_was_kept_out_of_the_recipe_stays_there(repository, migrate, 
     results["model_name"] = str(elsewhere)
     earlier.write_text(json.dumps(results))
 
-    name = run_module.create_run_name(now)
+    name = name_before(now)
     assert migrate("--move")[1] == f"  recipes/cas/runs/DrBenchmark-elsewhere.json -> runs/cas-pos/{name}.json (its model stays in {elsewhere})"
     run = runs_reader.read_run(str(repository / "runs" / "cas-pos" / f"{name}.json"))
     assert run.model_dir == str(elsewhere) and (elsewhere / "config.json").is_file()
@@ -304,7 +319,7 @@ def test_model_of_results_that_were_copied_from_another_machine_is_found(reposit
     results["model_name"] = "/scratch/someone/DrBenchmark/recipes/cas/save_models/DrBenchmark-copied_best_model"
     earlier.write_text(json.dumps(results))
 
-    name = run_module.create_run_name(now)
+    name = name_before(now)
     assert migrate("--move")[1] == f"  recipes/cas/runs/DrBenchmark-copied.json -> runs/cas-pos/{name}.json (with its model, models/fine_tuned/cas-pos/{name})"
     run = runs_reader.read_run(str(repository / "runs" / "cas-pos" / f"{name}.json"))
     assert run.model_dir == str(repository / "models" / "fine_tuned" / "cas-pos" / name) and run.missing is None
@@ -524,11 +539,12 @@ def test_yaml_file_of_a_recipe_of_one_s_own_loses_the_three_directories(reposito
 
 
 @pytest.mark.e2e
-def test_run_of_the_earlier_layout_is_not_computed_again(tiny_bert, synthetic_data, tmp_path):
+def test_run_of_the_earlier_layout_is_read_where_it_is_moved(tiny_bert, synthetic_data, tmp_path):
     """A repository of the earlier layout, with a run, its model, its dataset and the copy of a model: after the tool, the commands find them.
 
     The run is a real one, computed by the command that trains: its files are put where the
-    earlier scripts wrote them, with the arguments that they wrote.
+    earlier scripts wrote them, with the arguments that they wrote. It is a run of before: its
+    model predicts, and the command that trains computes the run of today next to it.
     """
     repository = tmp_path / "repository"
     recipe = repository / "recipes" / "cas"
@@ -546,7 +562,7 @@ def test_run_of_the_earlier_layout_is_not_computed_again(tiny_bert, synthetic_da
 
     assert "INFO::1 run(s): 1 computed, 0 already computed, 0 failed" in train()
     (results,) = (repository / "runs" / "cas-pos").glob("*.json")
-    name = results.stem
+    today = results.stem
 
     # The earlier layout: the results and the model in the recipe, under another name, and the dataset as `datasets` saved it
     written = read_json(results)
@@ -557,10 +573,15 @@ def test_run_of_the_earlier_layout_is_not_computed_again(tiny_bert, synthetic_da
     earlier = dict(written, model_name="../save_models/DrBenchmark-cas-pos-0123456789abcdef_best_model", hyperparameters=hyperparameters)
     (recipe / "runs").mkdir()
     (recipe / "runs" / "DrBenchmark-cas-pos-0123456789abcdef.json").write_text(json.dumps(earlier))
-    shutil.move(repository / "models" / "fine_tuned" / "cas-pos" / name, recipe / "save_models" / "DrBenchmark-cas-pos-0123456789abcdef_best_model")
+    shutil.move(repository / "models" / "fine_tuned" / "cas-pos" / today, recipe / "save_models" / "DrBenchmark-cas-pos-0123456789abcdef_best_model")
     shutil.move(repository / "corpora" / "cas" / "pos" / "dataset", recipe / "data" / "local_hf_pos")
     for directory in ("runs", "models", "corpora"):
         shutil.rmtree(repository / directory)
+
+    # The earlier scripts did not say what the seed of a run draws: the run is moved under the name of the same arguments without it
+    assert written["hyperparameters"]["seed_draws"] == "order and dropout" and "seed_draws" not in hyperparameters
+    name = run_module.create_run_name({**written["hyperparameters"], "seed_draws": None})
+    assert name != today
 
     completed = run_tool("migrate-layout", repository, "--move", cwd=tmp_path)
     assert completed.returncode == 0, completed.stderr[-3000:]
@@ -572,12 +593,15 @@ def test_run_of_the_earlier_layout_is_not_computed_again(tiny_bert, synthetic_da
         "Moved: 1 runs, 1 corpora, 0 copies of models, 0 YAML files.",
     ]
     assert sorted(path.name for path in recipe.iterdir()) == ["scripts", "yaml"]
-    # Its results are moved as they are, with the earlier name: the run is still the one that the command names
+    # Its results are moved as they are, with the earlier name of the proportion of the training set
     moved = read_json(repository / "runs" / "cas-pos" / f"{name}.json")["hyperparameters"]
-    assert moved["fewshot"] == 1.0 and "train_ratio" not in moved
+    assert moved["fewshot"] == 1.0 and "train_ratio" not in moved and "seed_draws" not in moved
 
-    # The run is the one that the command asks for, and its model predicts
-    assert "INFO::1 run(s): 0 computed, 1 already computed, 0 failed" in train()
+    # Its model predicts
     completed = python_m("drbenchmark.predict.cli", "--task", "cas-pos", "--model", tiny_bert, "le patient présente une douleur", repository=repository)
     assert completed.returncode == 0, completed.stderr[-3000:]
     assert completed.stdout.count("/") == 5 and "fine-tuned on cas-pos, seed 0" in completed.stderr
+    # The command that trains asks for the run of today, which draws its training with its seed: it computes it, next to the run of before
+    assert "INFO::1 run(s): 1 computed, 0 already computed, 0 failed" in train()
+    assert sorted(path.stem for path in (repository / "runs" / "cas-pos").glob("*.json")) == sorted([name, today])
+    assert "INFO::1 run(s): 0 computed, 1 already computed, 0 failed" in train()

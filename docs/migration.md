@@ -11,7 +11,7 @@ python -m drbenchmark.tools.cli migrate-layout               # lists what would 
 python -m drbenchmark.tools.cli migrate-layout --move        # moves it
 ```
 
-`migrate-layout` moves the runs, the kept models, the corpora and the copies of the models to their new places. **A run that was computed is not computed again**: it gets the name that it has now, which the command that trains looks for. The runs of the tasks whose checkpoint is now chosen on another score ([below](#what-changed-for-a-run)) did not say which epoch they kept: they are moved under the names of such runs, and the command computes the ones of today. Nothing is replaced, and what cannot be moved is listed with the reason: see [tools.md](./tools.md#migrate-layout).
+`migrate-layout` moves the runs, the kept models, the corpora and the copies of the models to their new places. **A run that was computed is read where it is moved**: its scores are collected, and its model predicts. It is a run of before: it was trained with the order of the examples and the dropout of one seed, whatever its own ([below](#what-changed-for-a-run)), and gets the name that such a run has now. **The command that trains computes the runs of today**, which draw them with their seed, next to the ones of before. Nothing is replaced, and what cannot be moved is listed with the reason: see [tools.md](./tools.md#migrate-layout).
 
 Then:
 
@@ -75,6 +75,7 @@ The names of the files follow four rules: lower case and underscores; a name say
 ## What changed for a run
 
 - **Its name** is built from what it computes: its task, its model, its seed and its hyper-parameters. It no longer depends on where its files are, nor on the offline mode: a run that was computed with the network is not computed again without it.
+- **Its seed** draws the order of the examples of each epoch and what its training drops, with the weights that are added to its model. Since the first version of the benchmark, the library that trains seeded the first two again with a seed of its own, which the scripts did not give to it: every run of a task read its examples in the same order and dropped the same numbers, whatever its seed, and the standard deviations of the paper are the ones of the added weights alone. A run of today says what its seed draws, `seed_draws`, and has another name: the command that trains computes every run that trains its model again, the results of before stay where they are, and `collect-and-average-scores` does not average the ones with the others, and says how many runs of before it reads. Move the results of before out of `runs/<task>/` to build the tables of today. See [train.md](./train.md).
 - **Its model** is named in its results (`model`): the name on the HuggingFace Hub, with or without the network.
 - **Its results** also say what it was trained on (`hardware`), and which revision of its model and which corpus it read (`sources`).
 - **`--offline`** only forbids the network. The corpus is read in the same directory in both modes: with the network, it is downloaded and saved there first when it is not.

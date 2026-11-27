@@ -27,7 +27,7 @@ from glob import glob
 from collections import Counter, defaultdict
 
 from ...model.encoders import word_by_word
-from ...model.methods import FULL_FINETUNING
+from ...model.methods import FULL_FINETUNING, WITHOUT_TRAINING
 from ...model.store import ENCODER
 from ...model.store import earlier_copy_name, models_to_evaluate, name_in_results
 from ...train.runs import limits_of, train_ratio_of
@@ -57,6 +57,8 @@ MODEL_REVISION = "model_revision"
 KEPT_EPOCH = "kept_epoch"
 # The sub-token whose label is the one of its word: only the runs of a model that is given its words one by one say it, see `earlier_word_by_word`
 LABEL_OF_A_WORD = "label_of_a_word"
+# What the seed of a run draws while the run trains: the runs that train their model say it, see `earlier_seed`
+SEED_DRAWS = "seed_draws"
 DESCRIPTIONS = {
     EFFECTIVE_BATCH_SIZE: "batch_size x gradient_accumulation_steps",
     UPDATES_PER_EPOCH: "measured: updates of the weights during the training / epochs",
@@ -69,6 +71,8 @@ DESCRIPTIONS = {
     "shot_selection": "how the examples that a decoder is shown are chosen: a run that does not say it drew them with its seed",
     "shot_encoder": "the encoder that says which examples are the closest to an example, for the runs that show these ones",
     LABEL_OF_A_WORD: "the sub-token whose label is the one of its word, for FlauBERT on a task that labels words: a run that does not say it scored one label per sub-token",
+    SEED_DRAWS: ("what the seed of a run draws while the run trains, the order of its examples and what its training drops: a run that does not say it "
+                 "was trained with the order and the dropout of one seed, whatever its own"),
 }
 # The name of the first prompt of a task, in the recipes of the benchmark: the runs that were asked it are not named with it
 FIRST_PROMPT = "default"
@@ -180,6 +184,19 @@ def earlier_word_by_word(hyperparameters):
     model = str(hyperparameters.get("model") or hyperparameters.get("model_name") or "")
     return (kind is registry.TOKEN_CLASSIFICATION and hyperparameters.get("architecture", ENCODER) == ENCODER
             and word_by_word(model) and hyperparameters.get(LABEL_OF_A_WORD) is None)
+
+
+def earlier_seed(hyperparameters):
+    """Whether a run trained its model before the seed of a run drew the order of its examples and what its training drops.
+
+    The library that trains seeds again what draws random numbers when it starts, with a seed of its
+    own that the scripts did not give to it. These runs drew with their seed the weights that are
+    added to their model, a head or small matrices, and were all trained with the order of the
+    examples and the dropout of this one seed: the standard deviation of their scores is the one of
+    these weights alone. A run that draws the three with its seed says so, `seed_draws`, and has
+    another name. A run that trains nothing draws nothing of them.
+    """
+    return hyperparameters.get("method", FULL_FINETUNING) not in WITHOUT_TRAINING and hyperparameters.get(SEED_DRAWS) is None
 
 
 def configuration(data):
@@ -348,6 +365,8 @@ def main():
     earlier = 0
     # The runs of FlauBERT that scored one label per sub-token: see `earlier_word_by_word`
     per_sub_token = 0
+    # The runs that were trained with the order of the examples and the dropout of one seed: see `earlier_seed`
+    one_seed = 0
     for file_path in tqdm(file_paths):
 
         with open(file_path) as f_json:
@@ -359,6 +378,7 @@ def main():
             continue
         earlier += earlier_similarity(hyperparameters)
         per_sub_token += earlier_word_by_word(hyperparameters)
+        one_seed += earlier_seed(hyperparameters)
         scores = registry.scores_of(hyperparameters['task'], data["metrics"])
         read.append((file_path, hyperparameters, scores, configuration(data)))
         environments.append(data.get("environment") or {})
@@ -378,6 +398,11 @@ def main():
         print(f"{per_sub_token} run{'s' if per_sub_token > 1 else ''} of FlauBERT on a task that labels words {'were' if per_sub_token > 1 else 'was'} computed before such a run "
               "scored one label per word: the label of each sub-token of a word was scored, and the scores are not the ones of the words. "
               "The command that trains computes these runs again, under other names.")
+
+    if one_seed:
+        print(f"{one_seed} run{'s' if one_seed > 1 else ''} {'were' if one_seed > 1 else 'was'} trained before the seed of a run drew the order of its examples and what "
+              "its training drops: these runs all have the order and the dropout of one seed, and the standard deviation of their scores is the one of the "
+              "weights that are added to their model alone. The command that trains computes these runs again, under other names.")
 
     for differences_between_the_runs in (different_versions(environments), different_hardware(hardware)):
         if differences_between_the_runs:

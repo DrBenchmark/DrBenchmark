@@ -17,8 +17,8 @@ from drbenchmark.train import arguments as script_arguments, distributed
 
 def arguments_of(trainer, tmp_path, metric, devices="cpu", half_precision=None, strategy=None, **more):
     """The arguments that the Trainer of a run is given, for a score that chooses its checkpoint."""
-    args = argparse.Namespace(output_dir=str(tmp_path / "models"), batch_size=4, learning_rate=2e-5, gradient_accumulation_steps=1, epochs=2,
-                              weight_decay=0.01, devices=devices, strategy=strategy, half_precision=half_precision)
+    args = argparse.Namespace(output_dir=str(tmp_path / "models"), batch_size=4, learning_rate=2e-5, gradient_accumulation_steps=1, epochs=more.pop("epochs", 2),
+                              weight_decay=0.01, devices=devices, strategy=strategy, half_precision=half_precision, seed=more.pop("seed", 0))
     # The splits of the corpus of the run: it has a validation set, unless a test takes it away
     splits = more.pop("splits", ("train", "validation", "test"))
     run = types.SimpleNamespace(args=args, checkpoints=str(tmp_path / "models" / "run.checkpoints"), dataset=dict.fromkeys(splits))
@@ -180,3 +180,151 @@ def test_another_error_of_the_arguments_of_the_trainer_is_not_the_one_of_half_pr
     monkeypatch.setattr(trainer, "TrainingArguments", only_on_nvidia)
     with pytest.raises(SystemExit, match="only computes with numbers of 16 bits on a GPU of NVIDIA"):
         arguments_of(trainer, tmp_path, "f1", devices=1, half_precision=True)
+
+
+# ---------------------------------------------------------------------------------------------
+# What the seed of a run draws while the run trains
+# ---------------------------------------------------------------------------------------------
+
+EXAMPLES, EPOCHS = 12, 4
+
+
+def tiny_training(tmp_path, created_by, seed):
+    """A training of a few steps, for a Trainer that `created_by` creates: the order of the examples of each epoch, and what torch is about to draw when the first batch is made.
+
+    The model is created after the seed of the run is set, as a run does. An example is named by its
+    first token, and what makes a batch writes the examples that it is given.
+    """
+    import hashlib
+
+    import torch
+    from transformers import BertConfig, BertForSequenceClassification, set_seed
+
+    class Examples(torch.utils.data.Dataset):
+        def __len__(self):
+            return EXAMPLES
+
+        def __getitem__(self, index):
+            return {"input_ids": [index + 5, 3, 4], "attention_mask": [1, 1, 1], "labels": index % 2}
+
+    orders, epoch, states = [], [], []
+
+    def batch(examples):
+        if not states:
+            # What the training drops is drawn from here
+            states.append(hashlib.sha256(torch.get_rng_state().numpy().tobytes()).hexdigest())
+        epoch.extend(example["input_ids"][0] - 5 for example in examples)
+        if len(epoch) == EXAMPLES:
+            orders.append(tuple(epoch))
+            epoch.clear()
+        return {name: torch.tensor([example[name] for example in examples]) for name in examples[0]}
+
+    set_seed(seed)
+    model = BertForSequenceClassification(BertConfig(vocab_size=40, hidden_size=16, num_hidden_layers=1, num_attention_heads=2, intermediate_size=16, num_labels=2))
+    created_by(model, Examples(), batch).train()
+    assert len(orders) == EPOCHS and all(sorted(order) == list(range(EXAMPLES)) for order in orders)
+    return orders, states[0]
+
+
+def test_seed_of_a_run_draws_the_order_of_its_examples_and_its_dropout(trainer, tmp_path):
+    """The Trainer is given the seed of the run: two runs of a task do not read their examples in the same order, and do not drop the same numbers.
+
+    The Trainer seeds everything again when it is created, with 42 when it is given no seed: every run
+    was trained with the order and the dropout of this seed. And the order of an epoch is drawn with a
+    seed plus the number of the epoch: with the seeds of the runs, which follow each other, the second
+    epoch of a run would be the first one of the next run.
+    """
+    def of_a_run(seed):
+        def created(model, examples, batch):
+            arguments = arguments_of(trainer, tmp_path / str(seed), "weighted_f1", seed=seed, epochs=EPOCHS, splits=("train", "test"))
+            assert (arguments.seed, arguments.data_seed) == (seed, trainer.order_seed(seed))
+            return trainer.create_trainer(model, arguments, examples, None, None, None, data_collator=batch)
+        return tiny_training(tmp_path, created, seed)
+
+    seeds = (0, 1, 2, 3)
+    orders, states = zip(*(of_a_run(seed) for seed in seeds))
+    # A run is the same when it is computed again
+    assert of_a_run(1) == (orders[1], states[1])
+    # What torch draws while the run trains, as what it drops, is drawn with the seed of the run: the seed of the order only draws the order
+    assert states[2] == tiny_training(tmp_path, created_by_the_library(tmp_path, 2), 2)[1]
+    # No epoch of a run has the order of an epoch of another run, nor of another epoch of the same run
+    every = [order for of_one in orders for order in of_one]
+    assert len(set(every)) == len(seeds) * EPOCHS
+    # What a training drops is not drawn from the same numbers by two runs
+    assert len(set(states)) == len(seeds)
+
+
+def arguments_of_the_library(tmp_path, seed):
+    """The arguments of a Trainer that is given a seed, and nothing for the order of its examples: as a script that uses the library alone gives them."""
+    import transformers
+    from packaging.version import parse
+    from transformers import TrainingArguments
+
+    strategy = "eval_strategy" if parse(transformers.__version__) >= parse("4.41") else "evaluation_strategy"
+    return TrainingArguments(str(tmp_path / "checkpoints"), seed=seed, num_train_epochs=EPOCHS, per_device_train_batch_size=4, save_strategy="no",
+                             report_to="none", use_cpu=True, **{strategy: "no"})
+
+
+def created_by_the_library(tmp_path, seed, kind=None):
+    """What creates the Trainer of the library for a tiny training, with these arguments: or a Trainer of another `kind`."""
+    from transformers import Trainer
+
+    return lambda model, examples, batch: (kind or Trainer)(model, arguments_of_the_library(tmp_path, seed), train_dataset=examples, data_collator=batch)
+
+
+def test_order_of_the_examples_without_a_seed_of_its_own_is_the_one_of_the_library(trainer, tmp_path):
+    """A Trainer whose arguments have no `data_seed` draws its orders as the one of the library does: with its seed, plus the number of the epoch."""
+    from transformers import Trainer
+
+    assert arguments_of_the_library(tmp_path, 5).data_seed is None and trainer.TrainerOfTheLibrary is Trainer and issubclass(trainer.Trainer, Trainer)
+    of_the_run = tiny_training(tmp_path, created_by_the_library(tmp_path, 5, trainer.Trainer), 5)
+    assert of_the_run == tiny_training(tmp_path, created_by_the_library(tmp_path, 5), 5)
+    # The first epochs of a seed are the next ones of the seed before it: what the seed of the order of a run avoids
+    assert tiny_training(tmp_path, created_by_the_library(tmp_path, 4, trainer.Trainer), 4)[0][1] == of_the_run[0][0]
+
+
+def test_order_of_a_run_does_not_depend_on_what_the_libraries_read(trainer, tmp_path, monkeypatch):
+    """A recent transformers gives the seed of the order to accelerate from accelerate 1.1 on, and refuses it in its arguments before: a run has the same order with both."""
+    import transformers
+    from packaging.version import parse
+
+    def of_a_run(seed):
+        def created(model, examples, batch):
+            arguments = arguments_of(trainer, tmp_path / str(seed), "weighted_f1", seed=seed, epochs=EPOCHS, splits=("train", "test"))
+            assert arguments.data_seed == trainer.order_seed(seed)
+            return trainer.create_trainer(model, arguments, examples, None, None, None, data_collator=batch)
+        return tiny_training(tmp_path, created, seed)
+
+    with_the_libraries = [of_a_run(seed) for seed in (0, 1)]
+
+    from transformers.utils import is_accelerate_available as of_the_library
+
+    def earlier_accelerate(*version):
+        """What the library asks of the version of accelerate, for an accelerate that is older than 1.1: what the one that is installed answers, but for 1.1 and after."""
+        return of_the_library(*version) and not (version and parse(str(version[0])) >= parse("1.1.0"))
+
+    for module in (transformers.training_args, transformers.trainer):
+        monkeypatch.setattr(module, "is_accelerate_available", earlier_accelerate, raising=False)
+    # The versions of the library that check it refuse the seed of the order among their arguments
+    import inspect
+
+    try:
+        trainer.TrainingArguments(str(tmp_path / "refused"), report_to="none", data_seed=5)
+        refuses = False
+    except NotImplementedError:
+        refuses = True
+    assert refuses is ("data_seed requires Accelerate" in inspect.getsource(transformers.training_args))
+    # The run is the same one: its arguments are created, its examples are in the order of its seed, and what it drops is drawn as before
+    assert [of_a_run(seed) for seed in (0, 1)] == with_the_libraries
+    assert not set(with_the_libraries[0][0]) & set(with_the_libraries[1][0])
+
+
+def test_seed_of_the_order_of_the_examples(trainer):
+    """The seed of the order of the examples is a digest of the seed of the run: the same on every machine, and far from the ones of the next seeds."""
+    assert [trainer.order_seed(seed) for seed in (0, 1, 2, 3)] == [1538936595, 524556040, 2727212442, 86618533]
+    # A seed of 32 bits: torch seeds what draws an order with the 32 low bits of a seed
+    assert all(0 <= trainer.order_seed(seed) < 2 ** 32 for seed in range(1000)) and len({trainer.order_seed(seed) for seed in range(1000)}) == 1000
+    # The seed of an order grows by one with each epoch: the ones of the first hundred seeds are farther from each other than any number of epochs
+    seeds = sorted(trainer.order_seed(seed) for seed in range(100))
+    assert min(second - first for first, second in zip(seeds, seeds[1:])) > 100_000
+    assert trainer.order_seed(2 ** 32 - 1) not in (trainer.order_seed(0), 2 ** 32 - 1)

@@ -10,6 +10,7 @@ import os
 import sys
 import json
 import shutil
+import hashlib
 import logging
 import warnings
 import dataclasses
@@ -34,9 +35,43 @@ from .runs import described_limits, limits_of, main_scores, shown_scores
 # a run does not have to say it
 with warnings.catch_warnings():
     warnings.filterwarnings("ignore", message="Support for Transformers", category=FutureWarning)
-    from transformers import Trainer, TrainingArguments
+    from transformers import Trainer as TrainerOfTheLibrary, TrainingArguments
 
 transformers_version = parse_version(transformers_version)
+
+
+def order_seed(seed):
+    """The seed of what draws the order of the examples of each epoch, for the seed of a run: a digest of it, which does not depend on the machine.
+
+    The library draws the order of an epoch with a seed plus the number of the epoch. With the seed of
+    the run itself, the second epoch of a run would have the order of the first epoch of the run of
+    the next seed, and the seeds of the runs of a task follow each other: 0, 1, 2, 3. The digests of
+    two seeds are as far from each other as two numbers that are drawn.
+    """
+    return int.from_bytes(hashlib.sha256(f"order of the examples|{seed}".encode()).digest()[:4], "big")
+
+
+class Trainer(TrainerOfTheLibrary):
+    """The Trainer of the library, whose examples are in the order of `data_seed` with every version of the libraries.
+
+    The recent versions of the libraries give `data_seed` to what draws the order of the examples of
+    each epoch. The earlier ones do not read it: what draws the order takes, when it is created, the
+    seed that torch was given last, which is the seed of the run. It is created here while this seed
+    is the one of the order. What torch draws next, as what a training drops, is left as it was: it is
+    still drawn with the seed of the run.
+    """
+
+    def get_train_dataloader(self):
+        import torch
+
+        if self.args.data_seed is None:
+            return super().get_train_dataloader()
+        state = torch.get_rng_state()
+        torch.default_generator.manual_seed(self.args.data_seed)
+        try:
+            return super().get_train_dataloader()
+        finally:
+            torch.set_rng_state(state)
 
 
 def check_copies(args, dataset=None):
@@ -239,12 +274,24 @@ def training_arguments(run, metric_for_best_model, **kwargs):
 
 
 def arguments_of_the_trainer(run, args, metric_for_best_model, train_batch_size, kwargs):
-    """The arguments of the Trainer of a run, with the ones of its kind of run."""
+    """The arguments of the Trainer of a run, with the ones of its kind of run.
+
+    The seed of the run is the one of its training: the Trainer seeds again what draws random numbers
+    when it is created, with its own seed, which is 42 unless it is given one. A run that only seeds
+    what it draws before, as the weights that are added to its model, is trained with the order of the
+    examples and the dropout of this seed, whatever its own: every run of a task then reads its
+    examples in the same order. The order of the examples is drawn with another seed, see `order_seed`.
+
+    This seed is given to the arguments once they are created. The library refuses it among them with
+    an accelerate that does not read it, before 1.1, and the Trainer of a run does not need accelerate
+    to read it: see `Trainer`.
+    """
     evaluated = has_validation(run)
     # Each epoch is evaluated and saved, or none is: the model of the last epoch is the one that the run has when its training ends
     each = "epoch" if evaluated else "no"
-    return TrainingArguments(
+    arguments = TrainingArguments(
         run.checkpoints,
+        seed=args.seed,
         **{'eval_strategy' if transformers_version >= parse_version('4.41') else 'evaluation_strategy': each},
         save_strategy=each,
         # The loss of the training is logged with each evaluation: a line of what the run shows, see `progress`
@@ -265,6 +312,8 @@ def arguments_of_the_trainer(run, args, metric_for_best_model, train_batch_size,
         report_to='none',
         **kwargs,
     )
+    arguments.data_seed = order_seed(args.seed)
+    return arguments
 
 
 # What the libraries say of a half precision that they do not compute on a device, in the error of a Trainer that is created

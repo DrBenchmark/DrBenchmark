@@ -898,6 +898,65 @@ def test_runs_in_half_precision_are_not_averaged_with_the_ones_in_single_precisi
     assert completed.returncode == 0 and sorted(runs.results()["some/model"]["morfitt|cls|1.0"]["macro_f1"]) == [0.5, 0.6, 0.7]
 
 
+BEFORE_THE_SEED_DREW_THE_TRAINING = (
+    " trained before the seed of a run drew the order of its examples and what its training drops: these runs all have the order and the dropout of one seed, "
+    "and the standard deviation of their scores is the one of the weights that are added to their model alone. "
+    "The command that trains computes these runs again, under other names.")
+
+
+def test_runs_of_before_are_said_to_have_the_order_and_the_dropout_of_one_seed(runs):
+    """The runs that were trained before their seed drew the order of their examples and their dropout are still averaged: the tool says what their deviations are the ones of."""
+    decoder = {"architecture": "decoder", "prompt": "default", "prompt_digest": "0123456789abcdef", "model": "some/decoder"}
+    runs.write_run("first", scores=(0.5, 0.25), seed=0)
+    runs.write_run("second", scores=(0.7, 0.45), seed=1)
+    # A decoder that was trained is one of them: its small matrices were drawn with its seed, and nothing else
+    runs.write_run("trained", task="cas-cls", seed=0, method="lora", **decoder)
+    # A run that trains nothing draws nothing while it trains, and a run of today says what its seed draws
+    runs.write_run("asked", task="cas-cls", seed=0, method="zero_shot", **decoder)
+    runs.write_run("shown", task="cas-cls", seed=0, method="few_shot", shots=5, **decoder)
+    runs.write_run("today", task="essai-cls", seed=0, seed_draws="order and dropout")
+    completed = runs.collect_and_average_scores()
+    assert completed.returncode == 0, completed.stderr[-3000:]
+    assert "3 runs were" + BEFORE_THE_SEED_DREW_THE_TRAINING in completed.stdout
+    assert sorted(runs.results()["some/model"]["morfitt|cls|1.0"]["macro_f1"]) == [0.5, 0.7]
+
+    # One run of before is said as one run
+    for name in ("second", "trained"):
+        (runs.repository / "runs" / ("cas-cls" if name == "trained" else "morfitt-cls") / f"{name}.json").unlink()
+    completed = runs.collect_and_average_scores()
+    assert completed.returncode == 0 and "1 run was" + BEFORE_THE_SEED_DREW_THE_TRAINING in completed.stdout
+    # Without a run of before, nothing is said
+    (runs.repository / "runs" / "morfitt-cls" / "first.json").unlink()
+    completed = runs.collect_and_average_scores()
+    assert completed.returncode == 0 and "the seed of a run" not in completed.stdout
+
+
+def test_runs_of_before_are_not_averaged_with_the_ones_whose_seed_draws_their_training(runs):
+    """A run whose seed draws the order of its examples and its dropout says so: it is not a run of before, which had the ones of one seed, and they are not averaged together."""
+    runs.write_run("before", scores=(0.5, 0.25), seed=0)
+    runs.write_run("before_too", scores=(0.6, 0.35), seed=1)
+    runs.write_run("now", scores=(0.4, 0.15), seed=0, seed_draws="order and dropout")
+    completed = runs.collect_and_average_scores()
+    assert completed.returncode == 1 and not (runs.reports / "results.json").exists()
+    assert ("some/model | morfitt-cls | 1.0 of the training set\n"
+            "    seed_draws (what the seed of a run draws while the run trains, the order of its examples and what its training drops: "
+            "a run that does not say it was trained with the order and the dropout of one seed, whatever its own)\n"
+            "        not set: 2 run(s)\n") in completed.stderr
+    assert "        order and dropout: 1 run(s)\n            runs/morfitt-cls/now.json\n" in completed.stderr and "--ignore seed_draws" in completed.stderr
+    # The difference can be accepted, as any other one
+    completed = runs.collect_and_average_scores("--ignore", "seed_draws")
+    assert completed.returncode == 0 and sorted(runs.results()["some/model"]["morfitt|cls|1.0"]["macro_f1"]) == [0.4, 0.5, 0.6]
+
+    # Once the runs of before are moved away, the ones of today are averaged, and nothing is said of them
+    for name in ("before", "before_too"):
+        (runs.repository / "runs" / "morfitt-cls" / f"{name}.json").unlink()
+    runs.write_run("now_too", scores=(0.8, 0.55), seed=1, seed_draws="order and dropout")
+    completed = runs.collect_and_average_scores()
+    assert completed.returncode == 0, completed.stderr[-3000:]
+    assert "the seed of a run" not in completed.stdout
+    assert sorted(runs.results()["some/model"]["morfitt|cls|1.0"]["macro_f1"]) == [0.4, 0.8]
+
+
 FLAUBERT = "flaubert/flaubert_base_uncased"
 
 
