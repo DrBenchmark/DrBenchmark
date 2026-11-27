@@ -12,6 +12,11 @@ that each answer gives, and computes the scores of its task: the ones that a fin
 on the same test set. An answer that cannot be read is a wrong prediction, and the run says how
 many there are. The results of the run have its prompt, the examples that it showed, and every
 answer as the model wrote it.
+
+A model that may think before its answer is asked for its answer alone, unless the run gives it
+tokens to think with, `--thinking`: it then writes its thoughts first, within this number of
+tokens, and its answer after them (`generation.answer_after_thoughts`). The results of the run
+also have the thoughts of each answer.
 """
 
 import logging
@@ -100,11 +105,15 @@ def shown_to_each(task, prompt, train, test, number, labels, args):
     return [[written[index] for index in of_an_example] for of_an_example in closest], encoder
 
 
-def answers_of(model, tokenizer, prompt, task, examples, labels, shown=(), of_each=None):
+def answers_of(model, tokenizer, prompt, task, examples, labels, shown=(), of_each=None, thinking=None, thoughts=None):
     """What the model answers for each example: its text, None for an example whose prompt the model cannot read whole.
 
     `shown` are the examples that the model reads before each of them, as `shown_to_the_model` gives
     them: or `of_each` has the ones of each example, as `shown_to_each` gives them.
+
+    `thinking` is the number of tokens that the model is given to think with before each answer,
+    for a run that gives it some: the list `thoughts` then gets, for each example, what the model
+    wrote before its answer, None when it wrote no thought, and whether its thoughts were ended for it.
     """
     template = prompts.compiled(prompt)
     bar = tqdm(total=len(examples), desc="Test set", unit=" examples", disable=None)
@@ -112,8 +121,14 @@ def answers_of(model, tokenizer, prompt, task, examples, labels, shown=(), of_ea
     for number, example in enumerate(examples, start=1):
         before = [(one["asked"], one["answer"]) for one in (shown if of_each is None else of_each[number - 1])]
         asked = prompts.rendered(prompt, template, prompts.values_of(task, example, labels))
-        text, add_special_tokens = generation.text_of(tokenizer, asked, prompt.system, prompt.answer, before)
-        answers.append(generation.answer_to(model, tokenizer, text, add_special_tokens, max_new_tokens(task, prompt, example)))
+        text, add_special_tokens = generation.text_of(tokenizer, asked, prompt.system, prompt.answer, before, thinking=bool(thinking))
+        if thinking:
+            answer, thought, ended_for_it = generation.answer_after_thoughts(model, tokenizer, text, add_special_tokens, max_new_tokens(task, prompt, example), thinking)
+            if thoughts is not None:
+                thoughts.append((thought, ended_for_it))
+        else:
+            answer = generation.answer_to(model, tokenizer, text, add_special_tokens, max_new_tokens(task, prompt, example))
+        answers.append(answer)
         bar.update(1)
         if bar.disable and number % EXAMPLES == 0 and number < len(examples):
             display.write(f"        example {number} of {len(examples)}")
@@ -171,8 +186,13 @@ def answer(task, args=None):
         sys.exit(str(error))
 
     tokenizer, model, run.hardware = generation.load(args)
+    thinking = getattr(args, "thinking", None)
+    if thinking and tokenizer.chat_template is None:
+        sys.exit(f"`--thinking {thinking}`: {args.model} has no chat template, and continues the text that it is given. "
+                 "A model is asked to think before its answer by its chat template.")
     # Which examples are shown is in the results of the run: an identifier may be as long as a line
-    display.write(f"{NAMES.get(args.shots, 'Few-shot')}: {len(test)} examples of the test set, {after}prompt `{prompt.name}` of {display.shown_path(prompt.file)}")
+    thoughts = f", after at most {thinking} tokens of thoughts" if thinking else ""
+    display.write(f"{NAMES.get(args.shots, 'Few-shot')}: {len(test)} examples of the test set, {after}prompt `{prompt.name}` of {display.shown_path(prompt.file)}{thoughts}")
     write_answers(run, task, model, tokenizer, prompt, test, labels, shown, of_each=of_each, **written)
 
 
@@ -184,8 +204,10 @@ def write_answers(run, task, model, tokenizer, prompt, test, labels, shown=(), k
     the state of its training. `kept` is the directory where a run that trained its model wrote what
     it trained: what describes it is written there, with the scores of the run.
     """
+    # A run that trains its model teaches it to write its answer after its prompt: only a run that asks a model as it is gives it tokens to think with
+    thinking, thoughts = getattr(run.args, "thinking", None), []
     try:
-        answers = answers_of(model, tokenizer, prompt, task, test, labels, shown, of_each)
+        answers = answers_of(model, tokenizer, prompt, task, test, labels, shown, of_each, thinking, thoughts)
     except prompts.PromptError as error:
         sys.exit(str(error))
 
@@ -193,10 +215,18 @@ def write_answers(run, task, model, tokenizer, prompt, test, labels, shown=(), k
     predictions = predictions_of(task, answers, labels, test)
     too_long = sum(answer is None for answer in answers)
     unread = sum(prediction is None for prediction in predictions)
+    of_the_thoughts = {}
+    if thinking:
+        ended_for_the_model = sum(ended for _, ended in thoughts)
+        of_the_thoughts = {"thoughts": [thought for thought, _ in thoughts], "thoughts_ended_for_the_model": ended_for_the_model}
+        if ended_for_the_model:
+            logging.warning(
+                f"{ended_for_the_model} of the {len(test)} examples have thoughts that the model did not end within their tokens, {thinking} at most: they were "
+                "ended for it, and it answered after them. `--thinking` gives them more tokens, and a prompt that is long for the model leaves them fewer.")
     if too_long:
         logging.warning(
             f"{too_long} of the {len(test)} examples have a prompt that the model cannot read whole: it reads {generation.context_of(model)} tokens, "
-            "with the ones of its answer. They have no answer.")
+            f"with the ones of its {'thoughts and of its ' if thinking else ''}answer. They have no answer.")
 
     metrics = task.metrics(references, predictions, labels)
     described = {**prompt.described(), "chat_template": tokenizer.chat_template is not None}
@@ -210,7 +240,7 @@ def write_answers(run, task, model, tokenizer, prompt, test, labels, shown=(), k
         real_labels=[in_results(task, reference, labels) for reference in references],
         system_predictions=[in_results(task, prediction, labels) for prediction in predictions],
         loaded=model,
-        answers={"texts": answers, "unread": unread, "too_long": too_long},
+        answers={"texts": answers, "unread": unread, "too_long": too_long, **of_the_thoughts},
         prompt=described,
         **more,
     )

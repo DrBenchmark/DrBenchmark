@@ -1284,7 +1284,7 @@ def test_name_of_a_run_does_not_have_the_method_of_the_earlier_runs():
     assert len(others) == 10 and earlier not in others
     assert run_module.UNNAMED_VALUES == {
         "method": "full_finetuning", "architecture": "encoder", "prompt_digest": None, "shots": None, "lora_r": None, "lora_alpha": None, "lora_dropout": None,
-        "kept_epoch": None, "label_of_a_word": None, "half_precision": None, "shot_selection": None, "shot_encoder": None, "seed_draws": None}
+        "kept_epoch": None, "label_of_a_word": None, "half_precision": None, "shot_selection": None, "shot_encoder": None, "seed_draws": None, "thinking": None}
 
 
 def origins_of(task, *options, model=MODEL):
@@ -1545,6 +1545,58 @@ def test_run_that_trains_its_model_says_what_its_seed_draws(models_file, monkeyp
         args, origins = origins_of("cas-cls", "--seed", "1", *options, model="Writer")
         assert args["seed_draws"] is None and "seed_draws" not in origins, options
         assert run_module.create_run_name(args) == run_module.create_run_name({name: value for name, value in args.items() if name != "seed_draws"})
+
+
+def test_decoder_is_given_tokens_to_think_with(parse, models_file, tmp_path, monkeypatch):
+    """`--thinking`: the number of tokens that a decoder which is asked as it is may write as its thoughts before each answer. The run that gives none is the run that it was."""
+    def asked(*options):
+        return parse("cas-cls", "--seed", "1", *options, model="Writer")
+
+    alone = asked()
+    assert alone.thinking is None and run_module.create_run_name(alone) == run_module.create_run_name(but(alone, "thinking"))
+    thinking = asked("--thinking", "512")
+    assert thinking.thinking == 512 and but(thinking, "thinking") == but(alone, "thinking")
+    # Another run, and another one for another number of tokens: with examples too
+    names = {run_module.create_run_name(args) for args in (alone, thinking, asked("--thinking", "1024"), asked("--shots", "3"), asked("--shots", "3", "--thinking", "512"),
+                                                           asked("--method", "one_shot", "--thinking", "1"))}
+    assert len(names) == 6
+    monkeypatch.chdir(REPO)
+    _, origins = origins_of("cas-cls", "--seed", "1", "--thinking", "512", model="Writer")
+    assert origins["thinking"] == "command line" and "thinking" not in origins_of("cas-cls", "--seed", "1", model="Writer")[1]
+
+    for options, model, said in (
+        (("--thinking", "0"), "Writer",
+         "`thinking` must be a whole number, at least 1, got 0: it is the number of tokens that the model may write as its thoughts before an answer. "
+         "Without it, the model is asked for its answer alone."),
+        (("--thinking", "-5"), "Writer",
+         "`thinking` must be a whole number, at least 1, got -5: it is the number of tokens that the model may write as its thoughts before an answer. "
+         "Without it, the model is asked for its answer alone."),
+        (("--thinking", "512"), MODEL, f"`--thinking 512`: a decoder writes its thoughts before its answer, and {MODEL} is an encoder."),
+        (("--method", "lora", "--thinking", "512"), "Writer",
+         "`--thinking 512`: a `lora` run teaches its model to write its answer after its prompt, without thoughts. A model is given tokens to think with by a run "
+         "that asks it as it is: `zero_shot`, `one_shot` or `few_shot`."),
+        (("--method", "full_finetuning", "--thinking", "512"), "Writer",
+         "`--thinking 512`: a `full_finetuning` run teaches its model to write its answer after its prompt, without thoughts. A model is given tokens to think with by a run "
+         "that asks it as it is: `zero_shot`, `one_shot` or `few_shot`."),
+    ):
+        with pytest.raises(script_arguments.Refused) as refused:
+            origins_of("cas-cls", "--seed", "1", *options, model=model)
+        assert str(refused.value) == said, options
+
+    # A value that `config.yaml` gives to every run: the decoders that are asked as they are think, and the other runs leave it
+    config = tmp_path / "config.yaml"
+    config.write_text("offline: True\nmax_position_embeddings: 512\nthinking: 256\n")
+    monkeypatch.setattr(paths, "CONFIG_FILE", str(config))
+    args, origins = origins_of("cas-cls", "--seed", "1", "--shots", "3", model="Writer")
+    assert (args["thinking"], origins["thinking"]) == (256, str(config))
+    for options, model in ((("--method", "lora"), "Writer"), ((), MODEL)):
+        args, origins = origins_of("cas-cls", "--seed", "1", *options, model=model)
+        assert args["thinking"] is None and "thinking" not in origins
+    # What a YAML file reads as a text, or writes with a dot, is not a number of tokens
+    for written, kind in (("'256'", "a number"), ("256.0", "a whole number")):
+        config.write_text(f"offline: True\nmax_position_embeddings: 512\nthinking: {written}\n")
+        with pytest.raises(script_arguments.Refused, match=f"`thinking` must be {kind}, got "):
+            origins_of("cas-cls", "--seed", "1", model="Writer")
 
 
 # ---------------------------------------------------------------------------------------------

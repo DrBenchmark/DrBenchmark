@@ -704,11 +704,17 @@ def test_runs_of_a_decoder_are_gathered_by_what_they_did_with_it(runs):
     runs.write_run("dora", scores=(0.75, 0.75), **decoder("dora", shots=None, **lora))
     runs.write_run("encoder", scores=(0.8, 0.8), method="full_finetuning", architecture="encoder")
     runs.write_run("earlier_encoder", scores=(0.9, 0.9), seed=1)
+    # A model that is given tokens to think with before its answers, and another number of them: other columns than the one of the answers alone
+    runs.write_run("thinking", scores=(0.25, 0.25), **decoder("zero_shot", shots=None, thinking=512))
+    runs.write_run("thinking_more", scores=(0.35, 0.35), **decoder("zero_shot", shots=None, thinking=2048))
+    runs.write_run("thinking_shown", scores=(0.85, 0.85), **decoder("few_shot", shots=5, shot_selection="balanced", thinking=512, prompt="short", prompt_digest="fedcba9876543210"))
     completed = runs.collect_and_average_scores()
     assert completed.returncode == 0, completed.stderr[-3000:]
     gathered = {name: sorted(scores["morfitt|cls|1.0"]["macro_f1"]) for name, scores in runs.results().items()}
     assert gathered == {
         "some/model": [0.8, 0.9],
+        "some/writer [zero_shot, thinking 512]": [0.25], "some/writer [zero_shot, thinking 2048]": [0.35],
+        "some/writer [few_shot 5, balanced, thinking 512, prompt short]": [0.85],
         "some/writer [zero_shot]": [0.1, 0.3], "some/writer [one_shot]": [0.2], "some/writer [few_shot 5]": [0.45, 0.5], "some/writer [few_shot 3]": [0.4],
         "some/writer [zero_shot, prompt short]": [0.6], "some/writer [lora]": [0.7], "some/writer [dora]": [0.75],
         "some/writer [few_shot 5, balanced]": [0.55], "some/writer [few_shot 5, semantic]": [0.65], "some/writer [one_shot, semantic]": [0.35],

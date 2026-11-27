@@ -65,7 +65,7 @@ def devices(value):
 
 # The arguments of a run that are numbers: the command line makes numbers of them, and a YAML file gives what it reads.
 # The first ones are whole numbers: the libraries that train stop on a seed, a size or a length that is written with a dot
-WHOLE_NUMBERS = ("seed", "batch_size", "gradient_accumulation_steps", "max_position_embeddings", "shots")
+WHOLE_NUMBERS = ("seed", "batch_size", "gradient_accumulation_steps", "max_position_embeddings", "shots", "thinking")
 NUMBERS = WHOLE_NUMBERS + ("epochs", "weight_decay", "learning_rate", "lora_r", "lora_alpha", "lora_dropout")
 # The arguments that a run cannot do without. The YAML file of its task gives them; the command line has no option for the first two
 REQUIRED = ("task", "dataset", "model_name")
@@ -223,6 +223,10 @@ def add_arguments(parser, but=()):
     add("--shot_encoder", type=str, required=False,
         help="With --shot_selection semantic, the encoder that says which examples are the closest to an example: its short name of "
              f"models.yaml, its name on the HuggingFace Hub, or the path of its directory (default: {methods.SHOT_ENCODER}).")
+    add("--thinking", type=int, required=False,
+        help="For a decoder that is not trained, the number of tokens that the model may write as its thoughts before each answer, at least 1: "
+             "its chat template then asks it to think, and its answer is what follows its thoughts. Without it, the model is asked for its "
+             "answer alone (default). A run that gives its model tokens to think with is another run.")
     add("--lora_r", type=int, required=False,
         help="With --method lora, qlora or dora, the rank of the small matrices that are trained: at least 1 (default: 16).")
     add("--lora_alpha", type=float, required=False,
@@ -631,6 +635,21 @@ def read_arguments(argv=None, origins=None):
                 args['shot_encoder'] = encoder
     except methods.NoMethod as error:
         raise Refused(str(error))
+    # The tokens that a model is given to think with before each answer: for a decoder that is asked as it is. A decoder that is
+    # trained learns to write its answer after its prompt, and an encoder writes nothing: they leave what a file gives to every run
+    if args['thinking'] is not None:
+        if args['architecture'] == DECODER and args['method'] in methods.WITHOUT_TRAINING:
+            if args['thinking'] < 1:
+                raise Refused(f"`thinking` must be a whole number, at least 1, got {args['thinking']!r}: it is the number of tokens that the model may write "
+                              "as its thoughts before an answer. Without it, the model is asked for its answer alone.")
+        elif not typed('thinking'):
+            decided('thinking', None)
+        elif args['architecture'] != DECODER:
+            raise Refused(f"`--thinking {args['thinking']}`: a decoder writes its thoughts before its answer, and {model.name} is an encoder.")
+        else:
+            asked = ", ".join(f"`{method}`" for method in methods.WITHOUT_TRAINING[:-1]) + f" or `{methods.WITHOUT_TRAINING[-1]}`"
+            raise Refused(f"`--thinking {args['thinking']}`: a `{args['method']}` run teaches its model to write its answer after its prompt, without thoughts. "
+                          f"A model is given tokens to think with by a run that asks it as it is: {asked}.")
     if args['method'] in methods.WITHOUT_TRAINING:
         if args['strategy'] is not None:
             raise Refused(f"`--strategy {args['strategy']}` shares a training between several GPUs: a `{args['method']}` run trains nothing.")

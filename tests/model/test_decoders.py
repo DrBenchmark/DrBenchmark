@@ -717,6 +717,343 @@ def test_answer_of_a_model_is_what_it_generates_after_the_text(generation, token
     assert tokenizers["text"].decode(read, skip_special_tokens=True, clean_up_tokenization_spaces=False) == text
 
 
+# A chat template that knows whether its model may think, as the one of Qwen3: a model that is asked for its answer alone reads thoughts that are already ended
+ENDS_THE_THOUGHTS = "{% if enable_thinking is defined and enable_thinking is false %}<think>\n\n</think>\n\n{% endif %}"
+# And one that begins the thoughts of its model itself, when the model may think
+BEGINS_THE_THOUGHTS = "{% if enable_thinking %}<think>\n{% endif %}"
+
+
+def with_template(tokenizers, more):
+    """The tokenizer of the small decoder, with what a chat template adds after what begins an answer."""
+    import copy
+
+    import conftest
+
+    tokenizer = copy.deepcopy(tokenizers["chat"])
+    tokenizer.chat_template = conftest.CHAT_TEMPLATE + more
+    return tokenizer
+
+
+class Thinker:
+    """What stands for a model that writes its tokens one after the other, as the library generates them.
+
+    The tokens of its thoughts, then the ones of its answer, then the token that ends a text. It stops
+    at the number of tokens that it is given, and when it is told to. Once the thoughts of what it reads
+    are ended, by itself or for it, it writes its answer.
+    """
+
+    def __init__(self, tokenizer, thoughts, answer, **config):
+        from types import SimpleNamespace
+
+        self.tokenizer, self.device, self.config, self.given, self.read = tokenizer, "cpu", SimpleNamespace(**config), [], None
+        self.thoughts = tokenizer(thoughts, add_special_tokens=False)["input_ids"]
+        self.answer = tokenizer(answer, add_special_tokens=False)["input_ids"] + [tokenizer.eos_token_id]
+
+    def generate(self, input_ids, max_new_tokens, stopping_criteria=None, **options):
+        import torch
+
+        if self.read is None:
+            self.read = input_ids.shape[1]
+        self.given.append((input_ids.shape[1], max_new_tokens, stopping_criteria is not None, options))
+        # Every token that the model reads is one that it is told to read: the ones of its thoughts and of what ends them too
+        assert options["attention_mask"].shape == input_ids.shape and bool(options["attention_mask"].all())
+        ended = "</think>" in self.tokenizer.decode(input_ids[0, self.read:], skip_special_tokens=False)
+        for step in range(max_new_tokens):
+            position = input_ids.shape[1] - self.read
+            written = self.answer[step:] if ended else (self.thoughts + self.answer)[position:]
+            token = written[0] if written else self.tokenizer.eos_token_id
+            input_ids = torch.cat([input_ids, torch.tensor([[token]])], dim=1)
+            if token == self.tokenizer.eos_token_id or (stopping_criteria is not None and bool(stopping_criteria(input_ids, None).any())):
+                break
+        return input_ids
+
+
+GREEDY = {"do_sample": False, "num_beams": 1, "temperature": None, "top_p": None, "top_k": None}
+
+
+def test_template_is_told_whether_the_model_may_think(generation, tokenizers):
+    """A model is asked for its answer alone, unless the run gives it tokens to think with: its chat template is told which, and one that knows nothing of thoughts writes the same text."""
+    knows = with_template(tokenizers, ENDS_THE_THOUGHTS)
+    asked = "<s><|user|>\nUne question ?\n<|assistant|>\n"
+    assert generation.text_of(knows, "Une question ?") == generation.text_of(knows, "Une question ?", thinking=False) == (asked + "<think>\n\n</think>\n\n", False)
+    assert generation.text_of(knows, "Une question ?", thinking=True) == (asked, False)
+    assert generation.text_of(with_template(tokenizers, BEGINS_THE_THOUGHTS), "Une question ?", thinking=True) == (asked + "<think>\n", False)
+    assert generation.text_of(with_template(tokenizers, BEGINS_THE_THOUGHTS), "Une question ?") == (asked, False)
+    for name in ("chat", "without_system", "text"):
+        assert generation.text_of(tokenizers[name], "Une question ?", "Tu es un assistant.", "Réponse :", SHOWN, thinking=True) == generation.text_of(
+            tokenizers[name], "Une question ?", "Tu es un assistant.", "Réponse :", SHOWN)
+    # The examples that are shown, and what the model is told first, are written as for a model that does not think
+    assert generation.text_of(knows, "Une question ?", "Tu es un assistant.", "", SHOWN[:1], thinking=True) == (
+        "<s><|system|>\nTu es un assistant.\n<|user|>\nPremière question ?\n<|assistant|>\nA\n<|user|>\nUne question ?\n<|assistant|>\n", False)
+    # What a model is taught to write is its answer, without thoughts: the text that it continues is the one of a model that is not asked to think
+    assert generation.conversation(knows, [{"role": "user", "content": "Une question ?"}]) == asked + "<think>\n\n</think>\n\n"
+    assert generation.conversation(knows, [{"role": "user", "content": "Une question ?"}], thinking=512) == asked
+    # The thoughts that a text begins and does not end are the ones that its model continues
+    assert generation.opens_thoughts(asked + "<think>\n") and not generation.opens_thoughts(asked + "<think>\n\n</think>\n\n") and not generation.opens_thoughts(asked)
+    assert generation.opens_thoughts("<think>a</think>b<think>") and (generation.OPENED, generation.CLOSED) == ("<think>", "</think>")
+    # The mark is the end of the text: one that is in what the model is asked begins no thought
+    assert generation.opens_thoughts(asked + "<think>") and not generation.opens_thoughts("<s><|user|>\nQue veut dire <think> ?\n<|assistant|>\n")
+    assert not generation.opens_thoughts("<s><|user|>\n<think>\n<|assistant|>\n") and not generation.opens_thoughts("")
+
+
+def test_model_that_may_think_writes_its_thoughts_then_its_answer(generation, tokenizers):
+    """`--thinking`: the model writes at most its number of tokens, until the mark that ends its thoughts, then its answer, which has its own number of tokens."""
+    tokenizer = tokenizers["chat"]
+    text, begins = generation.text_of(tokenizer, "Une question ?", "Tu es un assistant.", thinking=True)
+    length = len(tokenizer(text, add_special_tokens=begins)["input_ids"])
+    thoughts = "<think>La A ?</think>"
+    model = Thinker(tokenizer, thoughts, "B ?", n_positions=1024)
+    assert generation.answer_after_thoughts(model, tokenizer, text, begins, 8, 40) == ("B ?", thoughts, False)
+    # It is stopped as soon as it has ended its thoughts, and goes on from what it wrote: the token of the highest score at each step
+    written = len(tokenizer(thoughts, add_special_tokens=False)["input_ids"])
+    assert [given[:3] for given in model.given] == [(length, 40, True), (length + written, 8, False)]
+    for _, _, _, options in model.given:
+        assert {name: options[name] for name in GREEDY} == GREEDY and options["pad_token_id"] == tokenizer.pad_token_id and options["attention_mask"].shape[1] in (length, length + written)
+    # What a model writes before the mark that ends its thoughts is its thoughts, also when nothing began them
+    model = Thinker(tokenizer, "La A ?</think>", "B", n_positions=1024)
+    assert generation.answer_after_thoughts(model, tokenizer, text, begins, 8, 40) == ("B", "La A ?</think>", False)
+    assert [given[:3] for given in model.given] == [(length, 40, True), (length + len("La A ?</think>"), 8, False)]
+    # The thoughts that end with the last of their tokens are ended by the model
+    model = Thinker(tokenizer, thoughts, "B", n_positions=1024)
+    assert generation.answer_after_thoughts(model, tokenizer, text, begins, 8, written) == ("B", thoughts, False) and len(model.given) == 2
+
+    # Thoughts that the model does not end within its tokens are ended for it: it answers after the mark that ends them
+    model = Thinker(tokenizer, "<think>La reponse A est fausse, la C aussi.</think>", "B", n_positions=1024)
+    assert generation.answer_after_thoughts(model, tokenizer, text, begins, 8, 12) == ("B", "<think>La re", True)
+    ending = tokenizer(generation.ENDED_FOR_THE_MODEL, add_special_tokens=False)["input_ids"]
+    # It may write the tokens of a mark at least, 16, before it is known whether it thinks
+    assert generation.ENDED_FOR_THE_MODEL == "\n</think>\n\n" and [given[:3] for given in model.given] == [(length, 16, True), (length + 12 + len(ending), 8, False)]
+    # A model whose thoughts are given fewer tokens than their mark has is stopped once it has begun them: it is not taken for a model that does not think
+    model = Thinker(tokenizer, "<think>La reponse A est fausse, la C aussi.</think>", "B", n_positions=1024)
+    assert generation.answer_after_thoughts(model, tokenizer, text, begins, 8, 3) == ("B", "<think>", True)
+    assert [given[:3] for given in model.given] == [(length, 16, True), (length + len("<think>") + len(ending), 8, False)]
+    # Also when an answer has fewer tokens than the mark: a tokenizer may write the mark with several of them
+    model = Thinker(tokenizer, thoughts, "B", n_positions=1024)
+    assert generation.answer_after_thoughts(model, tokenizer, text, begins, 4, 40) == ("B", thoughts, False)
+    assert [given[:3] for given in model.given] == [(length, 40, True), (length + written, 4, False)]
+    model = Thinker(tokenizer, thoughts, "B", n_positions=1024)
+    assert generation.answer_after_thoughts(model, tokenizer, text, begins, 4, 9) == ("B", thoughts[:9], True) and model.given[0][:2] == (length, 16)
+
+    # A model that stops in the middle of its thoughts has no answer: also when it stops with the last token that it was given
+    model = Thinker(tokenizer, "<think>La reponse", "", n_positions=1024)
+    assert generation.answer_after_thoughts(model, tokenizer, text, begins, 8, 40) == ("", "<think>La reponse", False) and len(model.given) == 1
+    model = Thinker(tokenizer, "<think>La", "", n_positions=1024)
+    assert generation.answer_after_thoughts(model, tokenizer, text, begins, 8, 10) == ("", "<think>La", False) and len(model.given) == 1
+    # The tokens that end what a model writes are the ones that its configuration names, when it names some: a model may have several
+    from types import SimpleNamespace as Configured
+
+    mark = tokenizer.convert_tokens_to_ids("?")
+    assert generation.ends_a_text(Configured(), tokenizer) == generation.ends_a_text(Configured(generation_config=Configured(eos_token_id=None)), tokenizer) == {tokenizer.eos_token_id}
+    assert generation.ends_a_text(Configured(generation_config=Configured(eos_token_id=[mark, 9])), tokenizer) == {mark, 9}
+    assert generation.ends_a_text(Configured(generation_config=Configured(eos_token_id=mark)), tokenizer) == {mark}
+    model = Thinker(tokenizer, "<think>La ?", "B", n_positions=1024)
+    assert generation.answer_after_thoughts(model, tokenizer, text, begins, 8, 11) == ("B", "<think>La ?", True)
+    model = Thinker(tokenizer, "<think>La ?", "B", n_positions=1024)
+    model.generation_config = Configured(eos_token_id=[tokenizer.eos_token_id, mark])
+    assert generation.answer_after_thoughts(model, tokenizer, text, begins, 8, 11) == ("", "<think>La ?", False) and len(model.given) == 1
+
+
+def test_thoughts_that_the_template_begins_are_the_ones_of_the_model(generation, tokenizers):
+    """A chat template may begin the thoughts of its model itself: what the model writes first is its thoughts, without the mark that begins them."""
+    tokenizer = with_template(tokenizers, BEGINS_THE_THOUGHTS)
+    text, begins = generation.text_of(tokenizer, "Une question ?", thinking=True)
+    assert text.endswith("<|assistant|>\n<think>\n")
+    model = Thinker(tokenizer, "La A ?</think>", "B", n_positions=1024)
+    assert generation.answer_after_thoughts(model, tokenizer, text, begins, 8, 40) == ("B", "La A ?</think>", False)
+    # They are ended for a model that does not end them, which wrote no mark at all
+    model = Thinker(tokenizer, "La reponse A est fausse, la C aussi.</think>", "B", n_positions=1024)
+    assert generation.answer_after_thoughts(model, tokenizer, text, begins, 8, 5) == ("B", "La re", True) and len(model.given) == 2
+    # The same model, asked for its answer alone, reads no thought to continue: its first tokens are its answer
+    text, begins = generation.text_of(tokenizer, "Une question ?")
+    model = Thinker(tokenizer, "", "B", n_positions=1024)
+    assert generation.answer_to(model, tokenizer, text, begins, 8) == "B"
+
+
+def test_model_that_writes_no_thought_answers_as_without_tokens_to_think_with(generation, tokenizers):
+    """A model that begins no thought does not think: its answer is its first tokens, as many as the prompt gives to an answer, whatever the number that its thoughts are given."""
+    tokenizer = tokenizers["chat"]
+    text, begins = generation.text_of(tokenizer, "Une question ?", thinking=True)
+    length = len(tokenizer(text, add_special_tokens=begins)["input_ids"])
+    model = Thinker(tokenizer, "", "B ?", n_positions=1024)
+    assert generation.answer_after_thoughts(model, tokenizer, text, begins, 8, 40) == ("B ?", None, False)
+    assert [given[:3] for given in model.given] == [(length, 40, True)]
+
+    # An answer that does not end: the tokens of an answer, with more tokens to think with than an answer has, and with fewer
+    endless = "A B C D E F G H I J K L M N O P"
+    asked_alone = generation.answer_to(Thinker(tokenizer, "", endless, n_positions=1024), tokenizer, text, begins, 8)
+    assert asked_alone == "A B C D "
+    # It is asked once, as the model that is not given tokens to think with, whatever the tokens of its thoughts: its answer is the first tokens that it
+    # wrote, the ones of an answer
+    for budget, allowed in ((40, 40), (17, 17), (16, 16), (8, 16), (5, 16), (1, 16)):
+        model = Thinker(tokenizer, "", endless, n_positions=1024)
+        assert generation.answer_after_thoughts(model, tokenizer, text, begins, 8, budget) == (asked_alone, None, False), budget
+        assert [given[:3] for given in model.given] == [(length, allowed, True)], budget
+    # It is followed for the tokens of an answer when they are more than the ones of a mark, and stopped then: the tokens of its thoughts are not written for nothing
+    model = Thinker(tokenizer, "", endless * 3, n_positions=1024)
+    assert generation.answer_after_thoughts(model, tokenizer, text, begins, 20, 40) == ((endless * 3)[:20], None, False) and [given[:2] for given in model.given] == [(length, 40)]
+    # An answer that ends before it has its tokens is one that the model ended, whatever the tokens of its thoughts
+    for budget in (40, 4, 3, 2):
+        model = Thinker(tokenizer, "", "B ?", n_positions=1024)
+        assert generation.answer_after_thoughts(model, tokenizer, text, begins, 8, budget) == ("B ?", None, False) and len(model.given) == 1, budget
+
+
+def test_thoughts_have_the_tokens_that_a_long_text_leaves_them(generation, tokenizers):
+    """A model reads a number of tokens, with the ones that it writes: a text that it reads with its answer has one, and its thoughts have what is left once what ends them and the answer are counted."""
+    tokenizer = tokenizers["chat"]
+    text, begins = generation.text_of(tokenizer, "Une question ?", thinking=True)
+    length = len(tokenizer(text, add_special_tokens=begins)["input_ids"])
+    ending = len(tokenizer(generation.ENDED_FOR_THE_MODEL, add_special_tokens=False)["input_ids"])
+    long, short = "<think>La reponse A est fausse, la C aussi.</think>", "<think>La A ?</think>"
+
+    def asked(context, thoughts, answer="B", budget=30, tokens=4, text=text, tokenizer=tokenizer):
+        """What a model that reads `context` tokens answers, and how it was asked: (answer, thoughts, ended for it), [(tokens that it read, tokens that it may write)]."""
+        model = Thinker(tokenizer, thoughts, answer, **context)
+        return generation.answer_after_thoughts(model, tokenizer, text, begins, tokens, budget), [given[:2] for given in model.given]
+
+    # The tokens that the run gives, when the text leaves them: the thoughts are ended for the model after 30 tokens, and after 29 when the model reads one token less
+    assert asked({"n_positions": length + 30 + ending + 4}, long) == (("B", long[:30], True), [(length, 30), (length + 30 + ending, 4)])
+    assert asked({"n_positions": length + 29 + ending + 4}, long) == (("B", long[:29], True), [(length, 29), (length + 29 + ending, 4)])
+    # A model that does not say how many tokens it reads has the ones of the run
+    assert asked({"hidden_size": 32}, long) == (("B", long[:30], True), [(length, 30), (length + 30 + ending, 4)])
+    # Thoughts that the model ends within what is left are its own, also with the last of these tokens: one token less, and they are ended for it
+    assert asked({"n_positions": length + len(short) + ending + 4}, short) == (("B", short, False), [(length, len(short)), (length + len(short), 4)])
+    assert asked({"n_positions": length + len(short) - 1 + ending + 4}, short)[0] == ("B", short[:-1], True)
+
+    # A text that the model reads with its answer and nothing more. A model that writes no thought answers it as without tokens to think with
+    endless = "A B C D E F"
+    assert asked({"n_positions": length + 8}, "", endless, tokens=8) == (("A B C D ", None, False), [(length, 8)])
+    assert generation.answer_to(Thinker(tokenizer, "", endless, n_positions=length + 8), tokenizer, text, begins, 8) == "A B C D "
+    # A model that thinks has no token to think with: no answer, once it has begun its thoughts, and none either when what is left is less than the mark
+    # that begins them, which it wrote within the tokens of an answer
+    for left, allowed in ((-ending, 8), (-ending + 1, 9), (0, 16), (1, 16), (len("<think>") - 1, 16)):
+        assert asked({"n_positions": length + left + ending + 8}, long, tokens=8) == ((None, None, False), [(length, allowed)]), left
+    assert asked({"n_positions": length + len("<think>") + ending + 8}, long, tokens=8) == (("B", "<think>", True), [(length, 16), (length + len("<think>") + ending, 8)])
+    # Thoughts that the template began are known before the model writes: it is stopped at its first token
+    begun = with_template(tokenizers, BEGINS_THE_THOUGHTS)
+    of_the_template, _ = generation.text_of(begun, "Une question ?", thinking=True)
+    longer = len(begun(of_the_template, add_special_tokens=begins)["input_ids"])
+    assert asked({"n_positions": longer + ending + 8}, "La A ?</think>", tokens=8, text=of_the_template, tokenizer=begun) == ((None, None, False), [(longer, 16)])
+    assert asked({"n_positions": longer + 2 + ending + 8}, "La A ?</think>", tokens=8, text=of_the_template, tokenizer=begun) == (
+        ("B", "La", True), [(longer, 16), (longer + 2 + ending, 8)])
+
+    # A text that the model cannot read with its answer has none, as without thoughts: the model is not asked
+    assert asked({"n_positions": length + 3}, short) == ((None, None, False), []) and asked({"n_positions": length + 4}, "", "B") == (("B", None, False), [(length, 4)])
+
+
+def test_model_is_followed_while_it_writes(generation, tokenizers):
+    """What stops a model that may think: the mark that ends its thoughts, the tokens of its thoughts once it has begun them, and the ones of an answer when it has not."""
+    import torch
+
+    tokenizer = tokenizers["chat"]
+    # The marks of what the model read are not ones that it wrote
+    read = tokenizer("Une question <think> </think> ?", add_special_tokens=False, return_tensors="pt")["input_ids"]
+
+    def stopped(written, budget, watched=8, **known):
+        """The number of tokens after which a model that writes a text is stopped, None when it is not, with what is then known of its thoughts: (number, begun, ended)."""
+        follows = generation.Thoughts(tokenizer, read.shape[1], budget, watched, **known)
+        ids = tokenizer(written, add_special_tokens=False, return_tensors="pt")["input_ids"]
+        for number in range(1, ids.shape[1] + 1):
+            said = follows(torch.cat([read, ids[:, :number]], dim=1), None)
+            assert said.shape == (1,) and said.dtype == torch.bool
+            if bool(said[0]):
+                return number, follows.begun, follows.ended
+        return None, follows.begun, follows.ended
+
+    # A model that writes no thought: the tokens that it is followed for, whatever the ones of the thoughts
+    assert stopped("La A", 40) == (None, False, False) and stopped("La A ? Non.", 40) == stopped("La A ? Non.", 2) == (8, False, False)
+    # A model that thinks: the mark that ends its thoughts, or their tokens
+    assert stopped("<think>La A ?</think>B", 40) == (len("<think>La A ?</think>"), True, True)
+    assert stopped("<think>La reponse A est fausse", 12) == (12, True, False) and stopped("<think>La reponse A est fausse", 40) == (None, True, False)
+    # Fewer tokens for its thoughts than their mark has, and none: it is stopped once it has begun them
+    assert stopped("<think>La", 3) == stopped("<think>La", 0) == stopped("<think>La", -4) == (len("<think>"), True, False)
+    # Thoughts that the text began
+    assert stopped("La reponse A", 5, begun=True) == (5, True, False) and stopped("La</think>B", 40, begun=True) == (len("La</think>"), True, True)
+    assert stopped("La", 0, begun=True) == (1, True, False)
+    # A mark that ends thoughts which nothing began, within these tokens
+    assert stopped("La</think>B", 40, watched=16) == (len("La</think>"), False, True) and stopped("La</think>B", 40) == (8, False, False)
+
+    def asked_once(written):
+        """What is known of the thoughts of a model that is only followed once it has written a whole text: (stopped, begun, ended)."""
+        follows = generation.Thoughts(tokenizer, read.shape[1], 40, 40)
+        said = follows(torch.cat([read, tokenizer(written, add_special_tokens=False, return_tensors="pt")["input_ids"]], dim=1), None)
+        return bool(said[0]), follows.begun, follows.ended
+
+    # Asked at each token, a mark is found as soon as it is written: it is looked for in the last tokens, and not in what was written long before
+    assert generation.TOKENS_OF_A_MARK == 16 >= len(tokenizer("</think>", add_special_tokens=False)["input_ids"])
+    assert asked_once("</think>" + "a" * 8) == (True, False, True) and asked_once("</think>" + "a" * 9) == (False, False, False)
+    assert asked_once("<think>" + "a" * 9) == (False, True, False) and asked_once("<think>" + "a" * 10) == (False, False, False)
+    assert asked_once("a") == (False, False, False)
+    # What is known of the thoughts of a model stays known, when what follows it is asked again after a mark left the last tokens
+    follows = generation.Thoughts(tokenizer, read.shape[1], 40, 40)
+    for written in ("<think></think>", "<think></think>" + "a" * 20):
+        said = follows(torch.cat([read, tokenizer(written, add_special_tokens=False, return_tensors="pt")["input_ids"]], dim=1), None)
+        assert (bool(said[0]), follows.begun, follows.ended) == (True, True, True), written
+
+
+def test_marks_that_are_special_tokens_of_a_tokenizer_are_seen(generation, tokenizers):
+    """The marks of the thoughts are special tokens for some tokenizers: they are looked for in what the model wrote with its special tokens, and the thoughts are given as the answers are, without them."""
+    import copy
+
+    tokenizer = copy.deepcopy(tokenizers["chat"])
+    tokenizer.add_special_tokens({"additional_special_tokens": ["<think>", "</think>"]})
+    marked = tokenizer("<think>La</think>", add_special_tokens=False)["input_ids"]
+    assert len(marked) == 4 and tokenizer.decode(marked, skip_special_tokens=True) == "La" and tokenizer.decode(marked, skip_special_tokens=False) == "<think>La</think>"
+    text, begins = generation.text_of(tokenizer, "Une question ?", thinking=True)
+    length = len(tokenizer(text, add_special_tokens=begins)["input_ids"])
+    model = Thinker(tokenizer, "<think>La A ?</think>", "B", n_positions=1024)
+    assert generation.answer_after_thoughts(model, tokenizer, text, begins, 8, 40) == ("B", "La A ?", False)
+    assert [given[:2] for given in model.given] == [(length, 40), (length + len("La A ?") + 2, 8)]
+    # Thoughts that are ended for the model: the mark that ends them is the token of the tokenizer, and the one that begins them is one token of the thoughts
+    model = Thinker(tokenizer, "<think>La reponse A est fausse, la C aussi.</think>", "B", n_positions=1024)
+    assert generation.answer_after_thoughts(model, tokenizer, text, begins, 8, 6) == ("B", "La re", True)
+    assert [given[:2] for given in model.given] == [(length, 16), (length + 6 + len(tokenizer(generation.ENDED_FOR_THE_MODEL, add_special_tokens=False)["input_ids"]), 8)]
+
+
+def test_model_is_asked_after_its_thoughts_for_each_example(generation, tokenizers, recipe):
+    """A run that gives its model tokens to think with: the answer of an example is what follows its thoughts, which the run keeps apart."""
+    from drbenchmark.model.decoders import in_context
+
+    task, labels = classes.Task(dataset="Some/Dataset", build_text=None, inputs={"text": "text", "tokens": "words"}), ["negation", "neutral"]
+    examples = [{"id": "1", "text": "Le patient tousse.", "tokens": ["Le", "patient", "tousse", "."], "label": 1}]
+    tokenizer, prompt = with_template(tokenizers, ENDS_THE_THOUGHTS), prompts.find(recipe)
+    asked = "<s><|system|>\nTu es un assistant.\n<|user|>\nLe patient tousse.\nRéponds par une classe : negation, neutral.\n<|assistant|>\n"
+
+    def read_by(model):
+        return len(tokenizer(asked, add_special_tokens=False)["input_ids"]), model.given[0][0]
+
+    model, thoughts = Thinker(tokenizer, "<think>Une toux ?</think>", "neutral", n_positions=4096), []
+    assert in_context.answers_of(model, tokenizer, prompt, task, examples, labels, thinking=40, thoughts=thoughts) == ["neutral"]
+    assert thoughts == [("<think>Une toux ?</think>", False)]
+    # The model was asked to think: what it read does not end its thoughts before it wrote any, and its answer has the tokens of the prompt
+    assert read_by(model)[0] == read_by(model)[1] and [given[1] for given in model.given] == [40, 32]
+    # Thoughts that are ended for the model are said to be
+    model, thoughts = Thinker(tokenizer, "<think>Une toux ?</think>", "neutral", n_positions=4096), []
+    assert in_context.answers_of(model, tokenizer, prompt, task, examples, labels, thinking=12, thoughts=thoughts) == ["neutral"]
+    assert thoughts == [("<think>Une t", True)]
+    # A model that writes no thought, and an example that it cannot read whole with its thoughts
+    model, thoughts = Thinker(tokenizer, "", "negation", n_positions=4096), []
+    assert in_context.answers_of(model, tokenizer, prompt, task, examples, labels, thinking=12, thoughts=thoughts) == ["negation"] and thoughts == [(None, False)]
+    model, thoughts = Thinker(tokenizer, "", "negation", n_positions=64), []
+    assert in_context.answers_of(model, tokenizer, prompt, task, examples, labels, thinking=12, thoughts=thoughts) == [None] and thoughts == [(None, False)]
+    # A prompt that its model reads with its answer and nothing more: a model that writes no thought answers it, whatever the tokens of its thoughts
+    length = len(tokenizer(asked, add_special_tokens=False)["input_ids"])
+    model, thoughts = Thinker(tokenizer, "", "negation", n_positions=length + 32), []
+    assert in_context.answers_of(model, tokenizer, prompt, task, examples, labels, thinking=12, thoughts=thoughts) == ["negation"] and thoughts == [(None, False)]
+    assert in_context.answers_of(Thinker(tokenizer, "", "negation", n_positions=length + 31), tokenizer, prompt, task, examples, labels, thinking=12) == [None]
+    # The thoughts are kept when the run asks for them, and the answers are the same without
+    model = Thinker(tokenizer, "<think>Une toux ?</think>", "neutral", n_positions=4096)
+    assert in_context.answers_of(model, tokenizer, prompt, task, examples, labels, thinking=40) == ["neutral"]
+
+    # Without tokens to think with, the model is asked for its answer alone: its template ends its thoughts before it writes, and nothing is kept of thoughts
+    model, thoughts = Thinker(tokenizer, "", "neutral", n_positions=4096), []
+    assert in_context.answers_of(model, tokenizer, prompt, task, examples, labels, thoughts=thoughts) == ["neutral"] and thoughts == []
+    ended = len(tokenizer("<think>\n\n</think>\n\n", add_special_tokens=False)["input_ids"])
+    assert read_by(model)[1] == read_by(model)[0] + ended and [given[1:3] for given in model.given] == [(32, False)]
+    assert in_context.answers_of(Thinker(tokenizer, "", "neutral", n_positions=4096), tokenizer, prompt, task, examples, labels, thinking=None, thoughts=thoughts) == ["neutral"]
+    assert in_context.answers_of(Thinker(tokenizer, "", "neutral", n_positions=4096), tokenizer, prompt, task, examples, labels, thinking=0, thoughts=thoughts) == ["neutral"]
+    assert thoughts == []
+
+
 def test_text_that_a_model_cannot_read_whole_is_not_given_to_it(generation, tokenizers):
     """A model reads a number of tokens, with the ones that it generates: a longer text has no answer, and a model that does not say this number is given every text."""
     tokenizer = tokenizers["chat"]

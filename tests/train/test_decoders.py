@@ -53,6 +53,101 @@ def decoder_of(tmp_path_factory):
     return build
 
 
+# What a chat template adds after what begins an answer: thoughts that are ended at once for a model that is asked for its answer alone, as the one of Qwen3
+ENDS_THE_THOUGHTS = "{% if enable_thinking is defined and enable_thinking is false %}<think>\n\n</think>\n\n{% endif %}"
+# And what one adds when it begins the thoughts of its model itself, once it is told that the model may think
+BEGINS_THE_THOUGHTS = "{% if enable_thinking %}<think>\n{% endif %}"
+
+
+def test_decoder_that_writes_no_thought_answers_as_without_tokens_to_think_with(run_recipe, tiny_decoder, decoder_of):
+    """`--thinking`: another run than the one that asks for the answers alone. A model that begins no thought writes the same answers, and the run keeps no thought."""
+    alone = run_recipe("frenchmedmcqa-mcqa", tiny_decoder, *DECODER)
+    run = run_recipe("frenchmedmcqa-mcqa", tiny_decoder, *DECODER, "--thinking", "6")
+    result, hyperparameters = run.result, run.result["hyperparameters"]
+    assert hyperparameters["thinking"] == 6 and alone.result["hyperparameters"]["thinking"] is None and run.run_files[0].name != alone.run_files[0].name
+    assert result["answers"]["texts"] == alone.result["answers"]["texts"] and result["metrics"] == alone.result["metrics"]
+    assert result["answers"]["thoughts"] == [None] * N_TEST and result["answers"]["thoughts_ended_for_the_model"] == 0
+    assert "thoughts" not in alone.result["answers"] and "thoughts_ended_for_the_model" not in alone.result["answers"]
+    assert result["predictions"] == alone.result["predictions"] and (result["answers"]["unread"], result["answers"]["too_long"]) == (0, 0)
+    # The run says what it gives to its model, and nothing of thoughts that were ended for it
+    printed = run.log.splitlines()
+    file = prompts.find(Task("frenchmedmcqa-mcqa").config_path).file
+    assert f"Zero-shot: {N_TEST} examples of the test set, prompt `default` of {file}, after at most 6 tokens of thoughts" in printed
+    assert f"Zero-shot: {N_TEST} examples of the test set, prompt `default` of {file}" in alone.log.splitlines() and "thoughts" not in alone.log
+    assert "did not end within" not in run.log
+    # With examples, each of them is shown before the model thinks
+    shown = run_recipe("frenchmedmcqa-mcqa", tiny_decoder, *DECODER, "--shots", "2", "--thinking", "6")
+    assert shown.result["answers"]["thoughts"] == [None] * N_TEST and shown.result["hyperparameters"]["shots"] == 2
+    assert shown.log.count(", after at most 6 tokens of thoughts") == 1
+    # A model whose answers depend on what it reads, with fewer tokens to think with than an answer has, and with more: the same answers, token for token
+    drawn = decoder_of(None)
+    alone = run_recipe("frenchmedmcqa-mcqa", drawn, *DECODER)
+    for tokens in ("6", "40"):
+        run = run_recipe("frenchmedmcqa-mcqa", drawn, *DECODER, "--thinking", tokens)
+        assert run.result["answers"]["texts"] == alone.result["answers"]["texts"] and run.result["answers"]["thoughts"] == [None] * N_TEST, tokens
+        assert run.result["metrics"] == alone.result["metrics"] and run.result["answers"]["thoughts_ended_for_the_model"] == 0, tokens
+
+
+def test_thoughts_that_a_decoder_does_not_end_are_ended_for_it(run_recipe, decoder_of):
+    """A model that only writes the mark that begins its thoughts never ends them: they are ended for it within the tokens that it is given, the run says so, and its answers are not read."""
+    run = run_recipe("frenchmedmcqa-mcqa", decoder_of("<think>"), *DECODER, "--thinking", "5")
+    result = run.result
+    assert result["answers"]["thoughts"] == ["<think>" * 5] * N_TEST and result["answers"]["thoughts_ended_for_the_model"] == N_TEST
+    # After its thoughts, the model goes on with the tokens of an answer, which are thoughts again: nothing of them is an answer
+    assert result["answers"]["texts"] == ["<think>" * 32] * N_TEST and result["answers"]["unread"] == N_TEST
+    assert result["predictions"]["system_predictions"] == [None] * N_TEST
+    assert (f"{N_TEST} of the {N_TEST} examples have thoughts that the model did not end within their tokens, 5 at most: they were ended for it, and it answered "
+            "after them. `--thinking` gives them more tokens, and a prompt that is long for the model leaves them fewer.") in run.log
+    assert f"Answers that could not be read: {N_TEST} of {N_TEST}" in run.log.splitlines()
+    # Asked for its answer alone, the same model writes the thoughts in the tokens of its answer: no answer either, and nothing that was ended for it
+    alone = run_recipe("frenchmedmcqa-mcqa", decoder_of("<think>"), *DECODER)
+    assert alone.result["answers"]["texts"] == ["<think>" * 32] * N_TEST and alone.result["answers"]["unread"] == N_TEST and "thoughts" not in alone.result["answers"]
+
+
+def test_decoder_is_stopped_once_it_has_ended_its_thoughts(run_recipe, decoder_of):
+    """A model that writes the mark which ends its thoughts is stopped there, then asked for its answer: what it wrote before is its thoughts, also when nothing began them."""
+    run = run_recipe("frenchmedmcqa-mcqa", decoder_of("</think>"), *DECODER, "--thinking", "6")
+    result = run.result
+    # One token of thoughts, and neither the six that they were given nor the ones of an answer: the model was stopped while it wrote
+    assert result["answers"]["thoughts"] == ["</think>"] * N_TEST and result["answers"]["thoughts_ended_for_the_model"] == 0
+    assert result["answers"]["texts"] == ["</think>" * 32] * N_TEST and "did not end within" not in run.log
+
+
+def test_template_that_begins_the_thoughts_is_told_that_its_model_may_think(run_recipe, decoder_of):
+    """A chat template that begins the thoughts of its model once it is told that the model may think: what the model of a run with tokens to think with writes first is its thoughts."""
+    import conftest
+
+    model = decoder_of("A", conftest.CHAT_TEMPLATE + BEGINS_THE_THOUGHTS)
+    alone, run = run_recipe("frenchmedmcqa-mcqa", model, *DECODER), run_recipe("frenchmedmcqa-mcqa", model, *DECODER, "--thinking", "4")
+    # The model writes `A` whatever it reads. With tokens to think with, its first four are thoughts that it does not end, which its template began
+    assert run.result["answers"]["thoughts"] == ["AAAA"] * N_TEST and run.result["answers"]["thoughts_ended_for_the_model"] == N_TEST
+    assert run.result["answers"]["texts"] == ["A" * 32] * N_TEST
+    # Asked for its answer alone, it reads no thought to continue, and writes none
+    assert alone.result["answers"]["texts"] == ["A" * 32] * N_TEST and "thoughts" not in alone.result["answers"]
+
+
+def test_decoder_whose_template_knows_its_thoughts_is_asked_to_think(run_recipe, decoder_of):
+    """The chat template of a model is told that the model may think: the model of the run reads what its template writes for a model that thinks, and answers after its thoughts."""
+    import conftest
+
+    model = decoder_of("A", conftest.CHAT_TEMPLATE + ENDS_THE_THOUGHTS)
+    alone, run = run_recipe("frenchmedmcqa-mcqa", model, *DECODER), run_recipe("frenchmedmcqa-mcqa", model, *DECODER, "--thinking", "4")
+    # The model writes `A` whatever it reads: its answers are the same, and it wrote no thought
+    assert run.result["answers"]["texts"] == alone.result["answers"]["texts"] == ["A" * 32] * N_TEST
+    assert run.result["answers"]["thoughts"] == [None] * N_TEST and run.result["metrics"] == alone.result["metrics"]
+    assert run.run_files[0].name != alone.run_files[0].name
+
+
+def test_decoder_that_continues_a_text_is_not_asked_to_think(run_recipe, decoder_of):
+    """A model without a chat template continues the text that it is given: nothing asks it to think, and the run stops before it asks anything."""
+    model = decoder_of("A", None)
+    run = run_recipe("frenchmedmcqa-mcqa", model, *DECODER, "--thinking", "64")
+    assert run.returncode == 1 and run.run_files == [] and "Traceback" not in run.log
+    assert run.log.strip().splitlines()[-1] == (f"`--thinking 64`: {model} has no chat template, and continues the text that it is given. "
+                                                "A model is asked to think before its answer by its chat template.")
+    assert run_recipe("frenchmedmcqa-mcqa", model, *DECODER).returncode == 0
+
+
 def test_run_of_a_decoder_shows_the_main_score_of_its_task_first(run_recipe, tiny_decoder):
     """`--main_metric`: the scores that a decoder gets on the test set are the ones of the task, and start with its main score. `--selection_metric` is for a run that trains."""
     run, of_the_task = run_recipe("cas-cls", tiny_decoder, *DECODER, "--main_metric", "accuracy"), run_recipe("cas-cls", tiny_decoder, *DECODER)

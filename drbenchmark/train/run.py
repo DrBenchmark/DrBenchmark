@@ -52,9 +52,11 @@ EARLIER_NAMES = {"train_ratio": "fewshot"}
 # each epoch and what the training drops. The runs that were computed before only drew with their seed the weights that
 # are added to their model, a head or small matrices: they were all trained with the order and the dropout of one seed,
 # the one of the library that trains. A run that says it is another run, under another name.
+# `thinking` is the number of tokens that a decoder is given to think with before each answer: a run that gives it none asks
+# it for its answer alone, as every run did before a run could give some.
 UNNAMED_VALUES = {
     "method": "full_finetuning", "architecture": "encoder", "prompt_digest": None, "shots": None, "lora_r": None, "lora_alpha": None, "lora_dropout": None,
-    "kept_epoch": None, "label_of_a_word": None, "half_precision": None, "shot_selection": None, "shot_encoder": None, "seed_draws": None}
+    "kept_epoch": None, "label_of_a_word": None, "half_precision": None, "shot_selection": None, "shot_encoder": None, "seed_draws": None, "thinking": None}
 
 # What a run that trains its model says of its seed, `seed_draws`: see `UNNAMED_VALUES`
 ORDER_AND_DROPOUT = "order and dropout"

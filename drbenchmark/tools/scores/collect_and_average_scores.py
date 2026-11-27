@@ -76,6 +76,7 @@ DESCRIPTIONS = {
     "half_precision": "the fine-tuning of an encoder with numbers of 16 bits where 32 are not needed: a run that does not say it was computed in single precision",
     "shot_selection": "how the examples that a decoder is shown are chosen: a run that does not say it drew them with its seed",
     "shot_encoder": "the encoder that says which examples are the closest to an example, for the runs that show these ones",
+    "thinking": "the number of tokens that a decoder is given to think with before each answer: a run that does not say it asked its model for its answer alone",
     LABEL_OF_A_WORD: "the sub-token whose label is the one of its word, for FlauBERT on a task that labels words: a run that does not say it scored one label per sub-token",
     SEED_DRAWS: ("what the seed of a run draws while the run trains, the order of its examples and what its training drops: a run that does not say it "
                  "was trained with the order and the dropout of one seed, whatever its own"),
@@ -129,8 +130,9 @@ def name_of_the_runs(hyperparameters, model):
     An encoder is fine-tuned in one way: its runs have its name. A decoder is asked as it is, after
     examples, or once it is trained: `model [zero_shot]`, `model [few_shot 5]`, `model [lora]`. How
     its examples are chosen is named when they are not drawn with the seed of the run, `model
-    [few_shot 5, balanced]`, and its prompt when it is not the first one of the tasks: `model
-    [zero_shot, prompt short]`. Each of them is a column of the tables.
+    [few_shot 5, balanced]`, the tokens that it is given to think with when it is given some,
+    `model [zero_shot, thinking 512]`, and its prompt when it is not the first one of the tasks:
+    `model [zero_shot, prompt short]`. Each of them is a column of the tables.
     """
     if hyperparameters.get("architecture", ENCODER) == ENCODER:
         return model
@@ -139,6 +141,8 @@ def name_of_the_runs(hyperparameters, model):
         what += f" {hyperparameters['shots']}"
     if hyperparameters.get("shot_selection") is not None:
         what += f", {hyperparameters['shot_selection']}"
+    if hyperparameters.get("thinking") is not None:
+        what += f", thinking {hyperparameters['thinking']}"
     if hyperparameters.get("prompt") not in (None, FIRST_PROMPT):
         what += f", prompt {hyperparameters['prompt']}"
     return f"{model} [{what}]"
