@@ -94,7 +94,12 @@ def test_classes_of_another_corpus_that_a_model_does_not_have_are_said(run_recip
     back = other.evaluations["cas-ner_neg"]
     assert back["evaluation"]["classes_that_the_model_does_not_have"] == [] and back["evaluation"]["classes_that_the_corpus_does_not_have"] == ["B_cue_neg"]
     assert "Classes of the model that cas-ner_neg does not have, and that are never right: B_cue_neg" in other.log.splitlines()
-    assert back["evaluation"]["classes"] == ["O", "B_cue_neg", "B_scope_neg", "I_scope_neg"] and evaluated["evaluation"]["classes"] == ["O", "B_scope_neg", "I_scope_neg", "B_cue_neg"]
+    # The classes of the scores: the ones of the model that the corpus has, in the order of the model, then the ones that the model does
+    # not have. The class that the corpus of CAS does not have is among them when the model predicted it, which the weights that the tiny
+    # model drew decide: nothing is expected of them
+    predicted = {word for sentence in back["predictions"]["system_predictions"] for word in sentence}
+    assert back["evaluation"]["classes"] == [label for label in ["O", "B_cue_neg", "B_scope_neg", "I_scope_neg"] if label != "B_cue_neg" or label in predicted]
+    assert evaluated["evaluation"]["classes"] == ["O", "B_scope_neg", "I_scope_neg", "B_cue_neg"]
 
 
 def test_task_whose_corpus_has_no_class_of_the_model_is_left(run_recipe, tiny_bert):
