@@ -36,8 +36,9 @@ jobs:
   tests:
     name: tests (Python ${{ matrix.python-version }}, ${{ matrix.dependencies }} dependencies)
     runs-on: ubuntu-latest
-    # The slowest of these jobs took 20 minutes before the runs of the decoders were tested, and the suite takes half as much again since
-    timeout-minutes: 45
+    # The slowest of these jobs took 33 minutes when the suite had 2568 tests. It has 2859 since, and takes 30% more time
+    # where it is measured: 45 minutes would be reached, or nearly
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
