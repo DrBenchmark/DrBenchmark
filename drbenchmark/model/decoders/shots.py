@@ -167,7 +167,9 @@ def closest(asked, known, number, device="cpu"):
     """For each vector of `asked`, the `number` vectors of `known` that are the closest to it, by their numbers: the closest one last.
 
     Two vectors of length 1 are as close as their product is high. Two vectors that are as close
-    as each other to a third one are taken in their order.
+    as each other to a third one are taken in their order: among products that are equal, the
+    library gives some of them, which are not the same ones on every machine, and what a run
+    shows does not depend on it.
     """
     import torch
 
@@ -176,9 +178,13 @@ def closest(asked, known, number, device="cpu"):
     for start in range(0, len(asked), EXAMPLES):
         products = asked[start:start + EXAMPLES].to(device) @ known.T
         best = torch.topk(products, number, dim=1)
-        for values, numbers in zip(best.values.cpu().tolist(), best.indices.cpu().tolist()):
+        # The vectors that are as close as the last one that is taken, for each line: the first of them are the ones that are taken
+        as_close = products == best.values[:, -1:]
+        for values, numbers, as_close_as_the_last in zip(best.values.cpu().tolist(), best.indices.cpu().tolist(), as_close):
+            closer = [(value, number_of) for value, number_of in zip(values, numbers) if value > values[-1]]
+            in_their_order = torch.nonzero(as_close_as_the_last).flatten().cpu().tolist()[:number - len(closer)]
             # The closest one first, then the last one that is read is the closest
-            nearest = sorted(zip(values, numbers), key=lambda pair: (-pair[0], pair[1]))
+            nearest = sorted(closer + [(values[-1], number_of) for number_of in in_their_order], key=lambda pair: (-pair[0], pair[1]))
             found.append([number_of for _, number_of in reversed(nearest)])
     return found
 

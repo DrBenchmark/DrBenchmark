@@ -1356,6 +1356,36 @@ def test_closest_vectors_are_given_with_the_closest_one_last():
     assert len(found) == shots.EXAMPLES + 6 and found[:2] == [[0], [1]] and found[-2:] == [[0], [1]] and set(map(tuple, found)) == {(0,), (1,)}
 
 
+def test_closest_vectors_do_not_depend_on_which_equal_ones_the_library_gives(monkeypatch):
+    """Among products that are equal, the library gives some of them, and not the same ones on every machine: the vectors that are taken are the first ones, whichever it gives."""
+    from types import SimpleNamespace
+
+    import torch
+
+    from drbenchmark.model.decoders import shots
+
+    given = torch.topk
+
+    def from_the_end(products, number, dim):
+        """The highest products of each line, as the library gives them for the line read from its end: among equal ones, other ones."""
+        best = given(torch.flip(products, dims=[dim]), number, dim=dim)
+        return SimpleNamespace(values=best.values, indices=products.shape[dim] - 1 - best.indices)
+
+    asked = torch.nn.functional.normalize(torch.tensor([[1.0, 0.0], [0.0, 1.0]]), dim=-1)
+    # Three vectors that are the same one, between one that is less close to the first vector that is asked and one that is nearly as close
+    known = torch.nn.functional.normalize(torch.tensor([[0.0, 1.0], [1.0, 0.0], [1.0, 0.0], [1.0, 0.0], [1.0, 0.2]]), dim=-1)
+    expected = {1: [[1], [0]], 2: [[2, 1], [4, 0]], 3: [[3, 2, 1], [1, 4, 0]], 4: [[4, 3, 2, 1], [2, 1, 4, 0]], 5: [[0, 4, 3, 2, 1], [3, 2, 1, 4, 0]]}
+    for library in (given, from_the_end):
+        monkeypatch.setattr(torch, "topk", library)
+        for number, closest in expected.items():
+            assert shots.closest(asked, known, number) == closest, (library.__name__, number)
+    # Equal products at both ends of what is taken, and nothing else: every vector is as close as the other ones
+    same = torch.nn.functional.normalize(torch.tensor([[1.0, 0.0]] * 6), dim=-1)
+    for library in (given, from_the_end):
+        monkeypatch.setattr(torch, "topk", library)
+        assert shots.closest(asked[:1], same, 4) == [[3, 2, 1, 0]] and shots.closest(asked[:1], same, 6) == [[5, 4, 3, 2, 1, 0]]
+
+
 def test_text_that_an_encoder_reads_of_an_example():
     """The columns that the task gives to read, each on a line: the words of a sentence with a space between them."""
     from drbenchmark.model.decoders import shots
