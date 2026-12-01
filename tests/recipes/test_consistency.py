@@ -6,6 +6,9 @@ agree with each other.
 
 import os
 import re
+import shlex
+import subprocess
+import sys
 
 import pytest
 import yaml
@@ -176,6 +179,31 @@ def test_lowest_versions_of_the_requirements():
     assert {"transformers", "datasets", "scikit-learn"} <= set(lowest)
 
     workflow = yaml.safe_load((REPO / ".github" / "workflows" / "tests.yml").read_text())["jobs"]["tests"]
-    assert {"python-version": "3.12", "dependencies": "minimum"} in workflow["strategy"]["matrix"]["include"]
+    assert {"python-version": "3.12", "dependencies": "minimum"} in workflow["strategy"]["matrix"]["environment"]
     (install,) = [step["run"] for step in workflow["steps"] if step.get("name") == "Install the dependencies"]
-    assert "minimum) python tests/minimum_versions.py > minimum.txt" in install
+    assert 'case "${{ matrix.environment.dependencies }}" in' in install and "minimum) python tests/minimum_versions.py > minimum.txt" in install
+
+
+def test_continuous_integration_runs_every_test_in_one_of_its_parts():
+    """The jobs of the continuous integration run the suite in parts, each with its options of pytest: every test is in one part, and in one only."""
+    workflow = yaml.safe_load((REPO / ".github" / "workflows" / "tests.yml").read_text())["jobs"]["tests"]
+    parts = workflow["strategy"]["matrix"]["part"]
+    (run,) = [step["run"] for step in workflow["steps"] if step.get("name") == "Run the tests"]
+    assert run == "pytest ${{ matrix.part.tests }}" and "${{ matrix.part.name }}" in workflow["name"]
+    assert len(parts) > 1 and len({part["name"] for part in parts}) == len(parts)
+
+    def collected(options):
+        """The tests that pytest runs with these options, by their names: what a job of the part runs."""
+        command = [sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider", *shlex.split(options)]
+        completed = subprocess.run(command, cwd=REPO, capture_output=True, text=True, timeout=300)
+        assert completed.returncode == 0, completed.stdout[-2000:] + completed.stderr[-2000:]
+        return [line for line in completed.stdout.splitlines() if "::" in line]
+
+    everything = collected("")
+    of_the_parts = {part["name"]: collected(part["tests"]) for part in parts}
+    assert all(of_the_parts.values()), {name: len(tests) for name, tests in of_the_parts.items()}
+    in_a_part = [test for tests in of_the_parts.values() for test in tests]
+    assert len(in_a_part) == len(set(in_a_part)), "a test is in two parts"
+    assert sorted(in_a_part) == sorted(everything)
+    # What is compared is the suite: this test is in it
+    assert "tests/recipes/test_consistency.py::test_continuous_integration_runs_every_test_in_one_of_its_parts" in everything

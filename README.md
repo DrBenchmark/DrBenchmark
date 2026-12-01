@@ -341,9 +341,9 @@ corpus = load_corpus("CAS", "pos")
 
 ```bash
 pip install pytest
-# Everything: about twenty minutes on a laptop
+# Everything: about thirty-five minutes on a laptop
 pytest
-# Only the fast checks, without any training: about two minutes
+# Only the fast checks, without any training: about four minutes
 pytest -m "not e2e"
 # Only the tests of a sub-package
 pytest tests/corpus
@@ -352,7 +352,7 @@ pytest tests/corpus
 - **The tests are laid out as the package**: `tests/corpus/`, `tests/model/`, `tests/task/`, `tests/train/`, `tests/predict/`, `tests/metrics/` and `tests/tools/` have the tests of the sub-package that has their name, `tests/recipes/` and `tests/docs/` the ones of the recipes and of the documentation.
 - **They need neither the data nor a network access**: each task of the benchmark is run end to end with a tiny randomly initialised model on synthetic datasets that have the schema of the real ones (see [tests/](./tests/)). The scores that they produce are meaningless: the tests check that every recipe runs and writes the results that the tools expect.
 - **The known bugs are kept as expected failures** (`xfail`): they are listed at the end of the output of `pytest`, and the test of a bug has to be unmarked once it is fixed.
-- **GitHub Actions runs them** on every push to `master` and on every pull request (see [.github/workflows/tests.yml](./.github/workflows/tests.yml)): with the latest versions of the dependencies that `requirements.txt` allows, with the versions of `constraints.txt`, and with the lowest versions that it allows (the ones that `python tests/minimum_versions.py` prints).
+- **GitHub Actions runs them** on every push to `master` and on every pull request (see [.github/workflows/tests.yml](./.github/workflows/tests.yml)): with the latest versions of the dependencies that `requirements.txt` allows, with the versions of `constraints.txt`, and with the lowest versions that it allows (the ones that `python tests/minimum_versions.py` prints). Each of them runs the suite in three jobs, which together run every test once: the fast checks, the end-to-end tests, and the end-to-end tests of the decoders, which are the longest file.
 - **The code is checked by [flake8](https://flake8.pycqa.org)**, with the rules of [.flake8](./.flake8): `pip install flake8==7.5.0`, which is the version of the workflow, then `flake8` at the root of the repository.
 - **To support a new major release of a dependency**, raise its bound in `requirements.txt`, check that the tests pass, then update `constraints.txt` (the command is given at the top of that file).
 

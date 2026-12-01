@@ -34,30 +34,34 @@ jobs:
         run: flake8
 
   tests:
-    name: tests (Python ${{ matrix.python-version }}, ${{ matrix.dependencies }} dependencies)
+    name: tests (Python ${{ matrix.environment.python-version }}, ${{ matrix.environment.dependencies }} dependencies, ${{ matrix.part.name }})
     runs-on: ubuntu-latest
-    # The slowest of these jobs took 33 minutes when the suite had 2568 tests. It has 2859 since, and takes 30% more time
-    # where it is measured: 45 minutes would be reached, or nearly
-    timeout-minutes: 60
+    # The whole suite took 52 minutes in one job when it had 2860 tests: the tests of its three parts took 11, 23 and 18
+    # minutes of them. A job has about twice the time of the longest part
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.12", "3.15"]
-        # latest: the newest versions allowed by requirements.txt, as a new user gets them
-        dependencies: [latest]
-        include:
+        environment:
+          # latest: the newest versions allowed by requirements.txt, as a new user gets them
+          - {python-version: "3.12", dependencies: latest}
+          - {python-version: "3.15", dependencies: latest}
           # tested: the exact versions of constraints.txt
-          - python-version: "3.12"
-            dependencies: tested
+          - {python-version: "3.12", dependencies: tested}
           # minimum: the lowest versions allowed by requirements.txt, for the dependencies that have one
-          - python-version: "3.12"
-            dependencies: minimum
+          - {python-version: "3.12", dependencies: minimum}
+        # The suite in three parts, one job each: every test is in one part, and in one only, which a test of the suite checks.
+        # The end-to-end tests train tiny models, and the ones of the decoders are a part of their own: they are the longest file
+        part:
+          - {name: unit, tests: '-m "not e2e"'}
+          - {name: end-to-end, tests: "-m e2e --ignore=tests/train/test_decoders.py"}
+          - {name: "end-to-end, decoders", tests: "-m e2e tests/train/test_decoders.py"}
     steps:
       - uses: actions/checkout@v7
 
       - uses: actions/setup-python@v7
         with:
-          python-version: ${{ matrix.python-version }}
+          python-version: ${{ matrix.environment.python-version }}
           cache: pip
           cache-dependency-path: |
             requirements.txt
@@ -65,7 +69,7 @@ jobs:
 
       - name: Install the dependencies
         run: |
-          case "${{ matrix.dependencies }}" in
+          case "${{ matrix.environment.dependencies }}" in
             tested) constraints="-c constraints.txt" ;;
             minimum) python tests/minimum_versions.py > minimum.txt && cat minimum.txt && constraints="-c minimum.txt" ;;
             *) constraints="" ;;
@@ -76,4 +80,4 @@ jobs:
           pip freeze
 
       - name: Run the tests
-        run: pytest
+        run: pytest ${{ matrix.part.tests }}
