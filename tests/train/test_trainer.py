@@ -4,6 +4,8 @@ Nothing is trained: the arguments of the Trainer are the ones of the library.
 """
 
 import argparse
+import json
+import logging
 import re
 import types
 
@@ -442,3 +444,130 @@ def test_seed_of_the_order_of_the_examples(trainer):
     seeds = sorted(trainer.order_seed(seed) for seed in range(100))
     assert min(second - first for first, second in zip(seeds, seeds[1:])) > 100_000
     assert trainer.order_seed(2 ** 32 - 1) not in (trainer.order_seed(0), 2 ** 32 - 1)
+
+
+# The ids of the special tokens that a run keeps with its model
+# ---------------------------------------------------------------------------------------------
+
+# What the config of a model of the kind of RoBERTa says, and what the tokenizer of AliBERT says: its padding token is 4, and the first token of a text 1
+OF_THE_CONFIG = {"pad_token_id": 1, "bos_token_id": 0, "eos_token_id": 2}
+OF_THE_TOKENIZER = {"pad_token_id": 4, "bos_token_id": 1, "eos_token_id": 2}
+
+
+def tokenizer_of_other_ids():
+    """A tokenizer whose special tokens have the ids of the ones of AliBERT, which are not the ones of the config of its model."""
+    from tokenizers import Tokenizer, models, pre_tokenizers
+    from transformers import PreTrainedTokenizerFast
+
+    vocabulary = {"<unk>": 0, "[CLS]": 1, "[SEP]": 2, "[UNK]": 3, "<pad>": 4, **{f"mot{number}": number for number in range(5, 40)}}
+    words = Tokenizer(models.WordLevel(vocabulary, unk_token="<unk>"))
+    words.pre_tokenizer = pre_tokenizers.Whitespace()
+    tokenizer = PreTrainedTokenizerFast(tokenizer_object=words, unk_token="<unk>", bos_token="[CLS]", eos_token="[SEP]", cls_token="[CLS]", sep_token="[SEP]", pad_token="<pad>")
+    assert {name: getattr(tokenizer, name) for name in OF_THE_TOKENIZER} == OF_THE_TOKENIZER
+    return tokenizer
+
+
+def tiny_roberta(trainer, tmp_path, trained_by):
+    """A tiny model of the kind of RoBERTa, once `trained_by` trained it with a tokenizer of other ids than its config: `trained_by` is given its Trainer and the directory that a run keeps its model in."""
+    import torch
+    from transformers import RobertaConfig, RobertaForSequenceClassification, set_seed
+
+    class Examples(torch.utils.data.Dataset):
+        def __len__(self):
+            return 8
+
+        def __getitem__(self, index):
+            return {"input_ids": [1, index + 5, index + 6, 2], "attention_mask": [1, 1, 1, 1], "labels": index % 2}
+
+    def batch(examples):
+        return {name: torch.tensor([example[name] for example in examples]) for name in examples[0]}
+
+    set_seed(0)
+    model = RobertaForSequenceClassification(RobertaConfig(vocab_size=40, hidden_size=16, num_hidden_layers=1, num_attention_heads=2, intermediate_size=16, num_labels=2,
+                                                           max_position_embeddings=24))
+    # The model is built with the ids of its config: it counts the positions of its tokens from the one of its padding token
+    assert trainer.special_ids(model) == OF_THE_CONFIG and model.roberta.embeddings.padding_idx == 1
+    arguments = arguments_of(trainer, tmp_path, "weighted_f1", epochs=1, splits=("train", "test"))
+    trained_by(trainer.create_trainer(model, arguments, Examples(), None, tokenizer_of_other_ids(), None, data_collator=batch), str(tmp_path / "kept"))
+    return model
+
+
+def run_of(tmp_path, **more):
+    """A run that keeps its model in a directory: the one of an encoder, unless it says another architecture."""
+    args = argparse.Namespace(task="cas-cls", devices="cpu", strategy=None, **more)
+    return types.SimpleNamespace(args=args, dataset={"train": None, "test": None}, checkpoints=str(tmp_path / "models" / "run.checkpoints"), model_path=str(tmp_path / "kept"), hardware=None)
+
+
+def test_kept_model_has_the_special_ids_that_it_was_built_with(trainer, tmp_path, monkeypatch, caplog):
+    """The library gives the config of a model the ids of its tokenizer when a training starts: the model that a run keeps has the ones that it was built with, and predicts as the run once it is loaded again.
+
+    A model of the kind of RoBERTa counts the positions of its tokens from the id of its padding
+    token: AliBERT, whose config says 1 and whose tokenizer 4, was kept with 4, and every token had
+    another position once the kept model was loaded again.
+    """
+    import torch
+    import transformers
+    from packaging.version import parse
+    from transformers import AutoModelForSequenceClassification, AutoTokenizer
+
+    # What a Trainer of the library does of the config, without the training of a run: the versions that the tests are run with give it the ids of the tokenizer
+    left_by_the_library = trainer.special_ids(tiny_roberta(trainer, tmp_path / "library", lambda of_the_library, directory: of_the_library.train()))
+    assert left_by_the_library in (OF_THE_CONFIG, OF_THE_TOKENIZER)
+    if parse(transformers.__version__) >= parse("4.57"):
+        assert left_by_the_library == OF_THE_TOKENIZER
+
+    given_back = []
+    of_the_module = trainer.keep_special_ids
+    monkeypatch.setattr(trainer, "keep_special_ids", lambda model, built_with: given_back.append(of_the_module(model, built_with)) or given_back[-1])
+    with caplog.at_level(logging.INFO):
+        model = tiny_roberta(trainer, tmp_path / "run", lambda of_the_run, directory: trainer.train(run_of(tmp_path / "run"), of_the_run))
+    kept = tmp_path / "run" / "kept"
+    # The model of the run, and the config that is kept with it: the ids that the model was built with
+    assert trainer.special_ids(model) == OF_THE_CONFIG
+    written = json.loads((kept / "config.json").read_text(encoding="utf-8"))
+    assert {name: written[name] for name in OF_THE_CONFIG} == OF_THE_CONFIG
+    # The tokenizer is kept as it is: it fills a text with its own padding token, which the model is told not to read
+    assert AutoTokenizer.from_pretrained(kept).pad_token_id == OF_THE_TOKENIZER["pad_token_id"]
+    # The run says what it gave back to the config, when the library changed it
+    said = [record.getMessage() for record in caplog.records if "special tokens" in record.getMessage()]
+    if left_by_the_library == OF_THE_TOKENIZER:
+        assert given_back == [{"pad_token_id": (4, 1), "bos_token_id": (1, 0)}]
+        assert said == ["The model keeps the ids of the special tokens that it was built with, and not the ones of its tokenizer, which the library gave to its config: "
+                        "pad_token_id 1 (tokenizer: 4), bos_token_id 0 (tokenizer: 1)"]
+    else:
+        assert given_back == [{}] and said == []
+
+    # Loaded again, the model counts its positions as the one of the run: the same numbers for a text
+    loaded_again = AutoModelForSequenceClassification.from_pretrained(kept)
+    assert loaded_again.roberta.embeddings.padding_idx == model.roberta.embeddings.padding_idx == 1
+    text = {"input_ids": torch.tensor([[1, 7, 9, 12, 2]]), "attention_mask": torch.ones(1, 5, dtype=torch.long)}
+    model.to("cpu").eval()
+    loaded_again.eval()
+    with torch.no_grad():
+        of_the_run = model(**text).logits
+        assert torch.allclose(loaded_again(**text).logits, of_the_run, atol=1e-6)
+        # With the id of the tokenizer, every token has another position, and the model other numbers: what a model that was kept with it gave
+        loaded_again.roberta.embeddings.padding_idx = OF_THE_TOKENIZER["pad_token_id"]
+        assert not torch.allclose(loaded_again(**text).logits, of_the_run, atol=1e-4)
+
+
+def test_config_of_a_decoder_is_left_as_the_library_aligns_it(trainer, tmp_path):
+    """The run of a decoder keeps the ids that the library gives to its config, the ones of its tokenizer: a decoder writes with them, and counts no position from them."""
+    left_by_the_library = trainer.special_ids(tiny_roberta(trainer, tmp_path / "library", lambda of_the_library, directory: of_the_library.train()))
+    of_a_decoder = tiny_roberta(trainer, tmp_path / "run", lambda of_the_run, directory: trainer.train(run_of(tmp_path / "run", architecture="decoder"), of_the_run, saved=False))
+    assert trainer.special_ids(of_a_decoder) == left_by_the_library
+    # The run of an encoder says its architecture, or says none, as the runs of before
+    for more in ({"architecture": "encoder"}, {}):
+        directory = tmp_path / ("said" if more else "not said")
+        assert trainer.special_ids(tiny_roberta(trainer, directory, lambda of_the_run, kept: trainer.train(run_of(directory, **more), of_the_run))) == OF_THE_CONFIG
+
+
+def test_special_ids_of_what_has_no_config(trainer):
+    """What a test, or a process of a shared training, gives in the place of a model may have no config: nothing is read of it, and nothing is given back."""
+    assert trainer.special_ids(object()) == {} and trainer.keep_special_ids(object(), {}) == {}
+    config = types.SimpleNamespace(pad_token_id=4, bos_token_id=1)
+    model = types.SimpleNamespace(config=config)
+    # An id that the config does not have is None, and one that did not change is left
+    assert trainer.special_ids(model) == {"pad_token_id": 4, "bos_token_id": 1, "eos_token_id": None}
+    assert trainer.keep_special_ids(model, {"pad_token_id": 1, "bos_token_id": 1, "eos_token_id": None}) == {"pad_token_id": (4, 1)}
+    assert (config.pad_token_id, config.bos_token_id) == (1, 1) and trainer.keep_special_ids(model, {"pad_token_id": 1}) == {}

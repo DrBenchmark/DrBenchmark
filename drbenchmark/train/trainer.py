@@ -444,6 +444,39 @@ def hardware(run, trainer):
     }
 
 
+# What the config of a model says of its special tokens: the id of its padding token, and the ones of the first and of the last token of a text
+SPECIAL_IDS = ("pad_token_id", "bos_token_id", "eos_token_id")
+
+
+def special_ids(model):
+    """The ids that the config of a model gives to its special tokens: {name: id}, and nothing for what has no config.
+
+    Read before a training, they are the ones that the model was built with.
+    """
+    config = getattr(model, "config", None)
+    return {} if config is None else {name: getattr(config, name, None) for name in SPECIAL_IDS}
+
+
+def keep_special_ids(model, built_with):
+    """Give the config of a model the ids of its special tokens that the model was built with, where its training changed them: {name: (id that the training gave, id of the model)}.
+
+    When a training starts, the library gives the config of the model the ids of its tokenizer where
+    they differ, and says so (`The tokenizer has new PAD/BOS/EOS tokens`). The config alone changes. A
+    model of the kind of RoBERTa counts the positions of its tokens from the id of its padding token,
+    which it read in its config when it was built: the run trains and tests it with this id, and a
+    model that is kept with the one of the tokenizer counts from it once it is loaded again. Every
+    token then has another position: the kept model does not predict what its run predicted, and a
+    text as long as the run cuts it has positions that the model does not have. AliBERT is such a
+    model, whose config says 1 and whose tokenizer 4. The model that a run keeps is the one that it
+    tested: its config says what it was built with.
+    """
+    config = getattr(model, "config", None)
+    changed = {name: (getattr(config, name, None), of_the_model) for name, of_the_model in built_with.items() if getattr(config, name, None) != of_the_model}
+    for name, (_, of_the_model) in changed.items():
+        setattr(config, name, of_the_model)
+    return changed
+
+
 def train(run, trainer, saved=True):
     """Train, then replace the checkpoints by the best model.
 
@@ -452,6 +485,10 @@ def train(run, trainer, saved=True):
     what they leave. `saved` is whether the best model is written where a run keeps its model: a
     run that keeps none evaluates the model that it has in memory, which is given the weights
     that its processes trained when it has some.
+
+    The model of an encoder keeps, in its config, the ids of the special tokens that it was built
+    with: see `keep_special_ids`. A decoder is left the ones of its tokenizer, which the library
+    gives it: it writes with them, and counts no position from them.
     """
     kind = scores_registry.kind_of(run.args.task or "")
     progress.follow(trainer, kind.validation if kind is not None else ())
@@ -467,11 +504,18 @@ def train(run, trainer, saved=True):
         # A run that keeps no model is left the weights that its processes train. They are named before the training:
         # what they are does not depend on what the libraries do with a model once they have loaded its best weights
         left = distributed.trained(trainer.model) if distributed.is_worker() and not saved else None
+        # What the config of the model says of its special tokens, before the library gives it the ids of the tokenizer
+        built_with = {} if getattr(run.args, "architecture", None) == methods.DECODER else special_ids(trainer.model)
         try:
             trainer.train()
         except KeyError as error:
             stop_if_not_computed(run, trainer, error)
             raise
+        given_back = keep_special_ids(trainer.model, built_with)
+        # The processes that share a training are this script too: the run says it once, and not each of them
+        if given_back and not distributed.is_worker():
+            logging.info("The model keeps the ids of the special tokens that it was built with, and not the ones of its tokenizer, which the library gave to its config: "
+                         + ", ".join(f"{name} {of_the_model} (tokenizer: {given})" for name, (given, of_the_model) in given_back.items()))
         if has_validation(run):
             # The model that is kept, on the validation set that chose it
             trainer.evaluate()
