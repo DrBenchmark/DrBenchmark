@@ -239,12 +239,12 @@ def test_trainer_writes_the_lines_instead_of_its_dictionaries(terminal, monkeypa
 def test_run_says_where_its_values_come_from():
     """The files that it reads, in the order in which each takes the place of the values of the one before, then the options of its command line."""
     written = []
-    display.configuration(["recipes/quaero/yaml/ner.yaml", "config.yaml"], ["--model_name Dr-BERT/DrBERT-7GB", "--seed 0", "--epochs 5"], write=written.append)
-    assert written == ["Configuration: recipes/quaero/yaml/ner.yaml, then config.yaml, then the command line (--model_name Dr-BERT/DrBERT-7GB --seed 0 --epochs 5)"]
+    display.configuration(["recipes/fr/quaero/yaml/ner.yaml", "config.yaml"], ["--model_name Dr-BERT/DrBERT-7GB", "--seed 0", "--epochs 5"], write=written.append)
+    assert written == ["Configuration: recipes/fr/quaero/yaml/ner.yaml, then config.yaml, then the command line (--model_name Dr-BERT/DrBERT-7GB --seed 0 --epochs 5)"]
     # A script that is only given its YAML file has no option to show
     written = []
-    display.configuration(["/somewhere/DrBenchmark/recipes/cas/yaml/pos.yaml", "/somewhere/DrBenchmark/config.yaml"], write=written.append)
-    assert written == ["Configuration: /somewhere/DrBenchmark/recipes/cas/yaml/pos.yaml, then /somewhere/DrBenchmark/config.yaml"]
+    display.configuration(["/somewhere/DrBenchmark/recipes/fr/cas/yaml/pos.yaml", "/somewhere/DrBenchmark/config.yaml"], write=written.append)
+    assert written == ["Configuration: /somewhere/DrBenchmark/recipes/fr/cas/yaml/pos.yaml, then /somewhere/DrBenchmark/config.yaml"]
 
 
 def test_scores_of_the_test_set_are_written_with_the_results():
@@ -359,14 +359,14 @@ def test_run_shows_every_argument_with_where_its_value_comes_from(tmp_path, monk
     """The value of each argument, then the file or the option that gives it, or why the run has it when nothing does: the arguments that have no value are named last."""
     monkeypatch.chdir(tmp_path)
     args = {
-        "config": str(tmp_path / "recipes" / "cas" / "yaml" / "pos.yaml"), "task": "cas-pos", "model": "Dr-BERT/DrBERT-7GB", "method": "full_finetuning",
+        "config": str(tmp_path / "recipes" / "fr" / "cas" / "yaml" / "pos.yaml"), "task": "cas-pos", "model": "Dr-BERT/DrBERT-7GB", "method": "full_finetuning",
         "seed": 0, "epochs": 10, "learning_rate": 1e-05, "offline": True, "keep_model": False, "shots": None, "strategy": None, "kept_epoch": None, "label_of_a_word": None,
         "seed_draws": None,
         "run_dir": str(tmp_path / "runs" / "cas-pos"), "data_dir": "/somewhere/else/corpora", "something_new": 3,
     }
     origins = {
-        "task": str(tmp_path / "recipes" / "cas" / "yaml" / "pos.yaml"), "model": "command line", "method": "implicit: the first method of an encoder", "seed": "command line",
-        "epochs": str(tmp_path / "recipes" / "cas" / "yaml" / "pos.yaml"), "learning_rate": "/elsewhere/config.yaml", "offline": str(tmp_path / "config.yaml"),
+        "task": str(tmp_path / "recipes" / "fr" / "cas" / "yaml" / "pos.yaml"), "model": "command line", "method": "implicit: the first method of an encoder", "seed": "command line",
+        "epochs": str(tmp_path / "recipes" / "fr" / "cas" / "yaml" / "pos.yaml"), "learning_rate": "/elsewhere/config.yaml", "offline": str(tmp_path / "config.yaml"),
         "keep_model": "command line", "run_dir": "implicit: the directory of the repository", "data_dir": "command line",
     }
     written = []
@@ -374,11 +374,11 @@ def test_run_shows_every_argument_with_where_its_value_comes_from(tmp_path, monk
     assert written == [
         "Parameters: every argument of the run, and where its value comes from",
         # In the order of what a run is, does and keeps: the files and the directories are written from the current directory when they are in it
-        "    task           cas-pos                  recipes/cas/yaml/pos.yaml",
+        "    task           cas-pos                  recipes/fr/cas/yaml/pos.yaml",
         "    model          Dr-BERT/DrBERT-7GB       command line",
         "    method         full_finetuning          implicit: the first method of an encoder",
         "    seed           0                        command line",
-        "    epochs         10                       recipes/cas/yaml/pos.yaml",
+        "    epochs         10                       recipes/fr/cas/yaml/pos.yaml",
         "    learning_rate  1e-05                    /elsewhere/config.yaml",
         "    offline        true                     config.yaml",
         "    keep_model     false                    command line",

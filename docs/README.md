@@ -33,7 +33,7 @@ The commands are run from the root of the repository, or from any directory once
 | Directory of the repository     | What it has                                                                      |
 |:--------------------------------|:---------------------------------------------------------------------------------|
 | `drbenchmark/`                  | The package                                                                      |
-| `recipes/<recipe>/`             | The script, the YAML file and the prompts of each task of a corpus, and its description |
+| `recipes/fr/<recipe>/`          | The script, the YAML file and the prompts of each task of a corpus, and its description |
 | `corpora/<corpus>/<subset>/`    | The corpora that are saved, in one format, with their manifests                  |
 | `models/pretrained/`            | The copies of the models that are fine-tuned, under their names                  |
 | `models/fine_tuned/<task>/`     | The models that the runs kept                                                    |

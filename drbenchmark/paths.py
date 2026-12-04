@@ -10,7 +10,8 @@ PACKAGE_DIR = os.path.dirname(os.path.realpath(__file__))
 # The root of the repository, which has the package
 REPO_DIR = os.path.dirname(PACKAGE_DIR)
 
-# The recipes: the scripts and the YAML files of the tasks, and what describes their corpora
+# The recipes: the scripts and the YAML files of the tasks, and what describes their corpora. They are in the directory of the
+# language of the benchmark, which is in French: `recipes/fr/<recipe>/`
 RECIPES_DIR = os.path.join(REPO_DIR, "recipes")
 # The corpora, in the format that the runs read: `corpora/<corpus>/<subset>/`
 CORPORA_DIR = os.path.join(REPO_DIR, "corpora")

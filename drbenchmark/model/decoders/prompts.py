@@ -1,6 +1,6 @@
 """The prompts of a task: what a decoder is asked for an example.
 
-The prompts of a task are written in a file of its recipe, `recipes/<recipe>/prompts/<task>.yaml`:
+The prompts of a task are written in a file of its recipe, `recipes/fr/<recipe>/prompts/<task>.yaml`:
 next to the directory of the YAML file of the task, under the same name. The file gives each
 prompt a name:
 

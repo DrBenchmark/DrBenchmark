@@ -250,7 +250,7 @@ def repository(tmp_path_factory, synthetic_data, tiny_bert):
     repository = tmp_path_factory.mktemp("tested") / "repository"
     for recipe in ("cas", "essai", "quaero"):
         for name in ("scripts", "yaml"):
-            shutil.copytree(RECIPES / recipe / name, repository / "recipes" / recipe / name, ignore=shutil.ignore_patterns("__pycache__"))
+            shutil.copytree(RECIPES / recipe / name, repository / "recipes" / "fr" / recipe / name, ignore=shutil.ignore_patterns("__pycache__"))
     copy_package(repository)
     shutil.copy(REPO / "config.yaml", repository)
     os.symlink(synthetic_data, repository / "corpora")

@@ -130,10 +130,10 @@ python -m drbenchmark.train.cli --tasks e3c-ner_clinical --models mistralai/Mist
 
 ## The prompts of a task
 
-The prompts of a task are in a file of its recipe, `recipes/<recipe>/prompts/<task>.yaml`: the name of the YAML file of the task, in the directory `prompts/`. The file gives each prompt a name:
+The prompts of a task are in a file of its recipe, `recipes/fr/<recipe>/prompts/<task>.yaml`: the name of the YAML file of the task, in the directory `prompts/`. The file gives each prompt a name:
 
 ```yaml
-# recipes/frenchmedmcqa/prompts/mcqa.yaml
+# recipes/fr/frenchmedmcqa/prompts/mcqa.yaml
 default:
   system: |-
     Tu es un assistant spécialisé en pharmacie, qui répond à des questions à choix multiples d'examens de pharmacie.

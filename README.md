@@ -78,7 +78,7 @@ python -m drbenchmark.model.cli download                       # the models of m
 python -m drbenchmark.model.cli download Dr-BERT/DrBERT-7GB    # or some of them
 ```
 
-With `offline: False` in `config.yaml`, or `--offline false` given to the command that trains, a corpus that is not saved yet is downloaded from the HuggingFace Hub and saved, and a model that has no copy is read from the Hub. A run is the same one in both modes: it has the same name, and is not computed twice. The access to **DEFT-2019** is restricted: once its data is acquired, `python -m drbenchmark.corpus.cli prepare DEFT2019 --from <directory of its files>` saves the corpus where the runs read it (see [its README](./recipes/deft2019/README.md)).
+With `offline: False` in `config.yaml`, or `--offline false` given to the command that trains, a corpus that is not saved yet is downloaded from the HuggingFace Hub and saved, and a model that has no copy is read from the Hub. A run is the same one in both modes: it has the same name, and is not computed twice. The access to **DEFT-2019** is restricted: once its data is acquired, `python -m drbenchmark.corpus.cli prepare DEFT2019 --from <directory of its files>` saves the corpus where the runs read it (see [its README](./recipes/fr/deft2019/README.md)).
 
 ### What the runs are computed on
 
@@ -135,7 +135,7 @@ python -m drbenchmark.train.cli --tasks frenchmedmcqa-mcqa --models mistralai/Mi
 python -m drbenchmark.train.cli --tasks frenchmedmcqa-mcqa --models mistralai/Mistral-7B-Instruct-v0.3 --architecture decoder --method lora
 ```
 
-- **The prompts** of a task are in a file of its recipe, `recipes/<recipe>/prompts/<task>.yaml`: every task of the benchmark has one, and `--prompt` chooses another prompt of the file.
+- **The prompts** of a task are in a file of its recipe, `recipes/fr/<recipe>/prompts/<task>.yaml`: every task of the benchmark has one, and `--prompt` chooses another prompt of the file.
 - **The answers** are read as the predictions of the task: letters for a question, the name of a class, a score, a label for each word. An answer that cannot be read is a wrong prediction, and the run says how many there are.
 - **A model that thinks before it answers** is asked for its answer alone, unless `--thinking 512` gives it tokens to think with before each answer: see [docs/decoders.md](./docs/decoders.md).
 - **What a decoder trained is kept**: the small matrices of `lora`, `qlora` and `dora`, without the weights of the model, in `models/fine_tuned/<task>/`, and all the weights of `full_finetuning` with `--keep_model true`. The command that predicts takes the model of a run that fine-tuned an encoder.
@@ -225,7 +225,7 @@ encoders:
 
 ## Add a task
 
-A task is a Python script and a YAML file in a recipe, with a line in the table of the tasks, `drbenchmark/task/registry.py`, and a file of prompts for the decoders. [docs/adding_a_task.md](./docs/adding_a_task.md) is a guide to add one, from the template recipe [recipes/template/](./recipes/template/): its data, its script, its tests and its place in the tables.
+A task is a Python script and a YAML file in a recipe, with a line in the table of the tasks, `drbenchmark/task/registry.py`, and a file of prompts for the decoders. [docs/adding_a_task.md](./docs/adding_a_task.md) is a guide to add one, from the template recipe [recipes/fr/template/](./recipes/fr/template/): its data, its script, its tests and its place in the tables.
 
 ## Tasks
 

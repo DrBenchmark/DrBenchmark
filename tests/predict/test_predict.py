@@ -18,7 +18,9 @@ import types
 import pytest
 
 import synthetic
-from helpers import ALL_TASKS, IN_OTHER_LANGUAGES, RECIPES, REPO, Runs, Task, close, copy_package, environ_of, named, python_m, read_json, use_stores
+from helpers import (
+    ALL_TASKS, IN_OTHER_LANGUAGES, RECIPES, REPO, Runs, Task, close, copy_package, environ_of, named, python_m, read_json, use_repository, use_stores,
+)
 
 from drbenchmark.train import run as run_module
 
@@ -511,18 +513,53 @@ def test_script_of_a_task_is_the_one_of_its_launcher(task, predict):
 
 def test_script_named_by_the_description_of_a_model(predict, tmp_path):
     """A model that a run kept names the script of its task: it is the one that is loaded."""
-    description = {"task": "cas-pos", "script": "recipes/cas/scripts/ner.py"}
+    description = {"task": "cas-pos", "script": "recipes/fr/cas/scripts/ner.py"}
     assert predict.script_for(description) == str(RECIPES / "cas" / "scripts" / "ner.py")
     # The first scripts did not name it: the script is the one of the task
     assert predict.script_for({"task": "cas-pos"}) == str(RECIPES / "cas" / "scripts" / "pos.py")
+
+
+def test_script_of_a_model_that_was_kept_before_the_recipes_moved(predict, tmp_path, monkeypatch):
+    """A run of before named its script where the recipes were, `recipes/<recipe>/scripts/`: the same script, in the directory of the language of the benchmark."""
+    assert not (REPO / "recipes" / "cas" / "scripts" / "ner.py").exists()
+    # The script that the model names, and not the one of its task in the table of the tasks, which may not have its task
+    for task in ("cas-pos", "cas-ner_of_mine"):
+        assert predict.script_for({"task": task, "script": "recipes/cas/scripts/ner.py"}) == str(RECIPES / "cas" / "scripts" / "ner.py")
+
+    repository = (tmp_path / "repository").resolve()
+    use_repository(monkeypatch, repository)
+    earlier, of_today = repository / "recipes" / "mine" / "scripts" / "cls.py", repository / "recipes" / "fr" / "mine" / "scripts" / "cls.py"
+    description = {"task": "mine-cls", "script": "recipes/mine/scripts/cls.py"}
+    # A script that is in neither place: the task is not one of the table
+    with pytest.raises(predict.PredictError, match="^mine-cls is not a task of the benchmark"):
+        predict.script_for(description)
+    of_today.parent.mkdir(parents=True)
+    of_today.write_text("TASK = None\n")
+    assert predict.script_for(description) == str(of_today)
+    # A recipe of one's own that is still where the recipes were is read there: the script that the model names comes first
+    earlier.parent.mkdir(parents=True)
+    earlier.write_text("TASK = None\n")
+    assert predict.script_for(description) == str(earlier)
+    assert predict.script_for(dict(description, script="recipes/fr/mine/scripts/cls.py")) == str(of_today)
+    # The directory of the language does not lead out of the recipes: a link to a script of somewhere else is not followed
+    earlier.unlink()
+    of_today.unlink()
+    outside = repository / "other.py"
+    outside.write_text("raise SystemExit('this script was run')\n")
+    of_today.symlink_to(outside)
+    assert of_today.is_file()
+    with pytest.raises(predict.PredictError, match="^mine-cls is not a task of the benchmark"):
+        predict.script_for(description)
 
 
 @pytest.mark.parametrize("named", [
     # A script that is not in the repository, by its path and from the root of the repository
     "{outside}", "{outside_from_the_repository}",
     # Files of the repository that are not scripts of the recipes
-    "drbenchmark/train/cli.py", "recipes/cas/yaml/pos.yaml", "recipes/cas/scripts/run_pos.sh",
-    "recipes/cas/scripts/nothing.py",
+    "drbenchmark/train/cli.py", "recipes/fr/cas/yaml/pos.yaml", "recipes/fr/cas/scripts/run_pos.sh",
+    "recipes/fr/cas/scripts/nothing.py",
+    # The same ones where the recipes were before they were in the directory of their language: what is not a script there is not one in `recipes/fr/` either
+    "recipes/cas/yaml/pos.yaml", "recipes/cas/scripts/run_pos.sh", "recipes/cas/scripts/nothing.py", "recipes/../drbenchmark/train/cli.py", "fr/cas/scripts/ner.py",
 ])
 def test_script_which_is_not_one_of_the_recipes_is_not_loaded(named, predict, tmp_path):
     """The description of a model comes with the model, maybe from somewhere else: it does not choose the code that is run."""
@@ -1151,6 +1188,26 @@ def test_model_that_the_first_scripts_kept(task_name, named_classes, run_recipe,
         assert [recent.labels[int(label.split("_")[1])] for label in model.predict(examples)] == recent.predict(examples)
 
 
+@pytest.mark.e2e
+@pytest.mark.parametrize("written", ["cas-pos", "cas-pos_of_mine"])
+def test_model_that_was_kept_before_the_recipes_moved_predicts(written, run_recipe, tiny_bert, synthetic_data, predict, tmp_path):
+    """A run of before named the script of its task where the recipes were, `recipes/<recipe>/scripts/`: its model predicts with the same script, which is in `recipes/fr/`.
+
+    Whatever the table of the tasks says of its task: a task that a YAML file of one's own named is not in the table.
+    """
+    task = Task("cas-pos")
+    run = run_recipe(task.name, tiny_bert)
+    recent = predict.load(model_dir=str(run.model_dir))
+    kept = tmp_path / "kept"
+    shutil.copytree(run.model_dir, kept)
+    description = read_json(kept / "drbenchmark.json")
+    assert (description["task"], description["script"]) == ("cas-pos", "recipes/fr/cas/scripts/pos.py") and not (REPO / "recipes" / "cas" / "scripts" / "pos.py").exists()
+    (kept / "drbenchmark.json").write_text(json.dumps(dict(description, task=written, script="recipes/cas/scripts/pos.py")))
+    model = predict.load(model_dir=str(kept))
+    examples = list(the_test_set(task, synthetic_data))
+    assert model.name == written and model.labels == recent.labels and close(model.predict(examples), recent.predict(examples))
+
+
 # ---------------------------------------------------------------------------------------------
 # The command, in a repository where runs were computed
 # ---------------------------------------------------------------------------------------------
@@ -1159,7 +1216,7 @@ def test_model_that_the_first_scripts_kept(task_name, named_classes, run_recipe,
 def trained_repository(tmp_path_factory, synthetic_data, tiny_bert):
     """A small copy of the repository, where two runs of two tasks of CAS were done on the synthetic data."""
     repository = tmp_path_factory.mktemp("trained") / "repository"
-    recipe = repository / "recipes" / "cas"
+    recipe = repository / "recipes" / "fr" / "cas"
     recipe.mkdir(parents=True)
     copy_package(repository)
     shutil.copy(REPO / "config.yaml", repository)

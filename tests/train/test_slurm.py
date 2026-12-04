@@ -79,7 +79,7 @@ def results_of(repository, task_name, model, seed, *options, monkeypatch):
     """Where the run of a task for a model writes its results, in a repository."""
     task = Task(task_name)
     use_repository(monkeypatch, repository)
-    argv = [f"--config={repository / 'recipes' / task.recipe / 'yaml' / task.config_path.name}", f"--model={model}", "--seed", str(seed), *options]
+    argv = [f"--config={repository / 'recipes' / 'fr' / task.recipe / 'yaml' / task.config_path.name}", f"--model={model}", "--seed", str(seed), *options]
     if task.cli_subset:
         argv += ["--subset", task.cli_subset]
     return run_module.get_run_path(script_arguments.read_arguments(argv))

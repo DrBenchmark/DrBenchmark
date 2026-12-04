@@ -72,7 +72,7 @@ class FakeRepository:
         copy_package(directory)
 
     def scripts_dir(self, task_name):
-        return self.directory / "recipes" / Task(task_name).recipe / "scripts"
+        return self.directory / "recipes" / "fr" / Task(task_name).recipe / "scripts"
 
     def create_scripts(self, exit_codes, already_computed=()):
         """Create the script of each task of `exit_codes`, which ends with the exit code given for the task.
@@ -103,7 +103,7 @@ class FakeRepository:
     def config_of(self, task_name):
         """The YAML file of a task, as the command gives it to the script: by its path."""
         task = Task(task_name)
-        return str(self.directory / "recipes" / task.recipe / "yaml" / task.config_path.name)
+        return str(self.directory / "recipes" / "fr" / task.recipe / "yaml" / task.config_path.name)
 
     def started(self):
         """How the scripts were started, in the order they were: [(task, program, script, directory, arguments)]."""
@@ -168,17 +168,50 @@ def test_script_of_a_task_is_started_by_python_itself(fake_repository):
     # the YAML file of the task by its path, the model, the subset, the seed and the options
     repository = fake_repository.directory
     assert fake_repository.started() == [
-        ("cas-pos", sys.executable, str(repository / "recipes" / "cas" / "scripts" / "pos.py"), str(repository),
-         ["--config", str(repository / "recipes" / "cas" / "yaml" / "pos.yaml"), "--model_name", MODEL, "--seed", "0", "--epochs", "2"]),
-        ("e3c-ner_clinical", sys.executable, str(repository / "recipes" / "e3c" / "scripts" / "ner.py"), str(repository),
-         ["--config", str(repository / "recipes" / "e3c" / "yaml" / "ner.yaml"), "--model_name", MODEL, "--subset", "French_clinical", "--seed", "0",
+        ("cas-pos", sys.executable, str(repository / "recipes" / "fr" / "cas" / "scripts" / "pos.py"), str(repository),
+         ["--config", str(repository / "recipes" / "fr" / "cas" / "yaml" / "pos.yaml"), "--model_name", MODEL, "--seed", "0", "--epochs", "2"]),
+        ("e3c-ner_clinical", sys.executable, str(repository / "recipes" / "fr" / "e3c" / "scripts" / "ner.py"), str(repository),
+         ["--config", str(repository / "recipes" / "fr" / "e3c" / "yaml" / "ner.yaml"), "--model_name", MODEL, "--subset", "French_clinical", "--seed", "0",
           "--epochs", "2"]),
     ]
     # The fake recipes have nothing but these scripts
-    recipes = fake_repository.directory / "recipes"
+    recipes = fake_repository.directory / "recipes" / "fr"
     assert sorted(str(path.relative_to(recipes)) for path in recipes.rglob("*") if path.is_file()) == [
         os.path.join("cas", "scripts", "pos.py"), os.path.join("e3c", "scripts", "ner.py"),
     ]
+
+
+def test_recipe_that_is_still_where_the_recipes_were_is_started_there(fake_repository):
+    """A recipe of one's own that nothing moved to the directory of its language: the command starts its script where it is, with its YAML file."""
+    fake_repository.create_scripts({"cas-pos": 0, "e3c-ner_clinical": 0})
+    recipes = fake_repository.directory / "recipes"
+    shutil.move(recipes / "fr" / "cas", recipes / "cas")
+    (recipes / "cas" / "yaml").mkdir()
+    (recipes / "cas" / "yaml" / "pos.yaml").write_text("epochs: 1\n")
+    # What a recipe of the benchmark left when it moved is not a recipe: the bytecode of its scripts, next to the recipe where it is now
+    (recipes / "e3c" / "scripts" / "__pycache__").mkdir(parents=True)
+    (recipes / "e3c" / "scripts" / "__pycache__" / "ner.cpython-311.pyc").write_bytes(b"")
+    in_their_places = [
+        ("cas-pos", str(recipes / "cas" / "scripts" / "pos.py"), ["--config", str(recipes / "cas" / "yaml" / "pos.yaml")]),
+        ("e3c-ner_clinical", str(recipes / "fr" / "e3c" / "scripts" / "ner.py"), ["--config", str(recipes / "fr" / "e3c" / "yaml" / "ner.yaml")]),
+    ]
+    completed = fake_repository.run("--tasks", "cas-pos", "e3c-ner_clinical", "--models", MODEL)
+    assert completed.returncode == 0, completed.stderr
+    assert [(task, script, arguments[:2]) for task, _, script, _, arguments in fake_repository.started()] == in_their_places
+
+    # A decoder is told where the prompts of such a recipe are looked for: next to its YAML file, where it is
+    (fake_repository.directory / "models.yaml").write_text("decoders:\n  Writer: writer/model\n")
+    completed = fake_repository.run("--tasks", "cas-pos", "e3c-ner_clinical")
+    assert ("WARNING::2 pair(s) of a task and a model are not runs: a decoder has no prompt for cas-pos, e3c-ner_clinical (writer/model). The prompts of a task "
+            "are in a file of its recipe that has the name of its YAML file: recipes/cas/prompts/pos.yaml, recipes/fr/e3c/prompts/ner.yaml.\n") in completed.stderr
+    # A file that is written where the recipes are, as the prompts of the task, does not hide the recipe: each of its files is read where it is
+    for directory in (recipes / "cas" / "prompts", recipes / "fr" / "cas" / "prompts"):
+        directory.mkdir(parents=True)
+        (directory / "pos.yaml").write_text("default:\n  user: \"{{ tokens | join(' ') }}\"\n")
+    fake_repository.calls.unlink()
+    completed = fake_repository.run("--tasks", "cas-pos", "e3c-ner_clinical")
+    assert completed.returncode == 0, completed.stderr
+    assert [(task, script, arguments[:2]) for task, _, script, _, arguments in fake_repository.started()] == in_their_places[:1]
 
 
 def test_runs_every_task_model_and_iteration(fake_repository):
@@ -308,8 +341,8 @@ def test_each_run_is_given_the_tasks_of_its_kind_that_its_model_is_tested_on(fak
     # The model of a decoder is what its run asks with: a run that only asks it, `zero_shot`, is not given the tasks, and the command says so once
     fake_repository.calls.unlink()
     (fake_repository.directory / "models.yaml").write_text("encoders:\n  Reader: reader/model\ndecoders:\n  Writer: writer/model\n")
-    (fake_repository.directory / "recipes" / "cas" / "prompts").mkdir()
-    (fake_repository.directory / "recipes" / "cas" / "prompts" / "cls.yaml").write_text("default:\n  user: \"{{ tokens | join(' ') }}\"\n")
+    (fake_repository.directory / "recipes" / "fr" / "cas" / "prompts").mkdir()
+    (fake_repository.directory / "recipes" / "fr" / "cas" / "prompts" / "cls.yaml").write_text("default:\n  user: \"{{ tokens | join(' ') }}\"\n")
     completed = fake_repository.run("--tasks", "cas-cls", "--test", "essai-cls", "--nb-run", "2")
     assert completed.returncode == 0, completed.stderr
     assert [(call.task, call.arguments) for call in fake_repository.recorded_calls()] == [
@@ -669,8 +702,8 @@ def test_decoder_is_only_given_the_tasks_that_have_a_prompt(fake_repository):
     fake_repository.create_scripts({"cas-pos": 0, "cas-cls": 0, "essai-cls": 0})
     (fake_repository.directory / "models.yaml").write_text("encoders:\n  Reader: reader/model\ndecoders:\n  Writer: writer/model\n  Other: other/writer\n")
     for recipe in ("cas", "essai"):
-        (fake_repository.directory / "recipes" / recipe / "prompts").mkdir()
-        (fake_repository.directory / "recipes" / recipe / "prompts" / "cls.yaml").write_text("default:\n  user: \"{{ tokens | join(' ') }}\"\n")
+        (fake_repository.directory / "recipes" / "fr" / recipe / "prompts").mkdir()
+        (fake_repository.directory / "recipes" / "fr" / recipe / "prompts" / "cls.yaml").write_text("default:\n  user: \"{{ tokens | join(' ') }}\"\n")
 
     def runs():
         calls = [(call.task, call.arguments[0]) for call in fake_repository.recorded_calls()]
@@ -681,7 +714,7 @@ def test_decoder_is_only_given_the_tasks_that_have_a_prompt(fake_repository):
     assert completed.returncode == 0, completed.stderr
     assert runs() == [("cas-pos", "reader/model"), ("cas-cls", "reader/model"), ("cas-cls", "writer/model"), ("cas-cls", "other/writer")]
     assert ("WARNING::2 pair(s) of a task and a model are not runs: a decoder has no prompt for cas-pos (writer/model, other/writer). "
-            "The prompts of a task are in recipes/<recipe>/prompts/.\n") in completed.stderr
+            "The prompts of a task are in a file of its recipe that has the name of its YAML file: recipes/fr/cas/prompts/pos.yaml.\n") in completed.stderr
     # The runs are numbered among the ones that are done
     assert "INFO::Run 4 of 4: cas-cls, other/writer, seed 0\n" in completed.stderr and "INFO::4 run(s): 4 computed, 0 already computed, 0 failed" in completed.stderr
 
@@ -721,8 +754,8 @@ def test_job_array_has_no_job_for_a_decoder_without_a_prompt(fake_repository):
     """The jobs of a job array are the runs: a task without prompts gives none for a decoder."""
     fake_repository.create_scripts({"cas-pos": 0, "cas-cls": 0})
     (fake_repository.directory / "models.yaml").write_text("encoders:\n  Reader: reader/model\ndecoders:\n  Writer: writer/model\n")
-    (fake_repository.directory / "recipes" / "cas" / "prompts").mkdir()
-    (fake_repository.directory / "recipes" / "cas" / "prompts" / "cls.yaml").write_text("default:\n  user: \"{{ tokens | join(' ') }}\"\n")
+    (fake_repository.directory / "recipes" / "fr" / "cas" / "prompts").mkdir()
+    (fake_repository.directory / "recipes" / "fr" / "cas" / "prompts" / "cls.yaml").write_text("default:\n  user: \"{{ tokens | join(' ') }}\"\n")
     completed = fake_repository.run("--tasks", "cas-pos", "cas-cls", "--job", "2")
     assert completed.returncode == 0, completed.stderr
     assert [(call.task, call.arguments[0]) for call in fake_repository.recorded_calls()] == [("cas-cls", "writer/model")]
@@ -853,7 +886,7 @@ def small_repository(tmp_path, synthetic_data):
     results and its models in the directories of the copy, as in the repository.
     """
     repository = tmp_path / "repository"
-    recipe = repository / "recipes" / "cas"
+    recipe = repository / "recipes" / "fr" / "cas"
     recipe.mkdir(parents=True)
     copy_package(repository)
     shutil.copy(REPO / "config.yaml", repository)
@@ -889,12 +922,12 @@ def test_run_already_computed_is_not_computed_again(small_repository, tiny_bert,
         assert (hyperparameters["epochs"], hyperparameters["offline"], hyperparameters["max_train_samples"]) == (1, True, 8)
         # The directories of a run are the ones of the repository, which the results name from its root: they do not say where it is
         assert {name: hyperparameters[name] for name in ("config", "run_dir", "output_dir", "data_dir")} == {
-            "config": "recipes/cas/yaml/pos.yaml", "run_dir": "runs/cas-pos", "output_dir": "models/fine_tuned/cas-pos", "data_dir": "corpora"}
+            "config": "recipes/fr/cas/yaml/pos.yaml", "run_dir": "runs/cas-pos", "output_dir": "models/fine_tuned/cas-pos", "data_dir": "corpora"}
         # The model that the run kept has the name of the run: the results name it from their directory
         assert results["model_name"] == f"../../models/fine_tuned/cas-pos/{path.stem}"
         assert (small_repository / "models" / "fine_tuned" / "cas-pos" / path.stem / "config.json").is_file()
     # Nothing else is written: neither in the recipe nor in the directory the command is run from
-    assert sorted(path.name for path in (small_repository / "recipes" / "cas").iterdir()) == ["scripts", "yaml"]
+    assert sorted(path.name for path in (small_repository / "recipes" / "fr" / "cas").iterdir()) == ["scripts", "yaml"]
     assert sorted(path.name for path in (small_repository / "models" / "fine_tuned" / "cas-pos").iterdir()) == sorted(path.stem for path in first.values())
     assert list(elsewhere.iterdir()) == []
     written = {seed: path.stat().st_mtime_ns for seed, path in first.items()}

@@ -19,6 +19,12 @@ whose checkpoint is now chosen on another score does not say which epoch it kept
 The YAML file of a recipe of your own that still gives the three directories of the earlier
 layout loses these lines: the directories are now the ones of the repository.
 
+The recipes of the benchmark are now in the directory of their language, `recipes/fr/<recipe>/`.
+What the earlier layout left in `recipes/<recipe>/` is moved from there, and this directory is
+removed once it has nothing left but what nothing reads: the bytecode of the scripts that it
+had, and what a file browser writes. A recipe of your own is not moved, and is read where it
+is: see `docs/migration.md`.
+
 Nothing is moved without `--move`: what would be moved is listed. Nothing is replaced: what
 is already at its new place stays where it is, and is listed with what is left.
 """
@@ -35,6 +41,7 @@ from glob import glob
 from ... import paths
 from ...corpus import registry as corpus_registry, sources as corpus_sources, store as corpus_store
 from ...model import store as model_store
+from ...task.registry import FRENCH
 from ...train.run import create_run_name
 
 # The file that listed the models to evaluate, one per line
@@ -317,12 +324,55 @@ def yaml_files_to_change():
     return moves, left
 
 
+def has_nothing_left(directory):
+    """Whether a directory only has what nothing reads: the bytecode of scripts, and what a file browser writes.
+
+    A script is something, a link too, and so is a directory that cannot be read.
+    """
+    not_read = []
+    for where, directories, files in os.walk(directory, onerror=not_read.append):
+        if "__pycache__" in os.path.relpath(where, directory).split(os.sep):
+            continue
+        if any(file != ".DS_Store" for file in files) or any(os.path.islink(os.path.join(where, name)) for name in directories):
+            return False
+    return not not_read
+
+
+def left_by_the_recipes():
+    """The directories that the recipes of the benchmark had before they were in the directory of their language, and that have nothing left.
+
+    Git moved the files of a recipe that it tracks. The directory that the recipe had may still
+    be there, with what Git does not track: what the earlier layout kept in it, which is moved,
+    and the bytecode of its scripts. A recipe that is not in the directory of its language is
+    someone's own: its directory is not one of them.
+    """
+    found = []
+    for directory in sorted(glob(os.path.join(paths.RECIPES_DIR, "*"))):
+        of_today = os.path.join(paths.RECIPES_DIR, FRENCH, os.path.basename(directory))
+        if os.path.isdir(directory) and not os.path.islink(directory) and os.path.isdir(of_today) and has_nothing_left(directory):
+            found.append(directory)
+    return found
+
+
 def remove_empty_directories():
-    """Remove the directories of the earlier layout that have nothing left: the ones of the recipes."""
+    """Remove the directories of the earlier layout that have nothing left, and the ones that the recipes of the benchmark left.
+
+    ([the latter], [(one of them that could not be removed, why)]): the bytecode of a script
+    may be someone else's.
+    """
     for name in ("runs", "save_models", "data"):
         for directory in glob(os.path.join(paths.RECIPES_DIR, "*", name)):
             if os.path.isdir(directory) and not os.listdir(directory):
                 os.rmdir(directory)
+    removed, kept = [], []
+    for directory in left_by_the_recipes():
+        try:
+            shutil.rmtree(directory)
+        except OSError as error:
+            kept.append((directory, error))
+        else:
+            removed.append(directory)
+    return removed, kept
 
 
 def arguments():
@@ -360,8 +410,8 @@ def main():
         print("left where they are:")
         for path, reason in left:
             print(f"  {shown(path)}: {reason}")
-    if args.move:
-        remove_empty_directories()
+    # What the recipes of the benchmark left where they were, once what the earlier layout kept there is moved
+    emptied, not_removed = remove_empty_directories() if args.move else (left_by_the_recipes(), [])
 
     counts = ", ".join(f"{len(moves)} {kind}" for kind, (moves, _) in kinds.items())
     if not any(moves for moves, _ in kinds.values()):
@@ -370,6 +420,13 @@ def main():
         print(f"Moved: {counts}.")
     else:
         print(f"To move: {counts}. Nothing was moved: give --move to move them.")
+    if emptied:
+        names, of_today = ", ".join(shown(directory) for directory in emptied), shown(os.path.join(paths.RECIPES_DIR, FRENCH))
+        print(f"Removed {names}: nothing was left there, and these recipes are in {of_today}/." if args.move else
+              f"Nothing is left in {names} but what nothing reads, as the bytecode of scripts: these recipes are in {of_today}/. "
+              "Give --move to remove these directories.")
+    for directory, error in not_removed:
+        print(f"{shown(directory)} has nothing left, and could not be removed: {error}")
     if kinds["copies of models"][0]:
         # They are read as they are: nothing says how they were saved, nor which revision of their models they are.
         # The command names them: without a name, it only saves the models of `models.yaml`

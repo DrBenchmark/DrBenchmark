@@ -1738,7 +1738,7 @@ def test_score_of_a_file_chooses_the_model_of_the_runs_that_compute_it(models_fi
     args, origins = arguments_of(*command_line, "--seed", "1")
     assert (args["selection_metric"], origins["selection_metric"], args["kept_epoch"]) == ("precision", str(file), "highest precision")
     # A decoder of the same task leaves what the file gives to its encoders
-    args, origins = arguments_of(*command_line, "--seed", "1", "--model_name", "Writer", "--prompt", str(REPO / "recipes" / "cas" / "prompts" / "cls.yaml"), "--method", "lora")
+    args, origins = arguments_of(*command_line, "--seed", "1", "--model_name", "Writer", "--prompt", str(REPO / "recipes" / "fr" / "cas" / "prompts" / "cls.yaml"), "--method", "lora")
     assert args["selection_metric"] is None and "selection_metric" not in origins and args["kept_epoch"] is None
     # A score that the trainings of this task do not compute is refused, with the file that gives it
     file, command_line = file_of_a_task(tmp_path, selection_metric="edrm")
@@ -1885,8 +1885,8 @@ def test_main_score_of_a_task_in_another_language_is_the_one_of_its_yaml_file(tm
     recipes, config = tmp_path / "recipes", tmp_path / "config.yaml"
     monkeypatch.setattr(paths, "RECIPES_DIR", str(recipes))
     monkeypatch.setattr(paths, "CONFIG_FILE", str(config))
-    (recipes / "e3c" / "yaml").mkdir(parents=True)
-    (recipes / "e3c" / "yaml" / "ner.yaml").write_text("task: e3c-ner\nmain_metric: overall_recall\n")
+    (recipes / "fr" / "e3c" / "yaml").mkdir(parents=True)
+    (recipes / "fr" / "e3c" / "yaml" / "ner.yaml").write_text("task: e3c-ner\nmain_metric: overall_recall\n")
     names = ("e3c-ner_clinical", "e3c-ner_clinical@en", "e3c-ner_temporal@it", "e3c-ner_clinical@de", "mantragsc-ner_emea@en")
     assert {task: script_arguments.main_metric_in_the_files(task) for task in names} == {
         "e3c-ner_clinical": "overall_recall", "e3c-ner_clinical@en": "overall_recall", "e3c-ner_temporal@it": "overall_recall",
@@ -1901,9 +1901,9 @@ def test_main_score_that_the_files_give_to_a_task(tmp_path, monkeypatch):
     monkeypatch.setattr(paths, "CONFIG_FILE", str(config))
     # Neither file is there: a copy of the tools reads the scores of a directory that has no recipe
     assert script_arguments.main_metric_in_the_files("cas-cls") is None and script_arguments.main_metric_in_the_files("mine-cls") is None
-    (recipes / "cas" / "yaml").mkdir(parents=True)
-    (recipes / "cas" / "yaml" / "cls.yaml").write_text("task: cas-cls\nmain_metric: macro_f1\n")
-    (recipes / "cas" / "yaml" / "pos.yaml").write_text("task: cas-pos\n")
+    (recipes / "fr" / "cas" / "yaml").mkdir(parents=True)
+    (recipes / "fr" / "cas" / "yaml" / "cls.yaml").write_text("task: cas-cls\nmain_metric: macro_f1\n")
+    (recipes / "fr" / "cas" / "yaml" / "pos.yaml").write_text("task: cas-pos\n")
     config.write_text("")
     assert script_arguments.main_metric_in_the_files("cas-cls") == "macro_f1" and script_arguments.main_metric_in_the_files("cas-pos") is None
     config.write_text("main_metric: accuracy\n")
@@ -1912,7 +1912,7 @@ def test_main_score_that_the_files_give_to_a_task(tmp_path, monkeypatch):
     config.write_text("main_metric: overall_recall\n")
     assert script_arguments.main_metric_in_the_files("cas-cls") == "macro_f1" and script_arguments.main_metric_in_the_files("cas-pos") == "overall_recall"
     # A score that the YAML file of a task gives and that the task does not have
-    (recipes / "cas" / "yaml" / "pos.yaml").write_text("task: cas-pos\nmain_metric: weighted_f1\n")
+    (recipes / "fr" / "cas" / "yaml" / "pos.yaml").write_text("task: cas-pos\nmain_metric: weighted_f1\n")
     config.write_text("")
     with pytest.raises(script_arguments.NotAScore, match="`main_metric`: 'weighted_f1' is not a score of cas-pos, in "):
         script_arguments.main_metric_in_the_files("cas-pos")

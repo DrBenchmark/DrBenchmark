@@ -238,7 +238,7 @@ def add_arguments(parser, but=()):
     add("--lora_dropout", type=float, required=False,
         help="With --method lora, qlora or dora, the proportion of the inputs of the small matrices that the training drops, from 0 to below 1 (default: 0.05).")
     add("--prompt", type=str, required=False,
-        help="For a decoder, the prompt of the run: its name in the file of the prompts of the task, recipes/<recipe>/prompts/<task>.yaml "
+        help="For a decoder, the prompt of the run: its name in the file of the prompts of the task, recipes/fr/<recipe>/prompts/<task>.yaml "
              "(default: the first prompt of this file), or the path of another file of prompts, whose first prompt is taken.")
     add("--selection_metric", type=str, required=False,
         help="The score of the validation set that chooses the model of a run that fine-tunes an encoder: the one of the epoch whose score is the best. "

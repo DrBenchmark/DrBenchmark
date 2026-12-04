@@ -23,7 +23,7 @@ HUB = "on a machine that has access to the HuggingFace Hub"
 def repository(tmp_path, synthetic_data):
     """A small copy of the repository, with the copy of the model and the synthetic corpus of the tasks of CAS."""
     repository = tmp_path / "repository"
-    recipe = repository / "recipes" / "cas"
+    recipe = repository / "recipes" / "fr" / "cas"
     recipe.mkdir(parents=True)
     copy_package(repository)
     for name in ("scripts", "yaml"):

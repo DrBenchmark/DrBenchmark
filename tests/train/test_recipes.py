@@ -53,7 +53,7 @@ def test_recipe(task, run_recipe, tiny_bert, synthetic_data):
     # The model that is fine-tuned: a directory, which has no name on the HuggingFace Hub
     hyperparameters = result["hyperparameters"]
     assert (hyperparameters["model"], hyperparameters["model_name"], hyperparameters["hub_model_name"]) == (str(tiny_bert), str(tiny_bert), None)
-    assert hyperparameters["config"] == f"recipes/{task.recipe}/yaml/{task.config_path.name}"
+    assert hyperparameters["config"] == f"recipes/fr/{task.recipe}/yaml/{task.config_path.name}"
 
     # What the run was computed from: a model that is a directory has no revision, and the corpus says where it comes from
     manifest = read_json(synthetic.corpus_dir(synthetic_data, task.recipe, task.subset) / "corpus.json")
@@ -148,7 +148,7 @@ def test_recipe_started_from_another_directory(task_name, with_launcher, run_rec
 
     # The directories are the ones that are given, whole: they are not in the repository
     hyperparameters = result["hyperparameters"]
-    assert hyperparameters["config"] == f"recipes/{task.recipe}/yaml/{task.config_path.name}"
+    assert hyperparameters["config"] == f"recipes/fr/{task.recipe}/yaml/{task.config_path.name}"
     for argument, typed in (("model_name", "model"), ("model", "model"), ("data_dir", "data"), ("run_dir", "runs"), ("output_dir", "models")):
         assert hyperparameters[argument] == str(tmp_path / typed), argument
     assert hyperparameters["hub_model_name"] is None
@@ -797,7 +797,7 @@ def test_kept_model_is_described(run_recipe, tiny_bert):
         "subset": "emea",
         "model": str(tiny_bert),
         "seed": 0,
-        "script": "recipes/quaero/scripts/ner.py",
+        "script": "recipes/fr/quaero/scripts/ner.py",
         "inputs": {"tokens": "words"},
         "labels": synthetic.UMLS_TAGS,
         "max_length": hyperparameters["max_position_embeddings"],
@@ -824,7 +824,7 @@ def test_kept_model_is_described(run_recipe, tiny_bert):
     for expected in (
         "token classification, on the dataset `DrBenchmark/QUAERO` (subset `emea`)", "with the seed 0", "the best `overall_accuracy`",
         f"| overall_f1 | {result['metrics']['overall_f1']:.4f} |", "- learning_rate: ", "- at most 512 sub-word tokens per example",
-        "The model reads `tokens` (the words of a sentence).", "`recipes/quaero/scripts/ner.py`",
+        "The model reads `tokens` (the words of a sentence).", "`recipes/fr/quaero/scripts/ner.py`",
         'python -m drbenchmark.predict.cli --model-dir <this directory> "..."',
     ):
         assert expected in text, expected

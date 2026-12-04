@@ -15,7 +15,9 @@ from pathlib import Path
 import yaml
 
 REPO = Path(__file__).resolve().parents[1]
-RECIPES = REPO / "recipes"
+# The recipes are in the directory of the language of the benchmark, which is in French: `recipes/fr/`
+ALL_RECIPES = REPO / "recipes"
+RECIPES = ALL_RECIPES / "fr"
 PACKAGE = REPO / "drbenchmark"
 
 # The package is the one of the repository that has these tests, wherever they are run from
@@ -42,14 +44,14 @@ def load_module(name, path):
     return module
 
 
-# {task name: what is started in `recipes/<recipe>/scripts/`}: a script, its YAML file and maybe a subset, e.g.
+# {task name: what is started in `recipes/fr/<recipe>/scripts/`}: a script, its YAML file and maybe a subset, e.g.
 # {"e3c-ner_clinical": Script(name="ner.py", config="ner.yaml", subset="French_clinical")}
 TASKS = registry.TASKS
 
-# The recipe that a new task is made from: it is not one of the benchmark
+# The recipe that a new task is made from: it is not one of the benchmark, and is next to its recipes, where its copy is a recipe
 TEMPLATE = RECIPES / "template"
 
-# The recipes of the benchmark: the directories of `recipes/` with scripts, but the template
+# The recipes of the benchmark: the directories of `recipes/fr/` with scripts, but the template
 RECIPE_NAMES = sorted(path.name for path in RECIPES.iterdir() if (path / "scripts").is_dir() and path != TEMPLATE)
 
 # A `models.yaml` with what is not a model: empty lines and comments, some after spaces. Its

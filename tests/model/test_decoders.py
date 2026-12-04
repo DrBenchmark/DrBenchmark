@@ -62,7 +62,7 @@ def recipe(tmp_path):
 
 def test_prompts_of_a_task_are_next_to_its_yaml_file(recipe):
     assert prompts.file_of(recipe) == str(recipe.parents[1] / "prompts" / "cls.yaml")
-    assert prompts.file_of("recipes/cas/yaml/ner_neg.yaml") == str(REPO / "recipes" / "cas" / "prompts" / "ner_neg.yaml")
+    assert prompts.file_of("recipes/fr/cas/yaml/ner_neg.yaml") == str(REPO / "recipes" / "fr" / "cas" / "prompts" / "ner_neg.yaml")
 
 
 def test_prompt_of_a_run_is_the_first_one_or_the_one_that_is_named(recipe):
@@ -184,7 +184,7 @@ def test_prompt_is_described_in_the_results_with_its_texts(recipe, monkeypatch):
         "system": None, "user": "Phrase : {{ tokens | join(' ') }}", "answer": "Classe :", "max_new_tokens": 4,
     }
     # A file of the repository is written from its root
-    assert prompts.find(REPO / "recipes" / "cas" / "yaml" / "cls.yaml").described()["file"] == "recipes/cas/prompts/cls.yaml"
+    assert prompts.find(REPO / "recipes" / "fr" / "cas" / "yaml" / "cls.yaml").described()["file"] == "recipes/fr/cas/prompts/cls.yaml"
 
 
 def test_template_is_given_what_the_task_gives_to_read(recipe):
@@ -238,7 +238,7 @@ def test_blocks_of_a_template_leave_no_empty_line(recipe, tmp_path):
 def test_tasks_that_have_prompts():
     """Every task of the benchmark is one that a decoder answers: each has prompts, in a file that has the name of its YAML file."""
     assert WITH_PROMPTS == ALL_TASKS and len(ALL_TASKS) == 34
-    files = sorted(str(path.relative_to(REPO / "recipes")) for path in (REPO / "recipes").glob("*/prompts/*"))
+    files = sorted(str(path.relative_to(REPO / "recipes" / "fr")) for path in (REPO / "recipes" / "fr").glob("*/prompts/*"))
     assert files == sorted({f"{task.recipe}/prompts/{task.config_path.name}" for task in ALL_TASKS}) and len(files) == 30
 
 

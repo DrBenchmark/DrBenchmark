@@ -51,13 +51,19 @@ def script_for(description):
     the repository. It is only loaded when it is a script of the recipes of this repository:
     a model, and what describes it, may come from somewhere else. Otherwise the script is
     the one of the task in the table of the tasks.
+
+    A model that was kept before the recipes were in the directory of their language names
+    its script where it was, `recipes/<recipe>/scripts/`: when it is not there any more, it
+    is the same script of `recipes/fr/<recipe>/scripts/`, where the recipes of the benchmark went.
     """
     script = description.get("script")
     if script is not None:
         recipes = os.path.realpath(paths.RECIPES_DIR)
         script = os.path.realpath(os.path.join(paths.REPO_DIR, script))
-        if script.endswith(".py") and os.path.isfile(script) and os.path.commonpath([script, recipes]) == recipes:
-            return script
+        if script.endswith(".py") and os.path.commonpath([script, recipes]) == recipes:
+            for place in (script, os.path.realpath(os.path.join(recipes, registry.FRENCH, os.path.relpath(script, recipes)))):
+                if os.path.isfile(place) and os.path.commonpath([place, recipes]) == recipes:
+                    return place
     return script_of(description["task"])
 
 

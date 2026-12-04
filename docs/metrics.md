@@ -45,7 +45,7 @@ python -m drbenchmark.train.cli --tasks cas-cls --models DrBERT-FS --selection_m
 ```
 
 ```yaml
-# In recipes/cas/yaml/cls.yaml, for this task, or in config.yaml, for every task that has these scores
+# In recipes/fr/cas/yaml/cls.yaml, for this task, or in config.yaml, for every task that has these scores
 main_metric: macro_f1
 selection_metric: accuracy
 ```

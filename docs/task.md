@@ -1,14 +1,14 @@
 # Tasks
 
-A task of the benchmark is a Python script and a YAML file in the recipe of its corpus, with a line in the table of the tasks.
+A task of the benchmark is a Python script and a YAML file in the recipe of its corpus, with a line in the table of the tasks. The recipes are in `recipes/fr/`, the directory of the language of the benchmark, which is in French.
 
 | What                                                   | Where                                                                                          |
 |:-------------------------------------------------------|:-----------------------------------------------------------------------------------------------|
 | The table of the tasks                                 | `TASKS`, in [drbenchmark/task/registry.py](../drbenchmark/task/registry.py)                    |
-| The script of a task                                   | `recipes/<recipe>/scripts/<task>.py`: `pos.py`, `cls.py`, `ner.py`, `regr.py`, `mcqa.py`       |
-| Its hyper-parameters, its name and its dataset         | `recipes/<recipe>/yaml/<task>.yaml`                                                            |
-| Its launcher, a shortcut for a shell                   | `recipes/<recipe>/scripts/run_<task>.sh`                                                       |
-| The description of the corpus and of its tasks         | `recipes/<recipe>/README.md`, and the table of [recipes/README.md](../recipes/README.md)       |
+| The script of a task                                   | `recipes/fr/<recipe>/scripts/<task>.py`: `pos.py`, `cls.py`, `ner.py`, `regr.py`, `mcqa.py`    |
+| Its hyper-parameters, its name and its dataset         | `recipes/fr/<recipe>/yaml/<task>.yaml`                                                         |
+| Its launcher, a shortcut for a shell                   | `recipes/fr/<recipe>/scripts/run_<task>.sh`                                                    |
+| The description of the corpus and of its tasks         | `recipes/fr/<recipe>/README.md`, and the table of [recipes/README.md](../recipes/README.md)    |
 
 - **A task is named `<recipe>-<task>`**: `cas-pos`, `quaero-ner_medline`. The name says its kind: `pos` and `ner` label words, `cls` gives a class or several labels, `regr` a similarity score, `mcqa` the answers of a question.
 - **A script only states what is specific to its task**, in a line `TASK = ...`: the dataset, the columns, the text that the model reads. The code that trains and evaluates is in the package, with one module for each kind of task.

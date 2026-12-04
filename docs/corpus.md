@@ -49,7 +49,7 @@ A subset of a corpus is saved in `corpora/<corpus>/<subset>/`:
 |:-------------------------------|:--------------------------------------------------------------------------------------------------------|
 | The HuggingFace Hub            | `download`, or the first run that reads it when the network is used (`offline: False`, `--offline false`) |
 | Where its authors distribute it | `download`, or the first run that reads it when the network is used: its files are downloaded, checked and converted |
-| The files of its distribution  | `prepare DEFT2019 --from <directory>`: DEFT-2019, whose access is restricted ([its README](../recipes/deft2019/README.md)) |
+| The files of its distribution  | `prepare DEFT2019 --from <directory>`: DEFT-2019, whose access is restricted ([its README](../recipes/fr/deft2019/README.md)) |
 | Files of your own              | `import --name <name> --train ... --validation ... --test ...` (`--validation` for a corpus that has one) |
 | An archive of the web          | `import ... --url <address> --sha256 <digest>`: the files are then the ones of the archive               |
 

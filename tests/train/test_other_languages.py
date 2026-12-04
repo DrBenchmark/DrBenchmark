@@ -32,7 +32,7 @@ def test_run_of_a_task_in_another_language_reads_the_subset_of_this_language(run
     result, french = run.result, run_recipe("e3c-ner_clinical", tiny_bert, "--devices", "cpu").result
     hyperparameters = result["hyperparameters"]
     assert (hyperparameters["task"], hyperparameters["dataset"], hyperparameters["subset"]) == ("e3c-ner_clinical@en", "DrBenchmark/E3C", "English_clinical")
-    assert hyperparameters["config"] == french["hyperparameters"]["config"] == "recipes/e3c/yaml/ner.yaml"
+    assert hyperparameters["config"] == french["hyperparameters"]["config"] == "recipes/fr/e3c/yaml/ner.yaml"
     # What differs is its name, its subset and where the two runs of this test write
     its_own = ("task", "subset", "run_dir", "output_dir")
     assert {key: value for key, value in hyperparameters.items() if key not in its_own} == {key: value for key, value in french["hyperparameters"].items() if key not in its_own}
@@ -118,7 +118,7 @@ def test_decoder_is_asked_the_examples_of_the_subset_of_the_language(run_recipe,
     assert result["predictions"]["identifiers"] == test["id"] and result["predictions"]["real_labels"] == expected_of(test)
     # The prompt is the one of the task of the benchmark: the two tasks have one file of prompts
     prompt = prompts.find(Task("e3c-ner_clinical").config_path)
-    assert (hyperparameters["prompt"], hyperparameters["prompt_digest"]) == ("default", prompt.digest) and result["prompt"]["file"] == "recipes/e3c/prompts/ner.yaml"
+    assert (hyperparameters["prompt"], hyperparameters["prompt_digest"]) == ("default", prompt.digest) and result["prompt"]["file"] == "recipes/fr/e3c/prompts/ner.yaml"
 
     kept = run.directory / "models" / run.run_files[0].stem
     card = (kept / "README.md").read_text(encoding="utf-8")
@@ -150,7 +150,7 @@ def repository(tmp_path_factory, synthetic_data, tiny_bert):
     """A small copy of the repository, where a task of E3C was run in French and in English, and each model tested in the other languages that were asked."""
     repository = tmp_path_factory.mktemp("languages") / "repository"
     for name in ("scripts", "yaml"):
-        shutil.copytree(RECIPES / "e3c" / name, repository / "recipes" / "e3c" / name, ignore=shutil.ignore_patterns("__pycache__"))
+        shutil.copytree(RECIPES / "e3c" / name, repository / "recipes" / "fr" / "e3c" / name, ignore=shutil.ignore_patterns("__pycache__"))
     copy_package(repository)
     shutil.copy(REPO / "config.yaml", repository)
     os.symlink(synthetic_data, repository / "corpora")

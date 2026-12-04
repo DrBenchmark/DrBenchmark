@@ -37,7 +37,11 @@ def repository(tmp_path, monkeypatch):
     root = tmp_path / "repository"
     root.mkdir()
     shutil.copy(REPO / "config.yaml", root)
-    shutil.copytree(REPO / "recipes", root / "recipes", ignore=shutil.ignore_patterns("__pycache__"))
+    # The recipes of the repository, without what a repository that was updated may still have next to them: the directory that a recipe
+    # left when it moved, with the bytecode of its scripts
+    (root / "recipes").mkdir()
+    shutil.copy(REPO / "recipes" / "README.md", root / "recipes")
+    shutil.copytree(REPO / "recipes" / "fr", root / "recipes" / "fr", ignore=shutil.ignore_patterns("__pycache__", ".DS_Store"))
     (root / "models.yaml").write_text(f"DrBERT-FS: {MODEL}\n")
     use_repository(monkeypatch, root)
     return root
@@ -96,7 +100,8 @@ def earlier_results(repository, arguments, name, model_name, hub_model_name=...,
         "predictions": {"identifiers": ["0"], "real_labels": [[1]], "system_predictions": [[2]]},
         "trainer_state": {"best_metric": 0.5, "log_history": [{"eval_f1": 0.5}]},
     }
-    (recipe / "runs").mkdir(exist_ok=True)
+    # Where the earlier layout had the recipe: its files of today are in the directory of its language
+    (recipe / "runs").mkdir(parents=True, exist_ok=True)
     if kept:
         model = recipe / "save_models" / f"{name}_best_model"
         model.mkdir(parents=True)
@@ -184,9 +189,13 @@ def test_results_and_kept_model_are_moved(repository, migrate, monkeypatch):
         "runs:",
         f"  recipes/cas/runs/DrBenchmark-cas-pos-0123456789abcdef.json -> runs/cas-pos/{name}.json (with its model, models/fine_tuned/cas-pos/{name})",
         "Moved: 1 runs, 0 corpora, 0 copies of models, 0 YAML files.",
+        "Removed recipes/cas: nothing was left there, and these recipes are in recipes/fr/.",
     ]
-    # Nothing is left of the earlier layout, but the recipe, and what a file browser left in the recipe that it is a copy of
-    assert sorted(path.name for path in (repository / "recipes" / "cas").iterdir() if not path.name.startswith(".")) == ["README.md", "prompts", "scripts", "yaml"]
+    # Nothing is left of the earlier layout: the directory that it had for the recipe is removed with what was moved from it, and the
+    # recipe is in the directory of its language, with what a file browser left in the recipe that it is a copy of
+    assert not (repository / "recipes" / "cas").exists()
+    assert sorted(path.name for path in (repository / "recipes" / "fr" / "cas").iterdir() if not path.name.startswith(".")) == ["README.md", "prompts", "scripts", "yaml"]
+    assert sorted(path.name for path in (repository / "recipes").iterdir() if not path.name.startswith(".")) == ["README.md", "fr"]
     assert tree(repository / "runs") == [f"cas-pos/{name}.json"]
     assert tree(repository / "models") == [f"fine_tuned/cas-pos/{name}/config.json", f"fine_tuned/cas-pos/{name}/model.safetensors"]
     assert (repository / "models" / "fine_tuned" / "cas-pos" / name / "model.safetensors").read_bytes() == b"weights of DrBenchmark-cas-pos-0123456789abcdef"
@@ -328,7 +337,7 @@ def test_model_of_results_that_were_copied_from_another_machine_is_found(reposit
 
 def test_what_is_not_the_results_of_a_run_is_left(repository, migrate):
     runs = repository / "recipes" / "cas" / "runs"
-    runs.mkdir()
+    runs.mkdir(parents=True)
     (runs / "notes.json").write_text('{"about": "these runs"}')
     (runs / "broken.json").write_text("{")
     (runs / "README.txt").write_text("my runs")
@@ -365,6 +374,7 @@ def test_datasets_of_the_recipes_become_corpora(repository, migrate):
         "  recipes/diamed/data/local_hf_None -> corpora/diamed/default",
         "  recipes/mine/data/local_hf_v1 -> corpora/mine/v1",
         "Moved: 0 runs, 4 corpora, 0 copies of models, 0 YAML files.",
+        "Removed recipes/cas, recipes/diamed: nothing was left there, and these recipes are in recipes/fr/.",
     ]
     # The dataset is moved as it is, and its manifest says what is known of it
     assert tree(repository / "corpora" / "cas" / "pos" / "dataset") == files
@@ -382,9 +392,10 @@ def test_datasets_of_the_recipes_become_corpora(repository, migrate):
     # The runs read them there, without the network
     assert len(corpus_store.load("DrBenchmark/CAS", "pos", offline=True)["train"]) == 12
     assert len(corpus_store.load("DrBenchmark/DEFT2019", offline=True)["test"]) == 6
-    # The directories that have nothing left are removed, the other ones are left
-    assert not (repository / "recipes" / "cas" / "data").exists()
-    assert tree(repository / "recipes" / "deft2019" / "data") == ["distribution-corpus.txt"]
+    # The directories that have nothing left are removed, with the one that the earlier layout had for their recipe: the other ones are left
+    assert not (repository / "recipes" / "cas").exists() and not (repository / "recipes" / "diamed").exists()
+    assert tree(repository / "recipes" / "deft2019") == ["data/distribution-corpus.txt"] and tree(repository / "recipes" / "mine") == []
+    assert (repository / "recipes" / "mine" / "yaml").is_dir() and (repository / "recipes" / "fr" / "cas" / "yaml" / "pos.yaml").is_file()
 
 
 def test_dataset_of_a_corpus_that_is_read_on_the_web_says_nothing_of_its_source(repository, migrate):
@@ -546,6 +557,102 @@ def test_yaml_file_of_a_recipe_of_one_s_own_loses_the_three_directories(reposito
     # The YAML files of the benchmark give none of them
     assert tree(repository) == before
 
+    # The earlier layout had its recipes in `recipes/<recipe>/`: what a recipe has in the directory of its language is not read as the earlier layout
+    moved = repository / "recipes" / "fr" / "another"
+    (moved / "yaml").mkdir(parents=True)
+    (moved / "yaml" / "ner.yaml").write_text('epochs: 5\nrun_dir: "../runs/"\ntask: "another-ner"\n')
+    (moved / "runs").mkdir()
+    (moved / "data" / "local_hf_None").mkdir(parents=True)
+    (moved / "data" / "local_hf_None" / "dataset_dict.json").write_text('{"splits": ["train"]}')
+    before = tree(repository)
+    assert migrate("--move") == [
+        "left where they are:",
+        "  recipes/mine/yaml/other.yaml: output_dir: not the directory of the earlier layout. A path of a YAML file is read from the directory of "
+        "this file; `data_dir` is now the directory of the corpora",
+        "Nothing to move: no run, corpus or model of the earlier layout, but what is left where it is.",
+    ]
+    assert tree(repository) == before and (moved / "runs").is_dir()
+
+
+def test_directory_that_a_recipe_left_is_removed_once_it_has_nothing_left(repository, migrate, monkeypatch):
+    """Git moves the files of a recipe that it tracks to the directory of its language, and leaves its directory with what it does not track: the bytecode of its scripts."""
+    recipes = repository / "recipes"
+
+    def left(recipe, *names):
+        for name in ("scripts/__pycache__/pos.cpython-311.pyc", "scripts/.DS_Store", ".DS_Store", *names):
+            (recipes / recipe / name).parent.mkdir(parents=True, exist_ok=True)
+            (recipes / recipe / name).write_bytes(b"")
+
+    left("cas")
+    left("clister", "yaml/__pycache__/nested/kept.pyc")
+    (recipes / "diamed").mkdir()
+    # What has something of someone: a script, a note, a link, what the earlier layout left where it is, and a recipe that is in no directory of a language
+    left("deft2019", "scripts/mine.py")
+    left("deft2020", "notes.txt")
+    left("deft2021")
+    (recipes / "deft2021" / "data").symlink_to(repository, target_is_directory=True)
+    left("essai", "runs/notes.json")
+    left("mine")
+    (recipes / "fracco.txt").write_text("not a directory")
+    # A link that has the name of a recipe is someone's too, whatever it leads to
+    (repository / "elsewhere").mkdir()
+    (recipes / "frasimed").symlink_to(repository / "elsewhere", target_is_directory=True)
+    before = tree(repository)
+
+    emptied = "recipes/cas, recipes/clister, recipes/diamed"
+    assert migrate() == [
+        "Nothing to move: no run, corpus or model of the earlier layout.",
+        f"Nothing is left in {emptied} but what nothing reads, as the bytecode of scripts: these recipes are in recipes/fr/. Give --move to remove these directories.",
+    ]
+    assert tree(repository) == before and (recipes / "diamed").is_dir()
+    assert migrate("--move") == ["Nothing to move: no run, corpus or model of the earlier layout.", f"Removed {emptied}: nothing was left there, and these recipes are in recipes/fr/."]
+    assert sorted(path.name for path in recipes.iterdir() if path.is_dir()) == ["deft2019", "deft2020", "deft2021", "essai", "fr", "frasimed", "mine"]
+    assert (recipes / "frasimed").is_symlink() and (repository / "elsewhere").is_dir()
+    assert tree(repository) == [name for name in before if not name.startswith(("recipes/cas/", "recipes/clister/"))]
+    assert (recipes / "deft2021" / "data").is_symlink() and (recipes / "fr" / "cas" / "scripts" / "pos.py").is_file() and (recipes / "essai" / "runs" / "notes.json").is_file()
+    assert migrate() == migrate("--move") == ["Nothing to move: no run, corpus or model of the earlier layout."]
+
+
+def test_directory_that_cannot_be_read_or_removed_is_left(repository, migrate, monkeypatch):
+    """What the tool cannot read may be someone's, and what it cannot remove is said: the tool goes on."""
+    recipes = repository / "recipes"
+    for recipe in ("cas", "clister", "diamed"):
+        (recipes / recipe / "scripts" / "__pycache__").mkdir(parents=True)
+        (recipes / recipe / "scripts" / "__pycache__" / "pos.cpython-311.pyc").write_bytes(b"")
+    (recipes / "clister" / "private").mkdir()
+    (recipes / "clister" / "private" / "notes.txt").write_text("mine")
+
+    # A directory that the system does not let read: what it has is not known
+    scandir = os.scandir
+
+    def refusing(path):
+        if os.path.basename(path) == "private":
+            raise PermissionError(13, "Permission denied", str(path))
+        return scandir(path)
+
+    monkeypatch.setattr(os, "scandir", refusing)
+    assert migrate()[-1] == ("Nothing is left in recipes/cas, recipes/diamed but what nothing reads, as the bytecode of scripts: these recipes are in recipes/fr/. "
+                             "Give --move to remove these directories.")
+    monkeypatch.setattr(os, "scandir", scandir)
+
+    # A directory that the system does not let remove: the other ones are removed, and the tool says what it did
+    rmtree = shutil.rmtree
+
+    def refused(path):
+        if os.path.basename(path) == "cas":
+            raise PermissionError(13, "Permission denied", str(path))
+        rmtree(path)
+
+    (recipes / "clister" / "private" / "notes.txt").unlink()
+    (recipes / "clister" / "private").rmdir()
+    monkeypatch.setattr(shutil, "rmtree", refused)
+    assert migrate("--move") == [
+        "Nothing to move: no run, corpus or model of the earlier layout.",
+        "Removed recipes/clister, recipes/diamed: nothing was left there, and these recipes are in recipes/fr/.",
+        f"recipes/cas has nothing left, and could not be removed: [Errno 13] Permission denied: '{recipes / 'cas'}'",
+    ]
+    assert sorted(path.name for path in recipes.iterdir() if path.is_dir()) == ["cas", "fr"]
+
 
 @pytest.mark.e2e
 def test_run_of_the_earlier_layout_is_read_where_it_is_moved(tiny_bert, synthetic_data, tmp_path):
@@ -556,12 +663,13 @@ def test_run_of_the_earlier_layout_is_read_where_it_is_moved(tiny_bert, syntheti
     model predicts, and the command that trains computes the run of today next to it.
     """
     repository = tmp_path / "repository"
-    recipe = repository / "recipes" / "cas"
+    # The directory that the earlier layout had for the recipe, with what its runs wrote, and the recipe of today, in the directory of its language
+    recipe, of_today = repository / "recipes" / "cas", repository / "recipes" / "fr" / "cas"
     recipe.mkdir(parents=True)
     copy_package(repository)
     shutil.copy(REPO / "config.yaml", repository)
     for name in ("scripts", "yaml"):
-        shutil.copytree(REPO / "recipes" / "cas" / name, recipe / name, ignore=shutil.ignore_patterns("__pycache__"))
+        shutil.copytree(REPO / "recipes" / "fr" / "cas" / name, of_today / name, ignore=shutil.ignore_patterns("__pycache__"))
     shutil.copytree(synthetic.corpus_dir(synthetic_data, "cas", "pos"), repository / "corpora" / "cas" / "pos")
 
     def train():
@@ -600,8 +708,10 @@ def test_run_of_the_earlier_layout_is_read_where_it_is_moved(tiny_bert, syntheti
         "corpora:",
         "  recipes/cas/data/local_hf_pos -> corpora/cas/pos",
         "Moved: 1 runs, 1 corpora, 0 copies of models, 0 YAML files.",
+        "Removed recipes/cas: nothing was left there, and these recipes are in recipes/fr/.",
     ]
-    assert sorted(path.name for path in recipe.iterdir()) == ["scripts", "yaml"]
+    # Nothing is left where the earlier layout had the recipe, and the recipe of today is as it was
+    assert not recipe.exists() and sorted(path.name for path in of_today.iterdir()) == ["scripts", "yaml"]
     # Its results are moved as they are, with the earlier name of the proportion of the training set
     moved = read_json(repository / "runs" / "cas-pos" / f"{name}.json")["hyperparameters"]
     assert moved["fewshot"] == 1.0 and "train_ratio" not in moved and "seed_draws" not in moved

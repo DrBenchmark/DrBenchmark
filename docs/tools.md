@@ -184,6 +184,7 @@ python -m drbenchmark.tools.cli migrate-layout --move    # moves it
 - **A copy of a model gets the name of the model back.** The copies had their names in lower case: the name is the one of `models.yaml`, of a run, or the one the copy was loaded with. A copy whose name is not found, and the runs of this model, are left where they are, and listed: add the name to `models.yaml` and run the tool again. A copy is moved as it is: it may not be the files that the HuggingFace Hub has for its model, see [model.md](./model.md#copies-that-an-earlier-version-saved).
 - **The manifest of a corpus says what is known.** The earlier layout did not write where a dataset came from: its revision is not known.
 - The YAML file of a recipe of your own that still gives the three directories of the earlier layout (`output_dir`, `run_dir`, `data_dir`) loses these lines.
+- **The recipes of the benchmark are now in `recipes/fr/<recipe>/`**, the directory of its language. What the earlier layout left in `recipes/<recipe>/` is moved from there, and this directory is removed once it has nothing left but what nothing reads, as the bytecode of its scripts, which Git does not track: the tool says which ones it removed, and without `--move` it lists the ones that have nothing left already. A recipe of your own, or a file of your own in a recipe of the benchmark, is not moved, and is read where it is: see [migration.md](./migration.md).
 
 Nothing is moved without `--move`, and nothing is replaced: what is already at its new place stays where it is.
 

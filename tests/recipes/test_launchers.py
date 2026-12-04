@@ -1,4 +1,4 @@
-"""Tests of the launchers (`recipes/<recipe>/scripts/run*.sh`): they can be run from any directory.
+"""Tests of the launchers (`recipes/fr/<recipe>/scripts/run*.sh`): they can be run from any directory.
 
 `python` is replaced by a program that records how it is called: nothing is trained.
 """

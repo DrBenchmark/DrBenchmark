@@ -1,6 +1,6 @@
 """Tests of the guide that adds a task, `docs/adding_a_task.md`, and of the recipe it starts from.
 
-`recipes/template/` is not a recipe of the benchmark: no task of the table of the tasks uses it. The last
+`recipes/fr/template/` is not a recipe of the benchmark: no task of the table of the tasks uses it. The last
 test follows the guide in a copy of the repository, and runs the task that it adds.
 """
 
@@ -133,12 +133,12 @@ def test_guide_adds_a_task_that_runs(tiny_bert, tmp_path):
     repository.mkdir()
     copy_package(repository)
     shutil.copy(REPO / "config.yaml", repository)
-    shutil.copytree(TEMPLATE, repository / "recipes" / "template", ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copytree(TEMPLATE, repository / "recipes" / "fr" / "template", ignore=shutil.ignore_patterns("__pycache__"))
 
-    # The recipe is a copy of the template
+    # The recipe is a copy of the template, next to it
     copy, = [line for block in code_blocks("bash") for line in block.splitlines() if line.startswith("cp ")]
-    assert subprocess.run(copy.split(), cwd=repository).returncode == 0
-    recipe = repository / "recipes" / "mycorpus"
+    assert copy == "cp -r recipes/fr/template recipes/fr/mycorpus" and subprocess.run(copy.split(), cwd=repository).returncode == 0
+    recipe = repository / "recipes" / "fr" / "mycorpus"
 
     # 3. The line of the table of the tasks
     table = repository / "drbenchmark" / "task" / "registry.py"
@@ -187,6 +187,6 @@ def test_guide_adds_a_task_that_runs(tiny_bert, tmp_path):
     assert completed.stdout.strip() in ("first", "second", "third")
 
     # The launcher of the recipe does the same run: it is already computed
-    completed = run_command(f"bash recipes/mycorpus/scripts/run_cls.sh {tiny_bert} --seed 0 --epochs 1", cwd=repository)
+    completed = run_command(f"bash recipes/fr/mycorpus/scripts/run_cls.sh {tiny_bert} --seed 0 --epochs 1", cwd=repository)
     assert completed.returncode == 0 and "This configuration was already computed" in completed.stdout
     assert [path.name for path in (repository / "runs" / "mycorpus-cls").glob("*.json")] == [results.name]

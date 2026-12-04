@@ -9,11 +9,14 @@ import re
 import shlex
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 import yaml
 
-from helpers import ALL_TASKS, PACKAGE, RECIPE_NAMES, RECIPES, REPO, load_module
+from helpers import ALL_RECIPES, ALL_TASKS, PACKAGE, RECIPE_NAMES, RECIPES, REPO, load_module, use_repository
+
+from drbenchmark.task import registry as tasks_registry
 
 
 def task_ids(task):
@@ -58,8 +61,8 @@ def test_code_of_the_recipes_has_no_symbolic_link():
 def test_training_script_finds_the_shared_code_by_itself(task):
     """A training script adds the root of the repository to the search path, from its own location, before it imports the package."""
     lines = (task.scripts_dir / task.script).read_text().splitlines()
-    path = lines.index("sys.path.insert(0, str(Path(__file__).resolve().parents[3]))")
-    assert (task.scripts_dir / task.script).resolve().parents[3] == REPO.resolve()
+    path = lines.index("sys.path.insert(0, str(Path(__file__).resolve().parents[4]))")
+    assert (task.scripts_dir / task.script).resolve().parents[4] == REPO.resolve()
     imports = [number for number, line in enumerate(lines) if line.startswith(("from drbenchmark", "import drbenchmark"))]
     assert imports and path < min(imports)
 
@@ -101,6 +104,71 @@ def test_recipes_only_have_their_scripts_and_their_yaml_files():
         assert not [path for path in (RECIPES / recipe / "scripts").iterdir() if path.is_dir() and path.name != "__pycache__"], recipe
 
 
+def is_something(path):
+    """Whether a file or a directory is something of the repository: not what Git does not track, the bytecode of scripts and what a file browser writes."""
+    if path.is_dir():
+        return path.name != "__pycache__" and any(is_something(inside) for inside in path.iterdir())
+    return path.name != ".DS_Store"
+
+
+def test_recipes_are_in_the_directory_of_their_language(tmp_path):
+    """The recipes of the benchmark, which is in French, are in `recipes/fr/`, with the template that a recipe is made from: next to this directory, what describes the recipes."""
+    # The directory that a recipe left when it moved there may still be in a repository that was updated, with the bytecode of its scripts
+    left = tmp_path / "cas"
+    (left / "scripts" / "__pycache__").mkdir(parents=True)
+    for name in ("scripts/__pycache__/pos.cpython-311.pyc", "scripts/.DS_Store", ".DS_Store"):
+        (left / name).write_bytes(b"")
+    assert not is_something(left) and is_something(RECIPES / "cas") and is_something(ALL_RECIPES / "README.md")
+    (left / "yaml").mkdir()
+    assert not is_something(left)
+    (left / "yaml" / "pos.yaml").write_text("epochs: 1\n")
+    assert is_something(left)
+
+    assert sorted(path.name for path in ALL_RECIPES.iterdir() if is_something(path)) == ["README.md", "fr"]
+    assert sorted(path.name for path in RECIPES.iterdir() if is_something(path)) == sorted(RECIPE_NAMES + ["template"]) and len(RECIPE_NAMES) == 19
+    # Each recipe is where the table of the tasks looks for it, with the script and the YAML file of each of its tasks
+    for task in ALL_TASKS:
+        assert Path(tasks_registry.recipe_dir(task.name)) == RECIPES / task.recipe, task.name
+        assert Path(tasks_registry.script_of(task.name)).is_file() and Path(tasks_registry.config_of(task.name)).is_file(), task.name
+
+
+def test_file_that_is_still_where_the_recipes_were_is_read_there(tmp_path, monkeypatch):
+    """The recipes were in `recipes/<recipe>/`: a file of one's own that is still there, which Git does not track and nothing moved, is read where it is."""
+    use_repository(monkeypatch, tmp_path)
+    recipes = tmp_path / "recipes"
+    script_of, config_of = tasks_registry.script_of, tasks_registry.config_of
+
+    def written(*names):
+        recipes.joinpath(*names).parent.mkdir(parents=True, exist_ok=True)
+        recipes.joinpath(*names).write_text("")
+        return str(recipes.joinpath(*names))
+
+    # A file that is nowhere is one of the recipe, where the recipes are: what is said of a file that is missing names this place
+    assert tasks_registry.recipe_dir("cas-pos") == str(recipes / "fr" / "cas") and tasks_registry.scripts_dir("cas-pos") == str(recipes / "fr" / "cas" / "scripts")
+    assert (script_of("cas-pos"), config_of("cas-pos")) == (str(recipes / "fr" / "cas" / "scripts" / "pos.py"), str(recipes / "fr" / "cas" / "yaml" / "pos.yaml"))
+    # A recipe that nothing moved: its script and its YAML file are read where the recipes were
+    script, config = written("cas", "scripts", "pos.py"), written("cas", "yaml", "pos.yaml")
+    assert (script_of("cas-pos"), config_of("cas-pos")) == (script, config)
+    assert tasks_registry.command("cas-pos", "some/model")[1:4] == [script, "--config", config]
+    # Whatever the directory of the recipe has, as the file of prompts that was written where the recipes are: each file is looked for
+    written("fr", "cas", "prompts", "pos.yaml")
+    assert (script_of("cas-pos"), config_of("cas-pos")) == (script, config)
+    # A file of one's own in a recipe of the benchmark: the script of the recipe is where the recipes are, and the YAML file of a task of one's own where it was
+    of_the_recipe = written("fr", "cas", "scripts", "pos.py")
+    assert (script_of("cas-pos"), config_of("cas-pos")) == (of_the_recipe, config)
+    # The file of the recipe is the one that is read when both are there
+    of_the_recipe = written("fr", "cas", "yaml", "pos.yaml")
+    assert config_of("cas-pos") == of_the_recipe != config
+    # What has the name of a file and is not one is not read: a directory, and the bytecode of a script that moved
+    (recipes / "e3c" / "scripts" / "ner.py").mkdir(parents=True)
+    written("e3c", "scripts", "__pycache__", "ner.cpython-311.pyc")
+    assert script_of("e3c-ner_clinical") == str(recipes / "fr" / "e3c" / "scripts" / "ner.py")
+    # A task in another language has the files of the task of the benchmark, where they are
+    earlier = written("mantragsc", "yaml", "ner.yaml")
+    assert config_of("mantragsc-ner_emea@de") == config_of("mantragsc-ner_emea") == earlier
+    assert script_of("mantragsc-ner_emea@de") == str(recipes / "fr" / "mantragsc" / "scripts" / "ner.py")
+
+
 @pytest.mark.parametrize("directory", ["corpora", "runs", "models", "reports", "logs"])
 def test_what_the_commands_write_is_not_in_the_repository_of_git(directory):
     """The directories of the corpora, of the runs, of the models and of the reports are kept empty: git ignores what is written in them."""
@@ -109,7 +177,7 @@ def test_what_the_commands_write_is_not_in_the_repository_of_git(directory):
 
 def test_recipes_readme_lists_every_task():
     """The table of `recipes/README.md` gives the name of each task of the benchmark and the command of its launcher."""
-    rows = re.findall(r"\| `([a-z0-9]+-[a-z_]+)`\s*\| `(\./run[^`]*)`\s*\|$", (RECIPES / "README.md").read_text(), re.M)
+    rows = re.findall(r"\| `([a-z0-9]+-[a-z_]+)`\s*\| `(\./run[^`]*)`\s*\|$", (ALL_RECIPES / "README.md").read_text(), re.M)
     assert dict(rows) == {
         task.name: " ".join([f"./{task.launcher}", "<model>"] + ([task.cli_subset] if task.cli_subset else [])) for task in ALL_TASKS
     }
@@ -129,8 +197,8 @@ def text_files():
     """The files of the repository that are written by hand: code, scripts, configuration and documentation."""
     patterns = [
         "*.md", "*.py", "*.sh", "*.txt", "*.toml", "*.yml", "*.yaml", "*.ini", ".flake8", ".gitignore", ".github/workflows/*.yml",
-        "drbenchmark/**/*.py", "drbenchmark/**/*.md", "recipes/*.md", "recipes/*/*.md",
-        "recipes/*/scripts/*.py", "recipes/*/scripts/*.sh", "recipes/*/yaml/*.yaml", "tests/*.py",
+        "drbenchmark/**/*.py", "drbenchmark/**/*.md", "recipes/*.md", "recipes/**/*.md",
+        "recipes/**/scripts/*.py", "recipes/**/scripts/*.sh", "recipes/**/yaml/*.yaml", "tests/*.py",
     ]
     return sorted({path for pattern in patterns for path in REPO.glob(pattern) if path.is_file()})
 

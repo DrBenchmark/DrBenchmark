@@ -15,7 +15,7 @@ from importlib import metadata
 import pytest
 from packaging.requirements import Requirement
 
-from helpers import PACKAGE, RECIPES, REPO, environ_of
+from helpers import ALL_RECIPES, PACKAGE, RECIPES, REPO, environ_of
 
 from drbenchmark import dependencies
 from drbenchmark.corpus import registry, sources
@@ -175,7 +175,7 @@ def test_training_is_loaded_without_a_warning_about_a_bound_of_the_requirements(
 
 def test_libraries_are_the_ones_that_the_package_and_requirements_have():
     """A library that the code imports, or that requirements.txt installs, is one whose absence is said."""
-    imported = {**third_party_imports(RECIPES), **third_party_imports(PACKAGE)}
+    imported = {**third_party_imports(ALL_RECIPES), **third_party_imports(PACKAGE)}
     assert imported and {"datasets", "transformers", "torch", "yaml"} <= set(imported)
     assert {module: path for module, path in imported.items() if module not in dependencies.LIBRARIES} == {}
     required = [requirement.name for requirement in REQUIREMENTS]

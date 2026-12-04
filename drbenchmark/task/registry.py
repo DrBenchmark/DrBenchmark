@@ -1,7 +1,8 @@
 """The tasks of the benchmark, and what is started for each of them.
 
-A task is named `<recipe>-<task>`: its script is in `recipes/<recipe>/scripts/` and its YAML
-file in `recipes/<recipe>/yaml/`.
+A task is named `<recipe>-<task>`: its script is in `recipes/fr/<recipe>/scripts/` and its YAML
+file in `recipes/fr/<recipe>/yaml/`. The recipes are in the directory of the language of the
+benchmark, which is in French.
 
 The benchmark is in French. Some of its corpora have the same annotations in other languages:
 a task of such a corpus is also a task in each of them, named with the language after the name
@@ -25,7 +26,7 @@ from ..corpus import registry as corpora
 Script = collections.namedtuple('Script', 'name config subset', defaults=[None])
 
 
-# The tasks. `<recipe>-<task>`: the script is in recipes/<recipe>/scripts/ and the YAML file in recipes/<recipe>/yaml/
+# The tasks. `<recipe>-<task>`: the script is in recipes/fr/<recipe>/scripts/ and the YAML file in recipes/fr/<recipe>/yaml/
 TASKS = {
     'cas-pos': Script('pos.py', 'pos.yaml'),
     'cas-cls': Script('cls.py', 'cls.yaml'),
@@ -175,8 +176,11 @@ def in_other_languages():
 
 
 def recipe_dir(task):
-    """Directory of the recipe of a task."""
-    return os.path.join(paths.RECIPES_DIR, task.split('-')[0].lower())
+    """Directory of the recipe of a task: the one of its corpus, in the directory of the language of the tasks of the table, which is French.
+
+    A task in another language of its corpus has the recipe of the task of the benchmark.
+    """
+    return os.path.join(paths.RECIPES_DIR, FRENCH, task.split('-')[0].lower())
 
 
 def scripts_dir(task):
@@ -184,14 +188,29 @@ def scripts_dir(task):
     return os.path.join(recipe_dir(task), 'scripts')
 
 
+def file_of(task, *names):
+    """Path of a file of the recipe of a task, by its name in the recipe: `scripts/<script>`, `yaml/<file>`.
+
+    The recipes were in `recipes/<recipe>/` before they were in the directory of their
+    language. A file that is still there, and not in the recipe, is read where it is: the
+    one of a recipe of one's own, or a file of one's own in a recipe of the benchmark, which
+    Git does not track and nothing moved. It names what is around it from that place: the
+    package in a script, the prompts next to a YAML file. A file that is in neither place is
+    one of the recipe: what is said of it names where the recipes are.
+    """
+    of_the_recipe = os.path.join(recipe_dir(task), *names)
+    earlier = os.path.join(paths.RECIPES_DIR, task.split('-')[0].lower(), *names)
+    return earlier if os.path.isfile(earlier) and not os.path.isfile(of_the_recipe) else of_the_recipe
+
+
 def script_of(task):
     """Path of the script of a task."""
-    return os.path.join(scripts_dir(task), started_for(task).name)
+    return file_of(task, 'scripts', started_for(task).name)
 
 
 def config_of(task):
     """Path of the YAML file of a task."""
-    return os.path.join(recipe_dir(task), 'yaml', started_for(task).config)
+    return file_of(task, 'yaml', started_for(task).config)
 
 
 def command(task, model, options=()):

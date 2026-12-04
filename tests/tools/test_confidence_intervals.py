@@ -7,7 +7,7 @@ import shutil
 import numpy as np
 import pytest
 
-from helpers import ALL_TASKS, RECIPES, copy_package, read_json, run_tool
+from helpers import ALL_RECIPES, ALL_TASKS, copy_package, read_json, run_tool
 
 from drbenchmark.metrics import registry, seqeval, similarity, stored
 from drbenchmark.tools.scores import estimate_confidence_intervals as tool
@@ -39,7 +39,7 @@ class Repository:
         self.repository.mkdir()
         copy_package(self.repository)
         # The scores of a task are the ones that the script of its recipe defines
-        shutil.copytree(RECIPES, self.repository / "recipes", ignore=shutil.ignore_patterns("__pycache__"))
+        shutil.copytree(ALL_RECIPES, self.repository / "recipes", ignore=shutil.ignore_patterns("__pycache__"))
         self.elsewhere = directory / "elsewhere"
         self.elsewhere.mkdir()
 
@@ -331,7 +331,7 @@ def test_intervals_of_the_main_score_that_a_file_gives_to_a_task(results):
     model = found["scores"]["overall_recall"]["models"]["some/model"]
     assert model["score"] == pytest.approx(sum(of_the_runs) / 2) and model["interval"][0] < model["score"] < model["interval"][1]
     # The YAML file of the task gives the one of this task
-    (results.repository / "recipes" / "cas" / "yaml" / "cls.yaml").write_text("task: cas-cls\nmain_metric: accuracy\n")
+    (results.repository / "recipes" / "fr" / "cas" / "yaml" / "cls.yaml").write_text("task: cas-cls\nmain_metric: accuracy\n")
     found = results.found("--task", "cas-cls", "--samples", "50")
     assert list(found["scores"]) == ["accuracy"]
     predicted = json.loads((results.repository / "runs" / "cas-cls" / "classes.json").read_text())["predictions"]["system_predictions"]
@@ -347,7 +347,7 @@ def test_intervals_of_the_main_score_that_a_file_gives_to_a_task(results):
     completed = results.run("--task", "cas-cls", "--score", "overall_f1")
     assert completed.returncode == 1 and completed.stderr == "overall_f1: not a score of cas-cls. Its scores are: macro_f1, weighted_f1, accuracy\n"
     # A score that the YAML file of a task gives and that the task does not have
-    (results.repository / "recipes" / "cas" / "yaml" / "cls.yaml").write_text("task: cas-cls\nmain_metric: edrm\n")
+    (results.repository / "recipes" / "fr" / "cas" / "yaml" / "cls.yaml").write_text("task: cas-cls\nmain_metric: edrm\n")
     completed = results.run("--task", "cas-cls")
     assert completed.returncode == 1 and completed.stderr.startswith("`main_metric`: 'edrm' is not a score of cas-cls, in ") and "Traceback" not in completed.stderr
 

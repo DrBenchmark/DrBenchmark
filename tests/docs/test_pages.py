@@ -10,7 +10,7 @@ from helpers import PACKAGE, REPO, python_m
 DOCS = REPO / "docs"
 PAGES = sorted(DOCS.glob("*.md"))
 # The pages that are read from somewhere else in the repository
-OTHER_PAGES = [REPO / "README.md", REPO / "recipes" / "README.md"] + sorted((REPO / "recipes").glob("*/README.md"))
+OTHER_PAGES = [REPO / "README.md", REPO / "recipes" / "README.md"] + sorted((REPO / "recipes").glob("*/*/README.md"))
 # The sub-packages that have a command, and the ones that have sub-commands
 COMMANDS = ("corpus", "model", "train", "predict", "metrics", "tools")
 WITH_SUBCOMMANDS = ("corpus", "model")

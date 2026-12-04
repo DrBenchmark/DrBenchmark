@@ -29,7 +29,7 @@ OPTIONS = TRAINING[7:]
 # The runs of the tutorial, by seed: their names are built from the arguments of this command
 RUNS = ["DrBenchmark-quaero-ner_medline-66765a58aa49255c", "DrBenchmark-quaero-ner_medline-349383b8efbd1cfb"]
 # What the first run says of where its values come from: the files that it reads, typed at the root of the repository, then its options
-CONFIGURATION = "Configuration: recipes/quaero/yaml/ner.yaml, then config.yaml, then the command line (--model_name Dr-BERT/DrBERT-7GB --seed 0 --epochs 5 --subset medline --offline false)"
+CONFIGURATION = "Configuration: recipes/fr/quaero/yaml/ner.yaml, then config.yaml, then the command line (--model_name Dr-BERT/DrBERT-7GB --seed 0 --epochs 5 --subset medline --offline false)"
 # Where the tutorial says that the repository is, in the outputs that have its path
 REPOSITORY = "/path/to/DrBenchmark"
 # What is typed for each output that the tutorial shows: `python -m <module>`, and the tool for the command of the tools
@@ -139,7 +139,7 @@ def test_tutorial_shows_where_the_values_of_its_run_come_from():
     written = []
     display.configuration([str(task.config_path.relative_to(REPO)), "config.yaml"], options, write=written.append)
     assert written == [CONFIGURATION] and tutorial().count(CONFIGURATION + "\n") == 1
-    assert "[recipes/quaero/yaml/ner.yaml](../recipes/quaero/yaml/ner.yaml)" in tutorial() and task.config["epochs"] == 15
+    assert "[recipes/fr/quaero/yaml/ner.yaml](../recipes/fr/quaero/yaml/ner.yaml)" in tutorial() and task.config["epochs"] == 15
 
 
 def test_runs_of_the_tutorial_have_the_names_it_shows(monkeypatch, tmp_path):
@@ -185,7 +185,7 @@ def test_commands_of_the_tutorial_print_what_it_shows(tiny_bert, synthetic_data,
     repository.mkdir()
     copy_package(repository)
     shutil.copy(REPO / "config.yaml", repository)
-    shutil.copytree(RECIPES / "quaero", repository / "recipes" / "quaero", ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copytree(RECIPES / "quaero", repository / "recipes" / "fr" / "quaero", ignore=shutil.ignore_patterns("__pycache__"))
     # The corpus of the task, where it is saved: neither the corpora nor the runs of this repository
     shutil.copytree(synthetic.corpus_dir(synthetic_data, "quaero", "medline"), repository / "corpora" / "quaero" / "medline")
 

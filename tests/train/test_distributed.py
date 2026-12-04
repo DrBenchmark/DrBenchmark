@@ -25,10 +25,10 @@ def test_one_process_trains_a_run_unless_it_is_shared():
 
 def test_processes_are_the_script_of_the_run(monkeypatch):
     """The script, started once per GPU by torch with the arguments of the run, and the seed that the run has."""
-    monkeypatch.setattr(sys, "argv", ["recipes/cas/scripts/pos.py", "--config", "pos.yaml", "--model_name", "a model", "--devices", "2", "--strategy", "ddp"])
+    monkeypatch.setattr(sys, "argv", ["recipes/fr/cas/scripts/pos.py", "--config", "pos.yaml", "--model_name", "a model", "--devices", "2", "--strategy", "ddp"])
     assert distributed.command(args_of(seed=42)) == [
         sys.executable, "-m", "torch.distributed.run", "--nproc_per_node", "2",
-        "recipes/cas/scripts/pos.py", "--config", "pos.yaml", "--model_name", "a model", "--devices", "2", "--strategy", "ddp", "--seed", "42",
+        "recipes/fr/cas/scripts/pos.py", "--config", "pos.yaml", "--model_name", "a model", "--devices", "2", "--strategy", "ddp", "--seed", "42",
     ]
 
 

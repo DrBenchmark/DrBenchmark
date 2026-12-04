@@ -24,7 +24,7 @@ from helpers import REPO
 # What the results of a run of `cas-pos` have among their hyper-parameters
 HYPERPARAMETERS = {
     "task": "cas-pos", "dataset": "DrBenchmark/CAS", "subset": "pos", "model": "some/model", "seed": 0, "epochs": 10, "learning_rate": 2e-05, "train_ratio": 1.0,
-    "kept_epoch": None, "seed_draws": "order and dropout", "config": "recipes/cas/yaml/pos.yaml", "run_dir": "runs/cas-pos", "test": ["essai-pos"], "max_test_samples": None,
+    "kept_epoch": None, "seed_draws": "order and dropout", "config": "recipes/fr/cas/yaml/pos.yaml", "run_dir": "runs/cas-pos", "test": ["essai-pos"], "max_test_samples": None,
 }
 TEST_SET = synthetic.SPLIT_SIZES["test"]
 
@@ -292,7 +292,7 @@ def run_results(directory, task="cas-cls", **more):
     path = directory / "runs" / task / f"{name}.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     dataset, subset = evaluation.corpus_of(task)
-    hyperparameters = {**HYPERPARAMETERS, "task": task, "dataset": dataset, "subset": subset, "config": "recipes/cas/yaml/cls.yaml", "run_dir": f"runs/{task}", "test": ["essai-cls"], **more}
+    hyperparameters = {**HYPERPARAMETERS, "task": task, "dataset": dataset, "subset": subset, "config": "recipes/fr/cas/yaml/cls.yaml", "run_dir": f"runs/{task}", "test": ["essai-cls"], **more}
     path.write_text(json.dumps({
         "model_name": f"../../models/fine_tuned/{task}/{name}", "metrics": {"accuracy": 0.5}, "hyperparameters": hyperparameters,
         "validation": {"metric": "weighted_f1", "score": 0.75}, "hardware": {"device": "cpu"}, "sources": {"model": {"name": "some/model", "revision": "abc"}, "corpus": {"corpus": "cas"}},

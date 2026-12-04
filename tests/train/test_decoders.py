@@ -187,8 +187,8 @@ def test_decoder_answers_a_task(task, run_recipe, tiny_decoder, synthetic_data):
     assert (hyperparameters["prompt"], hyperparameters["prompt_digest"]) == ("default", prompt.digest)
     assert result["prompt"] == {**prompt.described(), "chat_template": True}
     # The file of the prompt is written from the root of the repository, as the YAML file of the task: the results do not say where the repository is
-    assert result["prompt"]["file"] == hyperparameters["prompt_file"] == f"recipes/{task.recipe}/prompts/{task.config_path.name}"
-    assert hyperparameters["config"] == f"recipes/{task.recipe}/yaml/{task.config_path.name}"
+    assert result["prompt"]["file"] == hyperparameters["prompt_file"] == f"recipes/fr/{task.recipe}/prompts/{task.config_path.name}"
+    assert hyperparameters["config"] == f"recipes/fr/{task.recipe}/yaml/{task.config_path.name}"
 
     # What the model wrote for each example, as it wrote it: the same token, as many times as it may generate. The answer of a
     # sentence whose words are labelled may have as many tokens as its words need
@@ -863,7 +863,7 @@ def test_command_tests_the_decoders_that_have_something_of_their_own(tmp_path, s
     repository = tmp_path / "repository"
     for recipe in ("cas", "essai", "diamed"):
         for name in ("scripts", "yaml", "prompts"):
-            shutil.copytree(RECIPES / recipe / name, repository / "recipes" / recipe / name, ignore=shutil.ignore_patterns("__pycache__"))
+            shutil.copytree(RECIPES / recipe / name, repository / "recipes" / "fr" / recipe / name, ignore=shutil.ignore_patterns("__pycache__"))
     copy_package(repository)
     shutil.copy(REPO / "config.yaml", repository)
     os.symlink(synthetic_data, repository / "corpora")

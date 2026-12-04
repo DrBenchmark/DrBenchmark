@@ -7,7 +7,7 @@
     python -m drbenchmark.train.cli --tasks all --nb-run 4 --slurm jean-zay --submit
 
 A run is a task, a model and a seed. The script of the task is started for each run, with
-the Python that runs this command: `recipes/<recipe>/scripts/<script>`. A run whose results
+the Python that runs this command: `recipes/fr/<recipe>/scripts/<script>`. A run whose results
 exist is not computed again.
 
 `--test` names tasks whose test set the model of each run is also evaluated on, once it is
@@ -44,7 +44,7 @@ from .. import dependencies, paths
 from ..metrics import registry as scores_registry
 from ..model import methods
 from ..model.decoders import prompts
-from ..model.store import DECODER, ModelsFileError, model_of_short_name, models_to_evaluate
+from ..model.store import DECODER, ModelsFileError, in_repository, model_of_short_name, models_to_evaluate
 from ..task.registry import TASKS, command, config_of, in_other_languages, is_task, its_tasks
 from .run import ALREADY_COMPUTED, STATUS_FILE, get_run_path
 from .runs import shown_scores
@@ -437,9 +437,12 @@ def main():
     not_runs = without_a_prompt(args.tasks, args.models, args)
     if not_runs:
         tasks, models = (list(dict.fromkeys(names)) for names in zip(*not_runs))
+        # The files that are looked for: a recipe of one's own may still be where the recipes were
+        files = list(dict.fromkeys(in_repository(prompts.file_of(config_of(task))) for task in tasks))
         logging.warning(
             f'{len(not_runs)} pair(s) of a task and a model are not runs: a decoder has no prompt for {", ".join(tasks)} '
-            f'({", ".join(shown_model(model) for model in models)}). The prompts of a task are in recipes/<recipe>/prompts/.')
+            f'({", ".join(shown_model(model) for model in models)}). The prompts of a task are in a file of its recipe that has the name of its YAML file: '
+            f'{", ".join(files)}.')
 
     # The runs that are asked for, in the order they are done: (task, model, number of the run)
     runs = [(task, model, iteration) for task in args.tasks for model in args.models if (task, model) not in not_runs for iteration in range(args.nb_run)]

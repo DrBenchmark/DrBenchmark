@@ -11,7 +11,7 @@ The command trains and evaluates models on tasks. [tutorial.md](./tutorial.md) g
 
 ## Runs
 
-A run is a task, a model and a seed. For each run the command starts the script of the task, `recipes/<recipe>/scripts/<task>.py`, with the Python that runs it.
+A run is a task, a model and a seed. For each run the command starts the script of the task, `recipes/fr/<recipe>/scripts/<task>.py`, with the Python that runs it.
 
 - `--tasks`: names of tasks, or `all`. `--help` lists them, and [recipes/README.md](../recipes/README.md) describes them.
 - **A task in another language**: the benchmark is in French, and two of its corpora, E3C and MantraGSC, have the same annotations in other languages. A task of such a corpus is also a task in each of these languages, named with the code of the language after the name of the task of the benchmark: `e3c-ner_clinical@en`, `e3c-ner_temporal@it`, `mantragsc-ner_medline@de`. `--help` lists them, and [corpus.md](./corpus.md#other-languages) has the languages of each corpus. Such a task has the script, the YAML file and the prompts of the task of the benchmark, and reads the subset of its language: its runs, its models and its scores are its own, in `runs/e3c-ner_clinical@en/` and `models/fine_tuned/e3c-ner_clinical@en/`, and the results of a run say the language of the corpus that it read. `all` is the 34 tasks of the benchmark: a task in another language is asked for by its name, alone or after `all` (`--tasks all e3c-ner_clinical@en`). A decoder is asked the prompts of the task of the benchmark, which are written in French and say that the texts are French: a prompt for the language is given with `--prompt`, by its name in the file of prompts of the recipe or as a file of prompts ([decoders.md](./decoders.md)). Its subset is saved by `python -m drbenchmark.corpus.cli download E3C --languages en`, or by its first run when the network is used. A model that is trained in one language is tested in another one with `--test`, below: `--tasks e3c-ner_clinical --test e3c-ner_clinical@en e3c-ner_clinical@it`. The subsets of MantraGSC do not all have the same classes in every language: the classes are the same ones by their names, and an evaluation says the ones that are not shared.
@@ -48,19 +48,19 @@ The results of a run have:
 | `sources`          | The model and its revision; the corpus, its source, its revision and the fingerprint of its examples                   |
 | `trainer_state`    | The state of the trainer: the loss of the training and the scores of the validation set, at each epoch                 |
 
-A run first says where its values come from: `Configuration: recipes/cas/yaml/pos.yaml, then config.yaml, then the command line (--model_name Dr-BERT/DrBERT-7GB --seed 0)`. The YAML file of its task, then `config.yaml`, then the options of its command line: each one takes the place of the values before it. The paths are written from the current directory, and whole when the files are not in it.
+A run first says where its values come from: `Configuration: recipes/fr/cas/yaml/pos.yaml, then config.yaml, then the command line (--model_name Dr-BERT/DrBERT-7GB --seed 0)`. The YAML file of its task, then `config.yaml`, then the options of its command line: each one takes the place of the values before it. The paths are written from the current directory, and whole when the files are not in it.
 
 A run that starts then shows every argument that it has: its value, and where it comes from. The file or the option that gives it, or `implicit` with the reason, for a value that nothing gave to the run: its method, the device that it is computed on, what it keeps, the directories of the repository, or the hyper-parameters that a decoder has from its method. The arguments that have no value are named on the last line. A run whose results exist shows its scores instead, and the processes of a shared training show nothing.
 
 ```plain
 Parameters: every argument of the run, and where its value comes from
-    task                         cas-pos                               recipes/cas/yaml/pos.yaml
+    task                         cas-pos                               recipes/fr/cas/yaml/pos.yaml
     model                        Dr-BERT/DrBERT-7GB                    command line
     model_name                   models/pretrained/Dr-BERT/DrBERT-7GB  implicit: where the model is read
     architecture                 encoder                               models.yaml
     method                       full_finetuning                       implicit: the first method of an encoder
     seed                         0                                     command line
-    epochs                       10                                    recipes/cas/yaml/pos.yaml
+    epochs                       10                                    recipes/fr/cas/yaml/pos.yaml
     gradient_accumulation_steps  1                                     implicit: the weights are updated after each batch
     max_position_embeddings      512                                   config.yaml
     seed_draws                   order and dropout                     implicit: what the seed of the run draws while the run trains

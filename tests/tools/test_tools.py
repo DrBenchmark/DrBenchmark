@@ -662,7 +662,7 @@ def test_runs_of_a_decoder_are_averaged_when_they_have_the_same_prompt(runs):
     """A prompt is compared by what it has: its name and its file are not a difference, and another prompt is another way to evaluate."""
     decoder = {"model": "some/writer", "architecture": "decoder", "method": "zero_shot", "epochs": None, "batch_size": None, "learning_rate": None,
                "weight_decay": None, "max_position_embeddings": None, "train_ratio": None}
-    runs.write_run("first", scores=(0.5, 0.25), seed=0, prompt="default", prompt_file="recipes/morfitt/prompts/cls.yaml", prompt_digest="0123456789abcdef", **decoder)
+    runs.write_run("first", scores=(0.5, 0.25), seed=0, prompt="default", prompt_file="recipes/fr/morfitt/prompts/cls.yaml", prompt_digest="0123456789abcdef", **decoder)
     runs.write_run("second", scores=(1.0, 0.75), seed=1, prompt="default", prompt_file="/somewhere/else.yaml", prompt_digest="0123456789abcdef", **decoder)
     completed = runs.collect_and_average_scores()
     assert completed.returncode == 0, completed.stderr[-3000:]
@@ -671,7 +671,7 @@ def test_runs_of_a_decoder_are_averaged_when_they_have_the_same_prompt(runs):
         "macro_f1": [0.5, 1.0], "weighted_f1": [0.25, 0.75]}
     assert read_json(runs.reports / "overall_averaged_metrics.json") == {"some/writer [zero_shot]": {"morfitt|cls|1.0": {"macro_f1": 0.75, "weighted_f1": 0.5}}}
 
-    runs.write_run("another_prompt", scores=(1.0, 1.0), seed=0, prompt="default", prompt_file="recipes/morfitt/prompts/cls.yaml", prompt_digest="fedcba9876543210", **decoder)
+    runs.write_run("another_prompt", scores=(1.0, 1.0), seed=0, prompt="default", prompt_file="recipes/fr/morfitt/prompts/cls.yaml", prompt_digest="fedcba9876543210", **decoder)
     completed = runs.collect_and_average_scores()
     assert completed.returncode == 1
     assert ("some/writer [zero_shot] | morfitt-cls | 1.0 of the training set\n    prompt_digest (what the prompt of a decoder has: its texts, and the number of tokens that the model "
@@ -682,7 +682,7 @@ def test_runs_of_a_decoder_are_averaged_when_they_have_the_same_prompt(runs):
 def test_runs_of_a_decoder_are_gathered_by_what_they_did_with_it(runs):
     """A method, a number of examples and a prompt: each way to ask a decoder has its scores, and its column in the tables. An encoder has its name."""
     def decoder(method, **more):
-        return {"model": "some/writer", "architecture": "decoder", "method": method, "prompt": "default", "prompt_file": "recipes/morfitt/prompts/cls.yaml",
+        return {"model": "some/writer", "architecture": "decoder", "method": method, "prompt": "default", "prompt_file": "recipes/fr/morfitt/prompts/cls.yaml",
                 "prompt_digest": "0123456789abcdef", "epochs": None, "batch_size": None, "learning_rate": None, "weight_decay": None, "max_position_embeddings": None,
                 "train_ratio": None, **more}
 
@@ -954,8 +954,8 @@ def test_main_score_that_a_file_gives_to_a_task_is_collected(runs):
 
     # The YAML file of a task gives the one of this task, and a task that has two scores in the table then has one
     for recipe, file, score in (("cas", "pos.yaml", "overall_recall"), ("frenchmedmcqa", "mcqa.yaml", "exact_match"), ("cas", "cls.yaml", "macro_f1")):
-        (runs.repository / "recipes" / recipe / "yaml").mkdir(parents=True, exist_ok=True)
-        (runs.repository / "recipes" / recipe / "yaml" / file).write_text(f"main_metric: {score}\n")
+        (runs.repository / "recipes" / "fr" / recipe / "yaml").mkdir(parents=True, exist_ok=True)
+        (runs.repository / "recipes" / "fr" / recipe / "yaml" / file).write_text(f"main_metric: {score}\n")
     completed = runs.collect_and_average_scores()
     assert completed.returncode == 0, completed.stderr[-3000:]
     assert ("Main scores that the files give: accuracy for cas-cls, overall_recall for cas-pos, exact_match for frenchmedmcqa-mcqa, accuracy for morfitt-cls.\n"
@@ -979,10 +979,10 @@ def test_main_score_that_a_file_gives_to_a_task_is_collected(runs):
                                                  "essai-cls (`main_metric`, in the YAML file of the task or in config.yaml).")
     (runs.repository / "runs" / "essai-cls" / "of_the_first_scripts.json").unlink()
     # A score that the YAML file of a task gives and that the task does not have
-    (runs.repository / "recipes" / "cas" / "yaml" / "pos.yaml").write_text("main_metric: weighted_f1\n")
+    (runs.repository / "recipes" / "fr" / "cas" / "yaml" / "pos.yaml").write_text("main_metric: weighted_f1\n")
     completed = runs.collect_and_average_scores()
     assert completed.returncode == 1 and "Traceback" not in completed.stderr
-    assert completed.stderr.splitlines()[-1] == (f"`main_metric`: 'weighted_f1' is not a score of cas-pos, in {runs.repository / 'recipes' / 'cas' / 'yaml' / 'pos.yaml'}. "
+    assert completed.stderr.splitlines()[-1] == (f"`main_metric`: 'weighted_f1' is not a score of cas-pos, in {runs.repository / 'recipes' / 'fr' / 'cas' / 'yaml' / 'pos.yaml'}. "
                                                  "The main score of this task is one of the scores of its test set: overall_f1, overall_accuracy, overall_precision, overall_recall.")
 
 

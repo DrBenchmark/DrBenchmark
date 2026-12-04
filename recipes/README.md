@@ -1,6 +1,6 @@
 # Overview
 
-Each sub-directory contains the recipe of one dataset of DrBenchmark:
+The recipes of DrBenchmark are in [fr/](./fr/), the directory of the language of the benchmark, which is in French. Each of its sub-directories contains the recipe of one dataset:
 
 - `README.md`: description of the dataset and of its tasks
 - `scripts/`: fine-tuning and evaluation scripts, with one launcher (`run*.sh`) per task. A script only states what is specific to its task: the code shared by the recipes is in the package [drbenchmark](../drbenchmark/), which each script finds from its own location
@@ -14,46 +14,46 @@ A recipe has nothing else. What the runs read and write is at the root of the re
 - `models/fine_tuned/<task>/`: best model of each run, in a directory that has the name of the run
 - `models/pretrained/<organisation>/<model>/`: copies of the models that are fine-tuned, for a machine without network access
 
-[template/](./template/) is not a recipe of the benchmark: it is the recipe that a new task is made from, with the guide [docs/adding_a_task.md](../docs/adding_a_task.md).
+[fr/template/](./fr/template/) is not a recipe of the benchmark: it is the recipe that a new task is made from, next to the other ones, with the guide [docs/adding_a_task.md](../docs/adding_a_task.md).
 
 ## Datasets
 
-| Dataset                           | Task                                                          | Task name               | Launcher (from `scripts/`)         |
-|:----------------------------------|:--------------------------------------------------------------|:------------------------|:-----------------------------------|
-| [CAS](./cas/)                     | Task 1 - Part-Of-Speech Tagging (POS)                         | `cas-pos`               | `./run_pos.sh <model>`             |
-|                                   | Task 2 - Multi-class Classification (CLS)                     | `cas-cls`               | `./run_cls.sh <model>`             |
-|                                   | Task 3 - Named Entity Recognition (NER), negation             | `cas-ner_neg`           | `./run_ner_neg.sh <model>`         |
-|                                   | Task 4 - Named Entity Recognition (NER), speculation          | `cas-ner_spec`          | `./run_ner_spec.sh <model>`        |
-| [ESSAI](./essai/)                 | Task 1 - Part-Of-Speech Tagging (POS)                         | `essai-pos`             | `./run_pos.sh <model>`             |
-|                                   | Task 2 - Multi-class Classification (CLS)                     | `essai-cls`             | `./run_cls.sh <model>`             |
-|                                   | Task 3 - Named Entity Recognition (NER), negation             | `essai-ner_neg`         | `./run_ner_neg.sh <model>`         |
-|                                   | Task 4 - Named Entity Recognition (NER), speculation          | `essai-ner_spec`        | `./run_ner_spec.sh <model>`        |
-| [QUAERO](./quaero/)               | Named Entity Recognition (NER), EMEA                          | `quaero-ner_emea`       | `./run_ner.sh <model> emea`        |
-|                                   | Named Entity Recognition (NER), MEDLINE                       | `quaero-ner_medline`    | `./run_ner.sh <model> medline`     |
-| [E3C](./e3c/)                     | Task 1 - Named Entity Recognition (NER), clinical entities    | `e3c-ner_clinical`      | `./run_ner.sh <model> French_clinical` |
-|                                   | Task 2 - Named Entity Recognition (NER), temporal information | `e3c-ner_temporal`      | `./run_ner.sh <model> French_temporal` |
-| [MorFITT](./morfitt/)             | Multi-label Classification (CLS)                              | `morfitt-cls`           | `./run_cls.sh <model>`             |
-| [FrenchMedMCQA](./frenchmedmcqa/) | Task 1 - Multiple-Choice Question Answering (MCQA)            | `frenchmedmcqa-mcqa`    | `./run_mcqa.sh <model>`            |
-|                                   | Task 2 - Multi-class Classification (CLS)                     | `frenchmedmcqa-cls`     | `./run_cls.sh <model>`             |
-| [MantraGSC](./mantragsc/)         | Named Entity Recognition (NER), EMEA                          | `mantragsc-ner_emea`    | `./run_ner.sh <model> fr_emea`     |
-|                                   | Named Entity Recognition (NER), MEDLINE                       | `mantragsc-ner_medline` | `./run_ner.sh <model> fr_medline`  |
-|                                   | Named Entity Recognition (NER), Patents                       | `mantragsc-ner_patents` | `./run_ner.sh <model> fr_patents`  |
-| [CLISTER](./clister/)             | Semantic Textual Similarity (STS)                             | `clister-regr`          | `./run_regr.sh <model>`            |
-| [DEFT 2019](./deft2019/)          | Named Entity Recognition (NER)                                | `deft2019-ner`          | `./run_ner.sh <model>`             |
-| [DEFT 2020](./deft2020/)          | Task 1 - Semantic Textual Similarity (STS)                    | `deft2020-regr`         | `./run_regr.sh <model>`            |
-|                                   | Task 2 - Multi-class Classification (CLS)                     | `deft2020-cls`          | `./run_cls.sh <model>`             |
-| [DEFT 2021](./deft2021/)          | Task 1 - Named Entity Recognition (NER)                       | `deft2021-ner`          | `./run_ner.sh <model>`             |
-|                                   | Task 2 - Multi-label Classification (CLS)                     | `deft2021-cls`          | `./run_cls.sh <model>`             |
-| [DiaMED](./diamed/)               | Multi-class Classification (CLS)                              | `diamed-cls`            | `./run_cls.sh <model>`             |
-| [PxCorpus](./pxcorpus/)           | Task 1 - Named Entity Recognition (NER)                       | `pxcorpus-ner`          | `./run_ner.sh <model>`             |
-|                                   | Task 2 - Multi-class Classification (CLS)                     | `pxcorpus-cls`          | `./run_cls.sh <model>`             |
-| [MediQAl](./mediqal/)             | Task 1 - Multiple-Choice Question Answering (MCQA), one right answer | `mediqal-mcqa_mcqu` | `./run_mcqu.sh <model>`            |
-|                                   | Task 2 - Multiple-Choice Question Answering (MCQA), several right answers | `mediqal-mcqa_mcqm` | `./run_mcqm.sh <model>`       |
-| [MedExpQA](./medexpqa/)           | Multiple-Choice Question Answering (MCQA)                     | `medexpqa-mcqa`         | `./run_mcqa.sh <model>`            |
-| [PARHAF](./parhaf/)               | Multi-class Classification (CLS)                              | `parhaf-cls`            | `./run_cls.sh <model>`             |
-| [FRACCO](./fracco/)               | Named Entity Recognition (NER), oncology                      | `fracco-ner`            | `./run_ner.sh <model>`             |
-| [FRASIMED](./frasimed/)           | Named Entity Recognition (NER), diseases                      | `frasimed-ner`          | `./run_ner.sh <model>`             |
-| [FrBMedQA](./frbmedqa/)           | Multiple-Choice Question Answering (MCQA), missing entity     | `frbmedqa-mcqa`         | `./run_mcqa.sh <model>`            |
+| Dataset                              | Task                                                          | Task name               | Launcher (from `scripts/`)         |
+|:-------------------------------------|:--------------------------------------------------------------|:------------------------|:-----------------------------------|
+| [CAS](./fr/cas/)                     | Task 1 - Part-Of-Speech Tagging (POS)                         | `cas-pos`               | `./run_pos.sh <model>`             |
+|                                      | Task 2 - Multi-class Classification (CLS)                     | `cas-cls`               | `./run_cls.sh <model>`             |
+|                                      | Task 3 - Named Entity Recognition (NER), negation             | `cas-ner_neg`           | `./run_ner_neg.sh <model>`         |
+|                                      | Task 4 - Named Entity Recognition (NER), speculation          | `cas-ner_spec`          | `./run_ner_spec.sh <model>`        |
+| [ESSAI](./fr/essai/)                 | Task 1 - Part-Of-Speech Tagging (POS)                         | `essai-pos`             | `./run_pos.sh <model>`             |
+|                                      | Task 2 - Multi-class Classification (CLS)                     | `essai-cls`             | `./run_cls.sh <model>`             |
+|                                      | Task 3 - Named Entity Recognition (NER), negation             | `essai-ner_neg`         | `./run_ner_neg.sh <model>`         |
+|                                      | Task 4 - Named Entity Recognition (NER), speculation          | `essai-ner_spec`        | `./run_ner_spec.sh <model>`        |
+| [QUAERO](./fr/quaero/)               | Named Entity Recognition (NER), EMEA                          | `quaero-ner_emea`       | `./run_ner.sh <model> emea`        |
+|                                      | Named Entity Recognition (NER), MEDLINE                       | `quaero-ner_medline`    | `./run_ner.sh <model> medline`     |
+| [E3C](./fr/e3c/)                     | Task 1 - Named Entity Recognition (NER), clinical entities    | `e3c-ner_clinical`      | `./run_ner.sh <model> French_clinical` |
+|                                      | Task 2 - Named Entity Recognition (NER), temporal information | `e3c-ner_temporal`      | `./run_ner.sh <model> French_temporal` |
+| [MorFITT](./fr/morfitt/)             | Multi-label Classification (CLS)                              | `morfitt-cls`           | `./run_cls.sh <model>`             |
+| [FrenchMedMCQA](./fr/frenchmedmcqa/) | Task 1 - Multiple-Choice Question Answering (MCQA)            | `frenchmedmcqa-mcqa`    | `./run_mcqa.sh <model>`            |
+|                                      | Task 2 - Multi-class Classification (CLS)                     | `frenchmedmcqa-cls`     | `./run_cls.sh <model>`             |
+| [MantraGSC](./fr/mantragsc/)         | Named Entity Recognition (NER), EMEA                          | `mantragsc-ner_emea`    | `./run_ner.sh <model> fr_emea`     |
+|                                      | Named Entity Recognition (NER), MEDLINE                       | `mantragsc-ner_medline` | `./run_ner.sh <model> fr_medline`  |
+|                                      | Named Entity Recognition (NER), Patents                       | `mantragsc-ner_patents` | `./run_ner.sh <model> fr_patents`  |
+| [CLISTER](./fr/clister/)             | Semantic Textual Similarity (STS)                             | `clister-regr`          | `./run_regr.sh <model>`            |
+| [DEFT 2019](./fr/deft2019/)          | Named Entity Recognition (NER)                                | `deft2019-ner`          | `./run_ner.sh <model>`             |
+| [DEFT 2020](./fr/deft2020/)          | Task 1 - Semantic Textual Similarity (STS)                    | `deft2020-regr`         | `./run_regr.sh <model>`            |
+|                                      | Task 2 - Multi-class Classification (CLS)                     | `deft2020-cls`          | `./run_cls.sh <model>`             |
+| [DEFT 2021](./fr/deft2021/)          | Task 1 - Named Entity Recognition (NER)                       | `deft2021-ner`          | `./run_ner.sh <model>`             |
+|                                      | Task 2 - Multi-label Classification (CLS)                     | `deft2021-cls`          | `./run_cls.sh <model>`             |
+| [DiaMED](./fr/diamed/)               | Multi-class Classification (CLS)                              | `diamed-cls`            | `./run_cls.sh <model>`             |
+| [PxCorpus](./fr/pxcorpus/)           | Task 1 - Named Entity Recognition (NER)                       | `pxcorpus-ner`          | `./run_ner.sh <model>`             |
+|                                      | Task 2 - Multi-class Classification (CLS)                     | `pxcorpus-cls`          | `./run_cls.sh <model>`             |
+| [MediQAl](./fr/mediqal/)             | Task 1 - Multiple-Choice Question Answering (MCQA), one right answer | `mediqal-mcqa_mcqu` | `./run_mcqu.sh <model>`            |
+|                                      | Task 2 - Multiple-Choice Question Answering (MCQA), several right answers | `mediqal-mcqa_mcqm` | `./run_mcqm.sh <model>`       |
+| [MedExpQA](./fr/medexpqa/)           | Multiple-Choice Question Answering (MCQA)                     | `medexpqa-mcqa`         | `./run_mcqa.sh <model>`            |
+| [PARHAF](./fr/parhaf/)               | Multi-class Classification (CLS)                              | `parhaf-cls`            | `./run_cls.sh <model>`             |
+| [FRACCO](./fr/fracco/)               | Named Entity Recognition (NER), oncology                      | `fracco-ner`            | `./run_ner.sh <model>`             |
+| [FRASIMED](./fr/frasimed/)           | Named Entity Recognition (NER), diseases                      | `frasimed-ner`          | `./run_ner.sh <model>`             |
+| [FrBMedQA](./fr/frbmedqa/)           | Multiple-Choice Question Answering (MCQA), missing entity     | `frbmedqa-mcqa`         | `./run_mcqa.sh <model>`            |
 
 The tasks 2, 3 and 4 of CAS and ESSAI, and DEFT 2019, are not part of the 20 tasks evaluated in the [DrBenchmark paper](https://hal.science/hal-04470938). Neither are the tasks of the corpora that were added since: MediQAl, MedExpQA, PARHAF, FRACCO, FRASIMED and FrBMedQA.
 
@@ -70,16 +70,16 @@ The command gives each run its seed (0, then 1...) and the options of the recipe
 Or directly, with the Python script of the task and its YAML file: this is what the command starts for the task, without bash.
 
 ```bash
-python recipes/cas/scripts/pos.py --config recipes/cas/yaml/pos.yaml --model_name "Dr-BERT/DrBERT-7GB"
+python recipes/fr/cas/scripts/pos.py --config recipes/fr/cas/yaml/pos.yaml --model_name "Dr-BERT/DrBERT-7GB"
 ```
 
 The launcher of the task, in the `scripts/` directory of its recipe, is a shortcut for a shell: it starts the same script with the same YAML file. The scripts and the launchers find their files from their own location: they can be run from any directory.
 
 ```bash
-bash recipes/cas/scripts/run_pos.sh "Dr-BERT/DrBERT-7GB"
+bash recipes/fr/cas/scripts/run_pos.sh "Dr-BERT/DrBERT-7GB"
 ```
 
-The other arguments override the values of the YAML file: they follow the model for a launcher (and the subset, for the launchers that take one), e.g. `bash recipes/cas/scripts/run_pos.sh "Dr-BERT/DrBERT-7GB" --seed 42 --epochs 5`. `--run_dir`, `--output_dir` and `--data_dir` give other directories than the ones of the repository for the results, the kept model and the corpora. A relative path given on the command line, such as the one of a local model, is relative to the current directory: a script stays in the directory it is started from.
+The other arguments override the values of the YAML file: they follow the model for a launcher (and the subset, for the launchers that take one), e.g. `bash recipes/fr/cas/scripts/run_pos.sh "Dr-BERT/DrBERT-7GB" --seed 42 --epochs 5`. `--run_dir`, `--output_dir` and `--data_dir` give other directories than the ones of the repository for the results, the kept model and the corpora. A relative path given on the command line, such as the one of a local model, is relative to the current directory: a script stays in the directory it is started from.
 
 Each run writes its metrics, its hyper-parameters, its predictions on the test set and the versions that computed it (Python, the libraries and the commit of the repository) in `runs/<task>/DrBenchmark-<task>-<hash>.json`, and saves its best model in `models/fine_tuned/<task>/DrBenchmark-<task>-<hash>/`. The hash is the one of what the run computes: its task, its model, its seed and its hyper-parameters. Neither where its files are nor the offline mode are part of it: a run has the same name on every machine, with or without the network. With `--seed`, a run whose results exist is not computed again; without it, a seed that was not used yet is drawn.
 
@@ -106,11 +106,11 @@ A script reads the arguments of its run first, with `arguments.stop_if_already_c
 
 ## Adding a task
 
-[docs/adding_a_task.md](../docs/adding_a_task.md) is a guide in seven steps, from the choice of the kind of the task to the tables of the benchmark. It starts from the recipe [template/](./template/), which has the script, the YAML file, the launcher and the README of a classification task, to copy and to fill in.
+[docs/adding_a_task.md](../docs/adding_a_task.md) is a guide in seven steps, from the choice of the kind of the task to the tables of the benchmark. It starts from the recipe [fr/template/](./fr/template/), which has the script, the YAML file, the launcher and the README of a classification task, to copy and to fill in.
 
 ## Data
 
-Except for DEFT 2019, whose access is restricted and which is prepared from its files (see [its README](./deft2019/)), the datasets are hosted on the [HuggingFace Hub](https://huggingface.co/DrBenchmark). Whether they are downloaded depends on the value of `offline` in `config.yaml` (see the [main README](../README.md)):
+Except for DEFT 2019, whose access is restricted and which is prepared from its files (see [its README](./fr/deft2019/)), the datasets are hosted on the [HuggingFace Hub](https://huggingface.co/DrBenchmark). Whether they are downloaded depends on the value of `offline` in `config.yaml` (see the [main README](../README.md)):
 
 - `offline: False`: a corpus that is not saved yet is downloaded from the HuggingFace Hub and saved in `corpora/`, and a model that has no copy is read from the Hub.
 - `offline: True`, which is the default value of the repository: nothing is downloaded. The corpora and the models have to be saved beforehand, in `corpora/` and `models/pretrained/`, with `python -m drbenchmark.corpus.cli download` and `python -m drbenchmark.model.cli download`.

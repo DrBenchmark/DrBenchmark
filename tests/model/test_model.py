@@ -2500,7 +2500,7 @@ def test_help_of_download_says_which_commit_is_saved():
 def test_run_reads_the_copy_of_its_model_and_writes_its_revision(tiny_bert, synthetic_data, tmp_path):
     """A model that is given by its short name is trained from its copy, without the network: the results say which model and which corpus they are of."""
     repository = tmp_path / "repository"
-    recipe = repository / "recipes" / "cas"
+    recipe = repository / "recipes" / "fr" / "cas"
     recipe.mkdir(parents=True)
     copy_package(repository)
     shutil.copy(REPO / "config.yaml", repository)

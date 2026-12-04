@@ -55,7 +55,7 @@ def test_what_cannot_be_trained_is_said():
     with pytest.raises(ValueError, match="`zero_shot` is not a method of a/model, which is an encoder: the methods of an encoder are full_finetuning."):
         train("cas-pos", "a/model", method="zero_shot")
     # A decoder is asked a prompt of its task: a prompt that the task does not have is refused before the run is started
-    with pytest.raises(ValueError, match="^`another` is neither a prompt of .*recipes/cas/prompts/cls.yaml, which has `default`, nor a file of prompts.$"):
+    with pytest.raises(ValueError, match="^`another` is neither a prompt of .*recipes/fr/cas/prompts/cls.yaml, which has `default`, nor a file of prompts.$"):
         train("cas-cls", "a/model", architecture="decoder", prompt="another")
     with pytest.raises(ValueError, match="^`--prompt default`: a prompt is what a decoder is asked, and a/model is an encoder.$"):
         train("cas-cls", "a/model", prompt="default")
@@ -106,7 +106,7 @@ def test_texts_are_given_to_the_model_that_is_loaded(monkeypatch):
 def repository(tmp_path, monkeypatch, synthetic_data):
     """A copy of the repository with the recipe of CAS and the synthetic corpora: the package that is imported reads and writes there."""
     root = tmp_path / "repository"
-    recipe = root / "recipes" / "cas"
+    recipe = root / "recipes" / "fr" / "cas"
     recipe.mkdir(parents=True)
     copy_package(root)
     shutil.copy(REPO / "config.yaml", root)

@@ -2,7 +2,7 @@
 
 This tutorial goes through the benchmark with one task and one model, from the installation to a model that labels a sentence of yours:
 
-1. [train a model on a task](#1-train-a-model-on-a-task): [DrBERT](https://huggingface.co/Dr-BERT/DrBERT-7GB) learns to recognise the entities of the MEDLINE titles of [QUAERO](../recipes/quaero/), which is the task `quaero-ner_medline`;
+1. [train a model on a task](#1-train-a-model-on-a-task): [DrBERT](https://huggingface.co/Dr-BERT/DrBERT-7GB) learns to recognise the entities of the MEDLINE titles of [QUAERO](../recipes/fr/quaero/), which is the task `quaero-ner_medline`;
 2. [do a second run](#2-do-a-second-run), as a score of the benchmark is the average of several runs;
 3. [collect the scores](#3-collect-the-scores) of the runs;
 4. [test the model on a sentence](#4-test-the-model-on-a-sentence) that is typed;
@@ -32,12 +32,12 @@ python -m drbenchmark.train.cli --tasks quaero-ner_medline --models Dr-BERT/DrBE
 - `--tasks`: the task, one of the 34 names that [recipes/README.md](../recipes/README.md) describes. `python -m drbenchmark.train.cli --help` lists them, with the same tasks in the other languages of two corpora (`e3c-ner_clinical@en`). Several names can be given, or `all` for the 34 tasks.
 - `--models`: the model to fine-tune, by its name on the HuggingFace Hub, by its short name of `models.yaml` (`DrBERT-FS`) or by the path of its directory. Without `--models`, the models are the ones of `models.yaml`.
 - `--offline false`: the network is used. The corpus is downloaded from the HuggingFace Hub and saved in `corpora/quaero/medline/`, where the next runs read it, and the model is read from the Hub. Without it nothing is downloaded: the corpus and the model have to be saved first. This is the default mode of the repository, for a machine without network access (see [Running the benchmark](../README.md#running-the-benchmark)).
-- `--epochs 5`: 5 epochs instead of the 15 of the task, to make the tutorial short. The hyper-parameters of a task are in its YAML file, [recipes/quaero/yaml/ner.yaml](../recipes/quaero/yaml/ner.yaml): a run of the benchmark is given none on its command line.
+- `--epochs 5`: 5 epochs instead of the 15 of the task, to make the tutorial short. The hyper-parameters of a task are in its YAML file, [recipes/fr/quaero/yaml/ner.yaml](../recipes/fr/quaero/yaml/ner.yaml): a run of the benchmark is given none on its command line.
 
 ```plain
 2026-11-26 18:46:19 INFO::Run 1 of 1: quaero-ner_medline, Dr-BERT/DrBERT-7GB, seed 0
 ...
-Configuration: recipes/quaero/yaml/ner.yaml, then config.yaml, then the command line (--model_name Dr-BERT/DrBERT-7GB --seed 0 --epochs 5 --subset medline --offline false)
+Configuration: recipes/fr/quaero/yaml/ner.yaml, then config.yaml, then the command line (--model_name Dr-BERT/DrBERT-7GB --seed 0 --epochs 5 --subset medline --offline false)
 ...
 Training: 833 examples, 5 epochs, 265 steps
 
@@ -191,7 +191,7 @@ Model: Dr-BERT/DrBERT-7GB fine-tuned on quaero-ner_medline, seed 0 (validation o
 Une [femme de 44 ans]/LIVB était hospitalisée/PROC pour une [toux sèche]/DISO .
 ```
 
-An entity is followed by its class, and its words are between brackets when it has several: a living being (`LIVB`), a procedure (`PROC`) and a disorder (`DISO`), three of the ten classes of QUAERO, which [its README](../recipes/quaero/README.md) lists. The other words are in no entity.
+An entity is followed by its class, and its words are between brackets when it has several: a living being (`LIVB`), a procedure (`PROC`) and a disorder (`DISO`), three of the ten classes of QUAERO, which [its README](../recipes/fr/quaero/README.md) lists. The other words are in no entity.
 
 - Without a sentence, the command asks for sentences, until an empty line.
 - `--input sentences.txt` labels the sentences of a file, and `--evaluate corpus.conll` scores the model on an annotated corpus of yours: [predict.md](./predict.md#files) has the forms of these files.
