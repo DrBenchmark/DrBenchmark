@@ -14,4 +14,5 @@ from ..sources import Hub
 
 class CLISTER(Corpus):
     source = Hub("DrBenchmark/CLISTER")
+    homepage = "https://aclanthology.org/2022.jeptalnrecital-taln.28.pdf"
     subsets = ("source",)

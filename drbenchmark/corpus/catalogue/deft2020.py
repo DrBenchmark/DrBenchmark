@@ -16,4 +16,5 @@ from ..sources import Hub
 
 class DEFT2020(Corpus):
     source = Hub("DrBenchmark/DEFT2020")
+    homepage = "https://aclanthology.org/2020.jeptalnrecital-deft.1.pdf"
     subsets = ("task_1", "task_2")

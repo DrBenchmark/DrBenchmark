@@ -4,6 +4,7 @@ A corpus is a dataset with the splits of a task, `train` and `test`, and `valida
 
 ```bash
 python -m drbenchmark.corpus.cli list                    # the corpora, their subsets, their language and whether they are saved
+python -m drbenchmark.corpus.cli catalogue               # what each corpus is, its languages, how it is obtained and where it comes from
 python -m drbenchmark.corpus.cli download                # save the corpora of the benchmark that are downloaded
 python -m drbenchmark.corpus.cli download QUAERO CAS     # or some of them
 python -m drbenchmark.corpus.cli download E3C --languages en it   # the English and Italian subsets of a corpus that has other languages
@@ -78,6 +79,8 @@ class FRACCO(Corpus):
 | `language`                   | The language of its subsets, by its ISO 639 code. Without it, the corpus is in French, as the benchmark                                     |
 | `others`                     | The same subsets in the [other languages](#other-languages) that it has, by language: the tasks in these languages follow from it           |
 | `licence`                    | Its licence, for a corpus that is read from files: the Hub gives the one of a corpus that is read there                                     |
+| `access`                     | How it is obtained, when it is not downloaded as it is: `CONDITIONS` for a dataset of the Hub whose conditions are to accept first          |
+| `homepage`                   | The page where its authors describe it, or distribute it                                                                                    |
 | `convert(directory, subset)` | What makes the splits of a subset of the files of a directory, for a corpus that is read from files: the files as they are distributed      |
 
 | Source                               | Where the corpus is                                                                                                              |
@@ -85,12 +88,31 @@ class FRACCO(Corpus):
 | `Hub("DrBenchmark/CAS")`             | A dataset of the HuggingFace Hub that has the splits and the columns that the runs read: the library `datasets` loads it          |
 | `Zenodo(record, files)`              | Files of a record of Zenodo, by their names. A record is one version of what is deposited, and does not change                    |
 | `HubFiles(repository, commit, files)` | Files of a repository of the HuggingFace Hub, by their paths, at one of its commits: the class makes the corpus of them           |
+| `GitHub(repository, commit, files)`  | Files of a repository of GitHub, by their paths, at one of its commits. A file that is stored with Git LFS is not read there      |
 
 - `files` gives the SHA-256 of each file, `{name: SHA-256}`, or the files of each subset of a corpus whose subsets have their own, `{subset: {name: SHA-256}}`.
 - The name of a corpus is the one of its class, and the one of its module whatever its case: `FRACCO` in `fracco.py`. A class may give another one, `name`.
 - The docstring of the module describes the corpus: what it is, where it is read, and what its class does of its files. Its first line is the name of the corpus as its authors write it, a colon and what the corpus is, in a sentence: `FRACCO: clinical cases of oncology in French, annotated by hand with the entities of the ICD-O classification.`
 - **The module of a corpus loads no library when it is imported.** Every command reads the catalogue, and starts with any Python to say the library that it lacks: the libraries are imported where they are used, in `convert`.
 - A module whose name begins with an underscore is not the one of a corpus: what several corpora share.
+
+```bash
+python -m drbenchmark.corpus.cli catalogue                          # one line for each corpus
+python -m drbenchmark.corpus.cli catalogue --languages es it        # the corpora that have a subset in Spanish or in Italian
+python -m drbenchmark.corpus.cli catalogue --access request         # the ones whose files are asked for
+python -m drbenchmark.corpus.cli catalogue FRACCO E3C               # these corpora, whole
+python -m drbenchmark.corpus.cli list --languages en                # the English subsets, saved or not
+```
+
+`catalogue` shows what the classes say, whether the corpora are saved or not, and asks nothing to the network: the languages of a corpus, how it is obtained, its licence, where it comes from and what it is. A corpus that is named is described whole: its page, its subsets by language, the address and the SHA-256 of each of its files, and what is saved of it. `--languages` and `--access` choose the corpora, and the rows of `list`: with languages, `list` shows the subsets of these languages, saved or not.
+
+| Access       | How the corpus is obtained                                                                                                                         |
+|:-------------|:---------------------------------------------------------------------------------------------------------------------------------------------------|
+| `open`       | It is downloaded as it is                                                                                                                          |
+| `conditions` | It is on the HuggingFace Hub with conditions: they are accepted on its page, with an account, and the corpus is downloaded with a token of this account |
+| `request`    | Its files are asked for to its authors: the corpus has no source, and is prepared from them with `prepare <corpus> --from <directory>`           |
+
+**The token of an account.** The files of a corpus whose class says `CONDITIONS` are asked for with the token that the library `huggingface_hub` sends with its own requests: the one of the variable `HF_TOKEN`, or the one that was saved when the account was logged in, unless `HF_HUB_DISABLE_IMPLICIT_TOKEN` says to send none, or the library is set for another address than the Hub (`HF_ENDPOINT`). The token is given to `https://huggingface.co` alone: neither to the host that the Hub redirects to for a large file, nor to an address that has the name of the Hub somewhere. When the Hub refuses a file of such a corpus, the command says that its conditions are to accept on its page. The files of the other corpora are asked for without a token, as any address of the web, and a dataset that the library `datasets` loads itself (`Hub`) is asked for by this library, with its own rules.
 
 ## Other languages
 

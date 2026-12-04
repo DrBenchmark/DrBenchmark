@@ -38,6 +38,7 @@ class FRASIMED(Corpus):
     # The subset that is read: the archive has the two subsets of the corpus
     source = Zenodo(8355629, {"distemist": {"FRASIMED.zip": "9b801c8e1d97c6ed1835e0d4869ed64d74f8a0030bedeeda4be875334cf7e067"}})
     licence = "cc-by-4.0"
+    homepage = "https://zenodo.org/records/8355629"
 
     def convert(self, directory, subset=None):
         """A subset of the corpus, from the directory that its archive is unpacked in: its three splits, in sentences."""

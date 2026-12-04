@@ -38,6 +38,7 @@ LABELS = ("morphologie", "topographie", "differenciation")
 class FRACCO(Corpus):
     source = Zenodo(17284817, {"FRACCO.zip": "bdd1c949eaa7b2c90a1d9ffe39f0ef2537ef711b9dbc926485c3c84954d772a2"})
     licence = "cc-by-4.0"
+    homepage = "https://zenodo.org/records/17284817"
 
     def convert(self, directory, subset=None):
         """The corpus, from the directory that its archive is unpacked in: its three splits, in sentences. It has no subset."""

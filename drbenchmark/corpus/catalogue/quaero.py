@@ -16,4 +16,5 @@ from ..sources import Hub
 
 class QUAERO(Corpus):
     source = Hub("DrBenchmark/QUAERO")
+    homepage = "https://web.archive.org/web/20240624042319/https://quaerofrenchmed.limsi.fr/"
     subsets = ("emea", "medline")

@@ -40,6 +40,7 @@ class MediQAl(Corpus):
         },
     })
     licence = "cc-by-4.0"
+    homepage = "https://huggingface.co/datasets/ANR-MALADES/MediQAl"
 
     def convert(self, directory, subset=None):
         """A subset of the corpus, from the directory of its files: its three splits."""

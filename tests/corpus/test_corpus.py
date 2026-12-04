@@ -12,6 +12,7 @@ import stat
 import sys
 import tarfile
 import threading
+import types
 import zipfile
 
 import pytest
@@ -20,7 +21,7 @@ from datasets import ClassLabel, Dataset, DatasetDict, Features, Value
 import synthetic
 from helpers import ALL_TASKS, REPO, close, copy_package, python_m, read_json, use_repository
 
-from drbenchmark.corpus import cli, formats, registry, sources, store
+from drbenchmark.corpus import base, cli, formats, registry, sources, store
 from drbenchmark.task import registry as tasks
 
 SPLITS = ("train", "validation", "test")
@@ -842,6 +843,187 @@ def test_files_of_a_subset_are_downloaded_under_their_names(tmp_path):
     assert source.describe() == ({"type": "web", "converter": "deft2019", "files": {}}, None)
 
 
+@pytest.fixture
+def hosts(monkeypatch):
+    """Two hosts of the web, on this machine: the HuggingFace Hub, and another one that it redirects to. What each of them was asked, and the token that it was given: [(host, path, token)]."""
+    import http.server
+
+    asked = []
+
+    class Host(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            asked.append((self.server.name, self.path, self.headers.get("Authorization")))
+            if self.path.startswith("/to/"):
+                # A redirection: to another address of the host, or to the other host
+                elsewhere = self.path[len("/to/"):]
+                self.send_response(302)
+                self.send_header("Location", elsewhere if elsewhere.startswith("/") else f"http://{self.server.other}/{elsewhere}")
+                self.end_headers()
+            elif self.path.startswith("/port/"):
+                # A redirection to the other host, under the name of this one: another port of the same name
+                self.send_response(302)
+                self.send_header("Location", f"http://127.0.0.1:{self.server.other.rpartition(':')[2]}/{self.path[len('/port/'):]}")
+                self.end_headers()
+            elif self.path.startswith("/refused/"):
+                self.send_error(int(self.path.rpartition("/")[2]))
+            else:
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(f"{self.server.name}{self.path}".encode())
+
+        def log_message(self, *arguments):
+            pass
+
+    servers = {name: http.server.ThreadingHTTPServer(("127.0.0.1", 0), Host) for name in ("hub", "storage")}
+    # The Hub is this machine by its address, and the other host this machine by its name: two hosts for what follows a redirection
+    addresses = {"hub": f"127.0.0.1:{servers['hub'].server_port}", "storage": f"localhost:{servers['storage'].server_port}"}
+    for name, server in servers.items():
+        server.name, server.other = name, addresses["storage" if name == "hub" else "hub"]
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setattr(sources, "HUB_ADDRESS", f"http://{addresses['hub']}")
+    monkeypatch.setattr(sources, "hub_token", lambda: "Bearer token-of-the-account")
+    for variable in ("http_proxy", "HTTP_PROXY", "all_proxy", "ALL_PROXY"):
+        monkeypatch.delenv(variable, raising=False)
+    # `same_name` is the other host under the name of the Hub: its port alone tells it from the Hub
+    yield types.SimpleNamespace(asked=asked, hub=f"http://{addresses['hub']}", storage=f"http://{addresses['storage']}",
+                                same_name=f"http://127.0.0.1:{servers['storage'].server_port}")
+    for server in servers.values():
+        server.shutdown()
+        server.server_close()
+
+
+def test_token_of_the_account_is_given_to_the_hub_alone(hosts, tmp_path, monkeypatch):
+    """A dataset of the Hub that has conditions is given to the account which accepted them: its token goes to the Hub, and to no other address."""
+    target = str(tmp_path / "downloaded")
+    token = "Bearer token-of-the-account"
+
+    def asked_for(address, **options):
+        """What a download gets, and what each host was asked for it."""
+        hosts.asked.clear()
+        assert sources.download(address, target, **options) == target
+        return open(target).read(), list(hosts.asked)
+
+    assert asked_for(f"{hosts.hub}/file.json", token=True) == ("hub/file.json", [("hub", "/file.json", token)])
+    # The Hub redirects to the host that stores a large file: the token does not follow
+    assert asked_for(f"{hosts.hub}/to/stored.parquet", token=True) == ("storage/stored.parquet", [("hub", "/to/stored.parquet", token), ("storage", "/stored.parquet", None)])
+    # It redirects to another of its addresses, which is asked with the token too, and from there to the other host
+    assert asked_for(f"{hosts.hub}/to//to/final.zip", token=True) == (
+        "storage/final.zip", [("hub", "/to//to/final.zip", token), ("hub", "/to/final.zip", token), ("storage", "/final.zip", None)])
+
+    # Another port of the name of the Hub is not the Hub: asked first, or after a redirection of the Hub
+    assert asked_for(f"{hosts.same_name}/file.json", token=True) == ("storage/file.json", [("storage", "/file.json", None)])
+    assert asked_for(f"{hosts.hub}/port/file.json", token=True) == ("storage/file.json", [("hub", "/port/file.json", token), ("storage", "/file.json", None)])
+    # Neither is an address that has the name of the Hub in its path
+    looks_like = f"/{hosts.hub.partition('//')[2]}/file.json"
+    assert asked_for(hosts.storage + looks_like, token=True)[1] == [("storage", looks_like, None)]
+    # Another host is not given the token, even when it redirects to the Hub: the token is the one of the first address
+    assert asked_for(f"{hosts.storage}/to/file.json", token=True)[1] == [("storage", "/to/file.json", None), ("hub", "/file.json", None)]
+
+    # What is not asked for with the token is asked as any address, whatever the machine has: the files of a corpus that has no conditions
+    assert asked_for(f"{hosts.hub}/to/stored.parquet")[1] == [("hub", "/to/stored.parquet", None), ("storage", "/stored.parquet", None)]
+    assert asked_for(f"{hosts.hub}/file.json", token=False)[1] == [("hub", "/file.json", None)]
+    # Without a token on the machine, the Hub is asked as any host
+    monkeypatch.setattr(sources, "hub_token", lambda: None)
+    assert asked_for(f"{hosts.hub}/to/stored.parquet", token=True)[1] == [("hub", "/to/stored.parquet", None), ("storage", "/stored.parquet", None)]
+
+
+def test_address_of_the_hub_is_its_scheme_its_host_and_its_port():
+    """The token of an account is for `https://huggingface.co`: an address that has this name somewhere, or that is not asked with https, is not the Hub."""
+    assert sources.HUB_ADDRESS == "https://huggingface.co"
+    for address in ("https://huggingface.co/datasets/Someone/Data/resolve/main/train.json", "https://huggingface.co", "https://HuggingFace.co/x", "https://huggingface.co:443/x",
+                    sources.HubFiles("Someone/Data", "0123abc", {"a.json": "0" * 64}).files[None]["a.json"][0]):
+        assert sources.of_the_hub(address), address
+    for address in ("http://huggingface.co/x", "https://huggingface.co:8443/x", "https://huggingface.co:80/x", "https://huggingface.co.example.org/x", "https://example.org/huggingface.co/x",
+                    "https://huggingface.co@example.org/x", "https://example.org/?to=https://huggingface.co/x", "https://xhuggingface.co/x", "https://cdn-lfs.huggingface.co/x",
+                    "https://huggingface.co./x", "https://huggingface.co:port/x", "ftp://huggingface.co/x", "file:///huggingface.co/x", "//huggingface.co/x", "huggingface.co/x", ""):
+        assert not sources.of_the_hub(address), address
+    assert sources.place_of("http://Example.org:8080/a?b#c") == ("http", "example.org", 8080) and sources.place_of("https://example.org/a") == ("https", "example.org", 443)
+
+
+def test_dataset_that_has_conditions_says_what_to_do(hosts, tmp_path):
+    """The Hub refuses a file of a dataset whose conditions were not accepted by the account that asks: the message says what to do."""
+    target = str(tmp_path / "downloaded")
+    conditions = (". The dataset has conditions: they are accepted on its page of the HuggingFace Hub, with an account, and its files are then given to "
+                  "the token of this account, which this machine has to have: the variable HF_TOKEN, or the login of the library `huggingface_hub`")
+
+    def refused(address, **options):
+        with pytest.raises(sources.SourceError) as error:
+            sources.download(address, target, **options)
+        return str(error.value)
+
+    for code, reason in ((401, "Unauthorized"), (403, "Forbidden")):
+        assert refused(f"{hosts.hub}/refused/{code}", token=True) == f"{hosts.hub}/refused/{code} cannot be downloaded: HTTP Error {code}: {reason}" + conditions
+        # A file that was not asked for with the token is refused as by any host: its corpus says no conditions
+        assert refused(f"{hosts.hub}/refused/{code}") == f"{hosts.hub}/refused/{code} cannot be downloaded: HTTP Error {code}: {reason}"
+    # A file that the Hub does not have, what another host refuses, and what the host that the Hub redirects to refuses, are said as they are
+    for address in (f"{hosts.hub}/refused/404", f"{hosts.storage}/refused/401", f"{hosts.hub}/to/refused/403", f"{hosts.same_name}/refused/403"):
+        said = refused(address, token=True)
+        assert said.startswith(f"{address} cannot be downloaded: HTTP Error ") and "conditions" not in said, address
+
+
+def test_token_is_the_one_that_the_library_of_the_hub_sends(monkeypatch):
+    """The variable `HF_TOKEN`, or the token of the account that is logged in, unless the library is told to send none: what it would send itself."""
+    import huggingface_hub.constants
+    import huggingface_hub.utils
+
+    # The function of the library itself, with a token that it is given for the time of this test: the variable goes before what the machine has
+    monkeypatch.setenv("HF_TOKEN", "hf_given_to_the_test")
+    assert sources.hub_token() == (None if huggingface_hub.constants.HF_HUB_DISABLE_IMPLICIT_TOKEN else "Bearer hf_given_to_the_test")
+
+    def library_sends(value):
+        monkeypatch.setattr(huggingface_hub.utils, "build_hf_headers", lambda: {"user-agent": "library", **({} if value is None else {"authorization": value})})
+
+    library_sends("Bearer of-the-library")
+    assert sources.hub_token() == "Bearer of-the-library"
+    library_sends("Bearer ended-by-a-line\n")
+    assert sources.hub_token() == "Bearer ended-by-a-line"
+    library_sends(None)
+    assert sources.hub_token() is None
+    # A token that is not one word is not sent, and is not said by what refuses it
+    for value in ("Bearer first\nsecond", "Bearer one two", "Bearer", "Bearer \x00hidden"):
+        library_sends(value)
+        with pytest.raises(sources.SourceError) as error:
+            sources.hub_token()
+        assert str(error.value) == "The token of the HuggingFace Hub that this machine has cannot be sent: it is not one word"
+    # A library that is set for another address than the Hub has a token for this address: not for the Hub
+    library_sends("Bearer of-another-hub")
+    monkeypatch.setattr(huggingface_hub.constants, "ENDPOINT", "https://hub.example.org")
+    assert sources.hub_token() is None
+    monkeypatch.setattr(huggingface_hub.constants, "ENDPOINT", "https://huggingface.co/")
+    assert sources.hub_token() == "Bearer of-another-hub"
+    # Without the library, nothing is sent: the variable is the one of the library
+    monkeypatch.setitem(sys.modules, "huggingface_hub", None)
+    assert sources.hub_token() is None
+
+
+def test_files_of_a_corpus_that_has_conditions_are_asked_for_with_the_token(monkeypatch, tmp_path):
+    """The class of a corpus says that it has conditions: its files, and no other ones, are asked for with the token of the account."""
+    asked = []
+
+    def download(url, target, token=False):
+        asked.append((url, token))
+        open(target, "w").close()
+
+    monkeypatch.setattr(sources, "download", download)
+    monkeypatch.setattr(sources, "sha256_of", lambda path: "0" * 64)
+
+    class Gated(registry.Corpus):
+        source = sources.HubFiles("Someone/Gated", "0" * 40, {"train.json": "0" * 64})
+        access = base.CONDITIONS
+
+    class Free(Gated):
+        access = None
+
+    assert (Gated().source.token, Free().source.token, Gated.source.token, Free().access) == (True, False, False, "open")
+    address = "https://huggingface.co/datasets/Someone/Gated/resolve/" + "0" * 40 + "/train.json"
+    for corpus in (Gated(), Free()):
+        corpus.source.download(None, str(tmp_path))
+    assert asked == [(address, True), (address, False)]
+    # No corpus of the catalogue has conditions: its files are asked for as before the token was given to any
+    assert [corpus.name for corpus in registry.CORPORA.values() if getattr(corpus.source, "token", False)] == []
+    assert all(source.token is False for source in (sources.Web({}), sources.Zenodo(1, {}), sources.GitHub("someone/corpus", "0" * 40, {})))
+
+
 # ---------------------------------------------------------------------------------------------
 # The command: download, list, info, verify
 # ---------------------------------------------------------------------------------------------
@@ -1040,6 +1222,110 @@ def test_list_shows_the_subsets_of_other_languages_that_are_saved(corpus_command
         ["E3C", "French_clinical", "fr"], ["E3C", "French_temporal", "fr"], ["E3C", "Italian_clinical", "it"], ["E3C", "Italian_temporal", "it"], ["ESSAI", "pos", "fr"]]
     assert lines[first].split()[3:] == ["HuggingFace", "Hub", "no", "-", "-", "-"] and lines[first + 2].split()[3:] == ["HuggingFace", "Hub", today, "12", "6", "6"]
     assert lines[-3].split() == ["mine", "en", "en", "files", today, "4", "2", "2"] and len(lines) == len(before) + 3 and lines[-2:] == before[-2:]
+
+
+def test_list_shows_the_subsets_of_the_languages_that_are_asked(corpus_command, repository, hub):
+    """With languages, the subsets that the corpora have in them, saved or not: what can be saved in a language."""
+    corpus_command("download", "E3C", "--languages", "it")
+    store.save(small_corpus(), store.directory("mine", "en"), "mine", "en", {"type": "files"}, language="en")
+    store.save(small_corpus(), store.directory("other"), "other", None, {"type": "files"})
+    today = __import__("datetime").date.today().isoformat()
+    lines = corpus_command("list", "--languages", "IT", "en", "it").splitlines()
+    assert lines[0].split() == ["corpus", "subset", "language", "source", "saved", "train", "validation", "test"] and lines[-2] == "" and lines[-1].startswith("Other languages, which")
+    # The subsets of a corpus in the order of its languages, then what is saved in these languages and is not of the catalogue
+    assert [line.split()[:3] + [line.split()[5]] for line in lines[1:-2]] == [
+        ["E3C", "English_clinical", "en", "no"], ["E3C", "English_temporal", "en", "no"], ["E3C", "Italian_clinical", "it", today], ["E3C", "Italian_temporal", "it", today],
+        ["MANTRAGSC", "en_emea", "en", "no"], ["MANTRAGSC", "en_patents", "en", "no"], ["mine", "en", "en", "4"]]
+    # The French subsets of every corpus, and nothing in a language that no corpus has
+    french = corpus_command("list", "--languages", "fr").splitlines()[1:-2]
+    assert len(french) == len(ON_THE_HUB) + len(ON_THE_WEB) + 1 and {line.split()[2] for line in french} == {"fr"}
+    assert corpus_command("list", "--languages", "pt").splitlines()[1:-2] == []
+    assert refused(corpus_command, "list", "--languages", "italian") == "italian is not the code of a language: a language is given by its ISO 639 code, as fr, en or it"
+
+    # The corpora that are obtained in a way: what is saved and is not of the catalogue does not say how
+    assert [line.split()[:2] for line in corpus_command("list", "--access", "request").splitlines()[1:-2]] == [["DEFT2019", "-"]]
+    assert corpus_command("list", "--access", "conditions").splitlines()[1:-2] == []
+    everything, downloaded = ([line.split() for line in corpus_command("list", *options).splitlines()[1:-2]] for options in ((), ("--access", "open")))
+    assert [line[0] for line in everything if line not in downloaded] == ["DEFT2019", "mine", "other"] and len(downloaded) == len(everything) - 3
+    assert [line.split()[:2] for line in corpus_command("list", "--access", "request", "--languages", "fr", "en").splitlines()[1:-2]] == [["DEFT2019", "-"]]
+    assert corpus_command("list", "--access", "request", "--languages", "en").splitlines()[1:-2] == []
+
+
+def test_list_shows_what_is_saved_of_a_corpus_and_is_not_one_of_its_subsets(corpus_command, repository, hub):
+    """A subset that the class of a corpus does not name, saved in its directory: it is listed after the corpora, and is obtained as its corpus."""
+    store.save(small_corpus(), store.directory("CAS", "more"), "CAS", "more", {"type": "files"}, language="en")
+    store.save(small_corpus(), store.directory("DEFT2019", "more"), "DEFT2019", "more", {"type": "files"})
+
+    def last(*options):
+        return [line.split()[:3] for line in corpus_command("list", *options).splitlines()[1:-2]][-2:]
+
+    assert last() == [["CAS", "more", "en"], ["DEFT2019", "more", "-"]]
+    assert last("--access", "open")[-1] == ["CAS", "more", "en"] and last("--access", "request") == [["DEFT2019", "-", "fr"], ["DEFT2019", "more", "-"]]
+    assert last("--languages", "en")[-1] == ["CAS", "more", "en"] and last("--languages", "en", "--access", "request") == []
+    assert [line.split()[:2] for line in corpus_command("list", "--languages", "es").splitlines()[1:-2]][-1] == ["MANTRAGSC", "es_medline"]
+
+
+def test_catalogue_shows_what_the_corpora_are(corpus_command, repository, hub):
+    """One line for each corpus of the catalogue, saved or not: its languages, how it is obtained, its licence, where it comes from and what it is."""
+    lines = corpus_command("catalogue").splitlines()
+    assert lines[0].split("  ")[0] == "corpus" and [name.strip() for name in lines[0].split("  ") if name.strip()] == ["corpus", "languages", "access", "licence", "source", "what it is"]
+    assert [line.split()[0] for line in lines[1:]] == [corpus.name for corpus in registry.CORPORA.values()]
+
+    def row(name, found=None):
+        return [cell.strip() for cell in next(line for line in (lines if found is None else found) if line.startswith(name + " ")).split("  ") if cell.strip()]
+
+    assert row("FRACCO") == ["FRACCO", "fr", "open", "cc-by-4.0", "Zenodo, record 17284817",
+                             "clinical cases of oncology in French, annotated by hand with the entities of the ICD-O classification."]
+    assert row("E3C")[:5] == ["E3C", "fr, eu, en, it, es", "open", "-", "HuggingFace Hub, DrBenchmark/E3C"]
+    assert row("DEFT2019")[:5] == ["DEFT2019", "fr", "request", "-", "its files (prepare)"]
+    assert row("MediQAl")[4] == "HuggingFace Hub, files of ANR-MALADES/MediQAl at the commit 5af3494"
+    # Nothing is asked to the Hub, and nothing is saved
+    assert hub == [] and not (repository / "corpora").exists()
+
+    # The corpora that have a subset in a language, and the ones that are obtained in a way
+    assert [line.split()[0] for line in corpus_command("catalogue", "--languages", "nl", "EU").splitlines()[1:]] == ["E3C", "MANTRAGSC"]
+    assert [line.split()[0] for line in corpus_command("catalogue", "--access", "request").splitlines()[1:]] == ["DEFT2019"]
+    assert len(corpus_command("catalogue", "--access", "open", "--languages", "fr").splitlines()) == len(lines) - 1
+    assert corpus_command("catalogue", "--languages", "pt").splitlines()[1:] == [] == corpus_command("catalogue", "--access", "conditions").splitlines()[1:]
+    assert refused(corpus_command, "catalogue", "--languages", "dutch") == "dutch is not the code of a language: a language is given by its ISO 639 code, as fr, en or it"
+
+
+def test_catalogue_describes_a_corpus_whole(corpus_command, repository, hub, web_corpus):
+    """A corpus that is named: its page, how it is obtained, its subsets by language, its files with their SHA-256, and what is saved of it."""
+    url, digest = web_corpus
+    registry.CORPORA["webcorpus"].homepage = "https://example.org/webcorpus"
+    printed = corpus_command("catalogue", "webcorpus").splitlines()
+    assert printed[0].startswith("WebCorpus: ") and [line.split(None, 1)[0] for line in printed[1:]] == ["module", "page", "access", "licence", "source", "subsets", "files", "saved"]
+    described = {line.split(None, 1)[0]: line.split(None, 1)[1] for line in printed[1:]}
+    assert described["module"] == __name__ and described["page"] == "https://example.org/webcorpus"
+    assert (described["access"], described["licence"], described["source"], described["subsets"]) == ("open", "cc-by-4.0", "the web", "fr: -")
+    assert described["files"] == f"distribution.zip  {digest}  {url}"
+    assert described["saved"] == "no. Save it with `python -m drbenchmark.corpus.cli download WebCorpus`, on a machine that has access to the web."
+    corpus_command("download", "webcorpus")
+    today = __import__("datetime").date.today().isoformat()
+    assert corpus_command("catalogue", "WebCorpus").splitlines()[-1].split(None, 1) == ["saved", f"default ({today})"]
+
+    # Several corpora, each with a line for the subsets of each of its languages, and the ones that are saved
+    corpus_command("download", "E3C", "--languages", "it")
+    several = corpus_command("catalogue", "E3C", "DEFT2019", "mediqal").split("\n\n")
+    assert [block.splitlines()[0].partition(":")[0] for block in several] == ["E3C", "DEFT2019", "MediQAl"]
+    e3c = several[0].splitlines()
+    assert e3c[0] == "E3C: clinical narratives in five languages, annotated with clinical entities and with temporal information."
+    assert [line.strip() for line in e3c[6:11]] == ["subsets  fr: French_clinical, French_temporal", "eu: Basque_clinical, Basque_temporal", "en: English_clinical, English_temporal",
+                                                    "it: Italian_clinical, Italian_temporal", "es: Spanish_clinical, Spanish_temporal"]
+    assert [line.split(None, 1) for line in e3c[1:6]] == [
+        ["module", "drbenchmark.corpus.catalogue.e3c"], ["page", "https://github.com/hltfbk/E3C-Corpus"], ["access", "open"],
+        ["licence", "the one that the HuggingFace Hub gives"], ["source", "HuggingFace Hub, DrBenchmark/E3C"]]
+    assert e3c[-1].split(None, 1) == ["saved", f"Italian_clinical ({today}), Italian_temporal ({today})"] and len(e3c) == 12
+    # A corpus whose files are asked for, and the files of the subsets of a corpus that has several
+    assert several[1].splitlines()[3].split() == ["access", "request"] and "prepare it from the files of its distribution" in several[1].splitlines()[-1]
+    files = [line.split() for line in several[2].splitlines() if "https://" in line and "page" not in line]
+    assert [(line[-4] if line[0] == "files" else line[0], line[-1]) for line in files] == [(f"{subset}/{split}.json", f"({subset})") for subset in ("mcqu", "mcqm") for split in SPLITS]
+    assert refused(corpus_command, "catalogue", "Someone/Data").startswith("Someone/Data is not a corpus of the benchmark. Its corpora are: CAS, CLISTER, ")
+    # A corpus that is named is not chosen: what chooses corpora is refused with it
+    for options in (("--languages", "fr"), ("--access", "open"), ("--access", "request", "--languages", "en")):
+        assert refused(corpus_command, "catalogue", "E3C", *options) == (
+            "--languages and --access choose corpora of the catalogue: the corpora that are named are described whatever their languages and the way they are obtained")
 
 
 def test_info_prints_the_manifest(corpus_command, repository, hub):

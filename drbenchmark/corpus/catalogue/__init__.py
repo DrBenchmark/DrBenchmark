@@ -5,21 +5,24 @@ class of the corpus, a `Corpus` whose name is the one of the module whatever its
 says what the toolkit knows of the corpus:
 
 - `source`: where it comes from. `Hub` for a dataset that the HuggingFace Hub gives as the runs
-  read it, `Zenodo` or `HubFiles` for the files that its authors distribute, each with its
-  SHA-256, and nothing for a corpus whose files have to be acquired first, which is prepared
-  from them (`python -m drbenchmark.corpus.cli prepare`): see `sources`;
+  read it, `Zenodo`, `HubFiles` or `GitHub` for the files that its authors distribute, each
+  with its SHA-256, and nothing for a corpus whose files have to be acquired first, which is
+  prepared from them (`python -m drbenchmark.corpus.cli prepare`): see `sources`;
 - `subsets`: its subsets, and `language`, the language that they are in, which is French when
   the class does not say it;
 - `others`: the same subsets in the other languages that the corpus has, by language. A task
   of the corpus is then a task in each of these languages, `e3c-ner_clinical@en`, when the
   table of the tasks gives its subset or the corpus has one subset;
 - `licence`: its licence, when it is read from files;
+- `access`: how it is obtained, when it is not downloaded as it is, and `homepage`, the page
+  where its authors describe it: see `base`;
 - `convert`: what makes its splits of the files of a directory, for a corpus that is read from
   files. The columns are the ones of the kind of its task: see `docs/adding_a_task.md`.
 
 The docstring of the module describes the corpus: what it is, where it is read, and what its
 class does of its files. Its first line is the name of the corpus as its authors write it, a
-colon and what the corpus is, in a sentence.
+colon and what the corpus is, in a sentence: what the catalogue shows of the corpus
+(`python -m drbenchmark.corpus.cli catalogue`).
 
 A corpus is added by its module: there is no list to add it to. **The module of a corpus loads
 no library when it is imported**: the catalogue is read by every command, which starts with any

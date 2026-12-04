@@ -8,11 +8,16 @@ This module loads no library.
 
 import copy
 import re
+import sys
 
 from . import sources
 
 # The language of the subsets of the benchmark, as the manifest of a corpus writes it: an ISO 639-1 code
 FRENCH = "fr"
+# How a corpus is obtained: it is downloaded as it is, or once its conditions are accepted on its page, with an account, or its files
+# are asked for to its authors
+OPEN, CONDITIONS, REQUEST = "open", "conditions", "request"
+ACCESS = (OPEN, CONDITIONS, REQUEST)
 
 
 class Corpus:
@@ -37,6 +42,12 @@ class Corpus:
     others = {}
     #: Its licence, for a corpus that is read on the web: the HuggingFace Hub says the one of a corpus that is read there
     licence = None
+    #: How it is obtained, one of `ACCESS`. When the class does not say it, a corpus that has a source is `OPEN`, and one that has none is `REQUEST`:
+    #: its files are asked for, then it is prepared from them. `CONDITIONS` is said by the class of a corpus of the HuggingFace Hub that is only
+    #: given to an account which accepted its conditions: its files are then asked for with the token of the account
+    access = None
+    #: The page where its authors describe it, or distribute it
+    homepage = None
 
     def __init__(self, name=None, subsets=None, source=None):
         described = type(self)
@@ -61,6 +72,12 @@ class Corpus:
             raise ValueError(f"{self.name}: a language is given by its ISO 639 code, in lower case, as fr, en or it: {', '.join(wrong)}")
         if self.language in self.others or any(len(subsets) != len(self.subsets) for subsets in self.others.values()):
             raise ValueError(f"{self.name}: `others` has the subsets of each other language than {self.language}, in the order of {self.subsets}, with None for a subset that a language does not have")
+        self.access = self.access or (REQUEST if self.source is None else OPEN)
+        if self.access not in ACCESS or (self.access == REQUEST) != (self.source is None):
+            raise ValueError(f"{self.name}: `access` is {OPEN} or {CONDITIONS} for a corpus that has a source, and {REQUEST} for a corpus that has none, whose files are asked for")
+        if isinstance(self.source, sources.Web):
+            # The files of a corpus that has conditions are asked for with the token of the account that accepted them
+            self.source.token = self.access == CONDITIONS
 
     def __repr__(self):
         return f"<corpus {self.name}>"
@@ -69,6 +86,12 @@ class Corpus:
     def key(self):
         """Its name in lower case: the one of its module in the catalogue, and of its directory."""
         return self.name.lower()
+
+    @property
+    def description(self):
+        """What the corpus is, in a sentence: the first line of the docstring of its module, after its name. None for a dataset that has no class."""
+        written = getattr(sys.modules.get(type(self).__module__), "__doc__", None) if type(self) is not Corpus else None
+        return written.strip().splitlines()[0].partition(": ")[2] or None if written else None
 
     @property
     def converter(self):

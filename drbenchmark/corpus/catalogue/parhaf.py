@@ -41,6 +41,7 @@ class PARHAF(Corpus):
         "data/train-00000-of-00001.parquet": "e125c9e9726a3472227c94f54ec8a476c98b9dbabab4e52192021417985dfc85",
     })
     licence = "cc-by-4.0 and etalab-2.0"
+    homepage = "https://huggingface.co/datasets/HealthDataHub/PARHAF"
 
     def convert(self, directory, subset=None):
         """The corpus, from the directory of its file: its three splits. It has no subset."""

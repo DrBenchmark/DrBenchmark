@@ -20,6 +20,7 @@ from ..sources import Hub
 
 class MANTRAGSC(Corpus):
     source = Hub("DrBenchmark/MANTRAGSC")
+    homepage = "https://doi.org/10.1093/jamia/ocv037"
     subsets = ("fr_emea", "fr_medline", "fr_patents")
     # A language does not have every source
     others = {

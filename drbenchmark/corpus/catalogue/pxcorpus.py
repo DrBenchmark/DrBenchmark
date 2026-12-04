@@ -16,3 +16,4 @@ from ..sources import Hub
 
 class PxCorpus(Corpus):
     source = Hub("DrBenchmark/PxCorpus")
+    homepage = "https://zenodo.org/record/6524162"

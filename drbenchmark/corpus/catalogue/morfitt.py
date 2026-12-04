@@ -14,4 +14,5 @@ from ..sources import Hub
 
 class MORFITT(Corpus):
     source = Hub("DrBenchmark/MORFITT")
+    homepage = "https://hal.science/hal-04125879"
     subsets = ("source",)

@@ -19,6 +19,7 @@ from ..sources import Hub
 
 class E3C(Corpus):
     source = Hub("DrBenchmark/E3C")
+    homepage = "https://github.com/hltfbk/E3C-Corpus"
     subsets = ("French_clinical", "French_temporal")
     others = {
         "eu": ("Basque_clinical", "Basque_temporal"),

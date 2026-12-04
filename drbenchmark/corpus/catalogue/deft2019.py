@@ -81,6 +81,7 @@ ANNOTATIONS = "DEFT-cas-cliniques"
 
 class DEFT2019(Corpus):
     # Its access is restricted: it is prepared from the files of its distribution
+    homepage = "https://aclanthology.org/2019.jeptalnrecital-deft.1/"
 
     def convert(self, directory, subset=None):
         """The corpus, from the directory of its distribution: its three splits. It has no subset."""

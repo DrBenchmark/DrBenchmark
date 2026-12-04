@@ -11,12 +11,16 @@ import os
 import shutil
 import tarfile
 import tempfile
+import urllib.error
+import urllib.parse
 import urllib.request
 
 from . import formats
 
 HUB = "on a machine that has access to the HuggingFace Hub"
 WEB = "on a machine that has access to the web"
+# The address of the HuggingFace Hub: the token of an account is given to this scheme, this host and this port, and to no other address
+HUB_ADDRESS = "https://huggingface.co"
 # The splits of a corpus, in their order, and the ones that it cannot do without. A corpus has a validation set or not: the
 # model that a run keeps is chosen on it, and is the one of its last epoch for a corpus that has none
 SPLITS = ("train", "validation", "test")
@@ -35,11 +39,80 @@ def sha256_of(path):
     return digest.hexdigest()
 
 
-def download(url, target):
-    """Write in a file what an address of the web gives."""
+def place_of(address):
+    """Where an address leads: its scheme, its host and its port, the one of its scheme when it gives none."""
+    parts = urllib.parse.urlsplit(address)
+    return parts.scheme, parts.hostname, parts.port or {"http": 80, "https": 443}.get(parts.scheme)
+
+
+def of_the_hub(address):
+    """Whether an address is one of the HuggingFace Hub: the scheme, the host and the port of the Hub, and not an address that has its name somewhere."""
     try:
-        with urllib.request.urlopen(url, timeout=20 * 60) as response, open(target, "wb") as f:
+        return place_of(address) == place_of(HUB_ADDRESS)
+    except ValueError:
+        # A port that is not a number
+        return False
+
+
+def hub_token():
+    """What the HuggingFace Hub is told of the account that asks, `Bearer <token>`: None when the machine has no token for it.
+
+    It is what the library `huggingface_hub` sends with its own requests: the token of the
+    variable `HF_TOKEN`, or the one that was saved when the account was logged in, unless
+    `HF_HUB_DISABLE_IMPLICIT_TOKEN` says to send none. None without the library, and when the
+    library is set for another address than the Hub (`HF_ENDPOINT`): its token is not for the Hub.
+    """
+    try:
+        from huggingface_hub import constants
+        from huggingface_hub.utils import build_hf_headers
+    except ImportError:
+        return None
+    if not of_the_hub(constants.ENDPOINT):
+        return None
+    token = (build_hf_headers().get("authorization") or "").strip()
+    if token and (len(token.split()) != 2 or not token.isprintable()):
+        # Its value is not said: neither here, nor by what would refuse to send it
+        raise SourceError("The token of the HuggingFace Hub that this machine has cannot be sent: it is not one word")
+    return token or None
+
+
+class TokenForTheHub(urllib.request.HTTPRedirectHandler):
+    """What follows a redirection: the token is given again to the HuggingFace Hub, and to no other address.
+
+    The Hub redirects to another of its addresses, or to the host that stores a large file,
+    whose address is signed: the token of an account is not sent there.
+    """
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        redirected = super().redirect_request(req, fp, code, msg, headers, newurl)
+        token = req.unredirected_hdrs.get("Authorization")
+        if redirected is not None and token and of_the_hub(newurl):
+            redirected.add_unredirected_header("Authorization", token)
+        return redirected
+
+
+def download(url, target, token=False):
+    """Write in a file what an address of the web gives.
+
+    With `token`, an address of the HuggingFace Hub is asked for with the token of the account
+    that the machine has: the files of a dataset that has conditions are only given to an
+    account that accepted them. Without it, nothing is said of who asks, as for any address.
+    """
+    request = urllib.request.Request(url)
+    asked_with = hub_token() if token and of_the_hub(url) else None
+    if asked_with:
+        # A header that a redirection does not carry: `TokenForTheHub` gives it again to the Hub alone
+        request.add_unredirected_header("Authorization", asked_with)
+    try:
+        with urllib.request.build_opener(TokenForTheHub()).open(request, timeout=20 * 60) as response, open(target, "wb") as f:
             shutil.copyfileobj(response, f)
+    except urllib.error.HTTPError as error:
+        refused = f"{url} cannot be downloaded: {error}"
+        # What the Hub itself refuses: not the host that it redirected to
+        if token and error.code in (401, 403) and of_the_hub(error.url or url):
+            refused += (". The dataset has conditions: they are accepted on its page of the HuggingFace Hub, with an account, and its files are then given to "
+                        "the token of this account, which this machine has to have: the variable HF_TOKEN, or the login of the library `huggingface_hub`")
+        raise SourceError(refused)
     except OSError as error:
         raise SourceError(f"{url} cannot be downloaded: {error}")
     return target
@@ -73,6 +146,11 @@ class Hub:
     def __init__(self, repository, revision=None):
         self.repository = repository
         self.revision = revision
+
+    @property
+    def where(self):
+        """Where the corpus is, as the catalogue shows it."""
+        return f"{self.label}, {self.repository}" + (f" at {self.revision}" if self.revision else "")
 
     def fetch(self, subset):
         import aiohttp
@@ -218,7 +296,14 @@ class Web:
         self.licence = licence
         # What makes the corpus of the files, for the source of a corpus: without it, the corpus of the catalogue that `converter` names does
         self.converts = None
+        # Whether the files are asked for with the token of the account of the HuggingFace Hub: the ones of a corpus that has conditions
+        self.token = False
         self.fetched = None
+
+    @property
+    def where(self):
+        """Where the files are, as the catalogue shows it."""
+        return self.label
 
     def of(self, corpus):
         """The same files as the source of a corpus: this corpus converts them and they are under its licence, unless the source says otherwise."""
@@ -233,7 +318,7 @@ class Web:
         for name, (url, sha256) in self.files[subset].items():
             target = os.path.join(directory, *name.split("/"))
             os.makedirs(os.path.dirname(target), exist_ok=True)
-            download(url, target)
+            download(url, target, self.token)
             found = sha256_of(target)
             if found != sha256:
                 raise SourceError(f"{url} does not have the SHA-256 that is expected: {found} instead of {sha256}")
@@ -266,7 +351,7 @@ def addressed(files, address):
         raise ValueError("The files of a corpus are given by their names, or by its subsets: not some of them by their names and other ones by subset")
     if all(without_subset):
         files = {None: files}
-    return {subset: {name: (address(name), sha256) for name, sha256 in of_the_subset.items()} for subset, of_the_subset in files.items()}
+    return {subset: {name: (address(urllib.parse.quote(name)), sha256) for name, sha256 in of_the_subset.items()} for subset, of_the_subset in files.items()}
 
 
 class Zenodo(Web):
@@ -280,6 +365,10 @@ class Zenodo(Web):
         super().__init__(addressed(files, lambda name: f"https://zenodo.org/records/{record}/files/{name}?download=1"), converter, licence)
         self.record = record
 
+    @property
+    def where(self):
+        return f"Zenodo, record {self.record}"
+
 
 class HubFiles(Web):
     """Files of a dataset of the HuggingFace Hub, at one commit of its repository, by their paths and with their SHA-256.
@@ -290,5 +379,26 @@ class HubFiles(Web):
     """
 
     def __init__(self, repository, revision, files, converter=None, licence=None):
-        super().__init__(addressed(files, lambda path: f"https://huggingface.co/datasets/{repository}/resolve/{revision}/{path}"), converter, licence)
+        super().__init__(addressed(files, lambda path: f"{HUB_ADDRESS}/datasets/{repository}/resolve/{revision}/{path}"), converter, licence)
         self.repository, self.revision = repository, revision
+
+    @property
+    def where(self):
+        return f"{Hub.label}, files of {self.repository} at the commit {self.revision[:7]}"
+
+
+class GitHub(Web):
+    """Files of a repository of GitHub, at one of its commits, by their paths and with their SHA-256.
+
+    The address of a file is the one of its content at the commit, which does not change. A
+    file that the repository stores with Git LFS is not read there: the address gives what
+    points to it. The files of the subsets of a corpus are given by subset.
+    """
+
+    def __init__(self, repository, commit, files, converter=None, licence=None):
+        super().__init__(addressed(files, lambda path: f"https://raw.githubusercontent.com/{repository}/{commit}/{path}"), converter, licence)
+        self.repository, self.commit = repository, commit
+
+    @property
+    def where(self):
+        return f"GitHub, files of {self.repository} at the commit {self.commit[:7]}"

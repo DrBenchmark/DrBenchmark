@@ -6,7 +6,7 @@ The [main README](../README.md) presents the benchmark and how to run it. These 
 |:----------------------------------------|:--------------------------------------------------------------------------------------------------------|
 | [tutorial.md](./tutorial.md)            | One task and one model, step by step, with what each command prints: train, collect the scores, predict |
 | [adding_a_task.md](./adding_a_task.md)  | A guide to add a task, from a template recipe                                                           |
-| [corpus.md](./corpus.md)                | The corpora: the format they are saved in, the command that manages them, a corpus of your own          |
+| [corpus.md](./corpus.md)                | The corpora: the format they are saved in, their catalogue, the command that manages them, a corpus of your own |
 | [model.md](./model.md)                  | The models: `models.yaml` and its short names, the copies, the models that the runs kept                |
 | [decoders.md](./decoders.md)            | The models that generate a text: their methods, the prompts of a task, how an answer is read            |
 | [task.md](./task.md)                    | What a task is: its script, its YAML file and its kind                                                  |

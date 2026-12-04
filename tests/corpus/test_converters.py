@@ -5,6 +5,7 @@ The files are small ones, written as the ones of each corpus are: nothing is dow
 
 import json
 import re
+import urllib.parse
 
 import pytest
 
@@ -32,12 +33,16 @@ def task_of(name):
 
 def address_of(source, name):
     """The address that a file of a source has: the one of a version that does not change, a record of Zenodo or a commit of a repository."""
+    name = urllib.parse.quote(name)
     if isinstance(source, sources.Zenodo):
         assert isinstance(source.record, int)
         return f"https://zenodo.org/records/{source.record}/files/{name}?download=1"
     if isinstance(source, sources.HubFiles):
         assert re.fullmatch(r"[\w.-]+/[\w.-]+", source.repository) and re.fullmatch(r"[0-9a-f]{40}", source.revision)
         return f"https://huggingface.co/datasets/{source.repository}/resolve/{source.revision}/{name}"
+    if isinstance(source, sources.GitHub):
+        assert re.fullmatch(r"[\w.-]+/[\w.-]+", source.repository) and re.fullmatch(r"[0-9a-f]{40}", source.commit)
+        return f"https://raw.githubusercontent.com/{source.repository}/{source.commit}/{name}"
     pytest.fail(f"The files of {type(source).__name__} are not the ones of a version that does not change")
 
 

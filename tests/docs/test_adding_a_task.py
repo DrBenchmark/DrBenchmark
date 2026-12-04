@@ -105,7 +105,7 @@ def test_guide_names_what_exists():
         "drbenchmark/train/arguments.py": ["subset2task_detail = {"],
         "drbenchmark/metrics/registry.py": ["def kind_of("],
         "drbenchmark/corpus/base.py": ["class Corpus:"],
-        "drbenchmark/corpus/sources.py": ["class Hub:", "class Zenodo(Web):", "class HubFiles(Web):"],
+        "drbenchmark/corpus/sources.py": ["class Hub:", "class Zenodo(Web):", "class HubFiles(Web):", "class GitHub(Web):"],
         "tests/synthetic.py": ["def build_all("],
         "drbenchmark/tools/scores/build_excel_table_of_scores.py": ["order = [", "dataset2pretty = {"],
     }
@@ -115,7 +115,8 @@ def test_guide_names_what_exists():
             assert name in source, (path, name)
             assert re.sub(r"\W.*", "", name.removeprefix("def ").removeprefix("class ")) in guide, name
     # The class of a corpus and its sources, as the guide writes them
-    assert all(written in guide for written in ("a `Corpus` named `MyCorpus`", '`Hub("DrBenchmark/MyCorpus")`', "`Zenodo(record, files)`", "`HubFiles(repository, commit, files)`"))
+    assert all(written in guide for written in ("a `Corpus` named `MyCorpus`", '`Hub("DrBenchmark/MyCorpus")`', "`Zenodo(record, files)`", "`HubFiles(repository, commit, files)`",
+                                                "`GitHub(repository, commit, files)`"))
     # The kinds of tasks, and the options of their scripts
     for module in ("token_classification", "sequence_classification", "multi_label_classification", "regression"):
         assert f"`{module}`" in guide and (PACKAGE / "task" / f"{module}.py").is_file()

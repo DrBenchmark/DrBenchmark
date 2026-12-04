@@ -49,6 +49,7 @@ class FrBMedQA(Corpus):
         "FrBMedQA/Setting_a/test.json": "d4407237ab149ec246f7344922866d595fa2c27a8481438f81684c89eb9e9c43",
     })
     licence = "cc-by-4.0"
+    homepage = "https://huggingface.co/datasets/abdellahennajari/FrBMedQA"
 
     def convert(self, directory, subset=None):
         """The corpus, from the directory of its files: its three splits. It has no subset."""

@@ -315,7 +315,7 @@ The first version of the benchmark has 20 of these tasks. The tasks 2, 3 and 4 o
 | Page                                     | What it is                                                                         |
 |:-----------------------------------------|:-----------------------------------------------------------------------------------|
 | [tutorial](./docs/tutorial.md)           | One task and one model, step by step, with what each command prints                |
-| [corpus](./docs/corpus.md)               | The corpora: their format, the command that manages them, a corpus of your own     |
+| [corpus](./docs/corpus.md)               | The corpora: their format, their catalogue, the command that manages them, a corpus of your own |
 | [model](./docs/model.md)                 | The models: `models.yaml`, the copies, the models that the runs kept               |
 | [decoders](./docs/decoders.md)           | The models that generate a text: their methods, the prompts, how an answer is read |
 | [task](./docs/task.md)                   | What a task is: its script, its YAML file and its kind                             |

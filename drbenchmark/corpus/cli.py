@@ -4,6 +4,8 @@
     python -m drbenchmark.corpus.cli download QUAERO CAS
     python -m drbenchmark.corpus.cli download E3C --languages en it
     python -m drbenchmark.corpus.cli list
+    python -m drbenchmark.corpus.cli catalogue --languages es
+    python -m drbenchmark.corpus.cli catalogue FRACCO
     python -m drbenchmark.corpus.cli info QUAERO medline
     python -m drbenchmark.corpus.cli verify
     python -m drbenchmark.corpus.cli prepare DEFT2019 --from <directory of its distribution>
@@ -22,6 +24,9 @@ corpora there.
   subsets that a corpus has in other languages, which the tasks named `<task>@<language>` read.
 - `list` shows the corpora, their subsets, their language and whether they are saved; `info`
   prints the manifest of a corpus; `verify` checks that the saved corpora are as their manifests say.
+- `catalogue` shows what the catalogue says of the corpora, saved or not: what each of them is,
+  its languages, how it is obtained and where it comes from. A corpus that is named is
+  described whole, with its subsets, its page and the files that it is made of.
 - `prepare` saves a corpus from the files of its distribution, which are on the disk: DEFT-2019,
   whose access is restricted, or a corpus that is read where its authors distribute it.
 - `import` saves a corpus of your own, from one file for each split: CoNLL for the labels of words,
@@ -35,7 +40,7 @@ import logging
 import os
 import sys
 
-from . import formats, registry, sources, store
+from . import base, formats, registry, sources, store
 from .. import dependencies, paths
 
 
@@ -55,7 +60,16 @@ def arguments():
     download.add_argument("--revision", default=None, help="Branch, tag or commit to save of one corpus of the Hub (default: the last commit of its main branch).")
     download.add_argument("--force", action="store_true", help="Download again the corpora that are saved: their French subsets, or the ones of --languages.")
 
-    commands.add_parser("list", help="List the corpora, their subsets, their language and whether they are saved.")
+    listing = commands.add_parser("list", help="List the corpora, their subsets, their language and whether they are saved.")
+    catalogue = commands.add_parser(
+        "catalogue", help="Show what the catalogue says of the corpora: what each of them is, its languages, how it is obtained and where it comes from.")
+    catalogue.add_argument("corpora", nargs="*", metavar="CORPUS",
+                           help="Corpora to describe whole, with their subsets, their page and their files (default: one line for each corpus).")
+    for command, shown in ((listing, "subsets, saved or not, that are"), (catalogue, "corpora that have a subset")):
+        command.add_argument("--languages", nargs="+", default=None, metavar="LANGUAGE", help=f"Only the {shown} in these languages, by their codes: fr, en, es...")
+        command.add_argument("--access", default=None, choices=base.ACCESS,
+                             help="Only the corpora that are obtained in this way: downloaded as they are, downloaded by an account that accepted "
+                                  "their conditions, or prepared from files that are asked for.")
 
     info = commands.add_parser("info", help="Print the manifest of a saved corpus.")
     info.add_argument("corpus", metavar="CORPUS")
@@ -170,33 +184,89 @@ def download(names, force, only_subset=None, revision=None, languages=None):
                 logging.info(f">> {named(corpus.name, subset)} is left as it is saved: `--languages {corpus.language_of(subset)}` downloads it again")
 
 
-def listed():
+def in_columns(table):
+    """The lines of a table whose columns are aligned: its first row has their names."""
+    widths = [max(len(row[column]) for row in table) for column in range(len(table[0]))]
+    return ["  ".join(cell.ljust(width) for cell, width in zip(row, widths)).rstrip() for row in table]
+
+
+def chosen(languages=None, access=None):
+    """The corpora of the catalogue that have a subset in one of the languages and that are obtained in a way, and the codes of these languages: every corpus, without a language and without a way."""
+    languages = None if languages is None else list(dict.fromkeys(store.code_of(language) for language in languages))
+    return [corpus for corpus in registry.CORPORA.values()
+            if access in (None, corpus.access) and (languages is None or set(languages) & set(corpus.languages()))], languages
+
+
+def place_of(corpus):
+    """Where a corpus comes from, in a few words: a corpus that has no source is prepared from its files."""
+    return corpus.source.where if corpus.source is not None else "its files (prepare)"
+
+
+def listed(languages=None, access=None):
     """The corpora of the benchmark, then the other ones that are saved: a table, and the other languages that can be saved.
 
     The subsets of a corpus of the benchmark are the French ones, saved or not, then the ones
-    of its other languages that are saved.
+    of its other languages that are saved. With languages, the subsets are the ones that the
+    corpora have in these languages, saved or not; with a way to obtain a corpus, the corpora
+    are the ones of the catalogue that are obtained in this way.
     """
     saved = {(corpus, subset): manifest for corpus, subset, manifest in store.saved_corpora()}
+    corpora, languages = chosen(languages, access)
     rows = []
-    for corpus in registry.CORPORA.values():
+    for corpus in corpora:
         source = corpus.source.label if corpus.source is not None else "its files (prepare)"
-        for subset in corpus.subsets:
+        subsets = corpus.subsets if languages is None else corpus.in_languages([language for language in corpus.languages() if language in languages])
+        for subset in subsets:
             manifest = saved.pop((registry.name_of(corpus.name), subset or store.DEFAULT), None)
             rows.append((corpus.name, subset or "-", corpus.language_of(subset), source, manifest))
-        for subset in corpus.in_languages(corpus.languages()[1:]):
+        for subset in corpus.in_languages(corpus.languages()[1:]) if languages is None else ():
             manifest = saved.pop((registry.name_of(corpus.name), subset), None)
             if manifest is not None:
                 rows.append((corpus.name, subset, store.language_of(manifest), source, manifest))
     for (corpus, subset), manifest in saved.items():
-        rows.append((manifest.get("corpus") or corpus, manifest.get("subset") or "-", store.language_of(manifest), (manifest.get("source") or {}).get("type", "?"), manifest))
+        # What is saved and is not a subset that the catalogue names: it says its language. A subset of a corpus of the catalogue is
+        # obtained as its corpus, and nothing says how another corpus was
+        obtained = getattr(registry.CORPORA.get(corpus), "access", None)
+        if access in (None, obtained) and (languages is None or store.language_of(manifest) in languages):
+            rows.append((manifest.get("corpus") or corpus, manifest.get("subset") or "-", store.language_of(manifest), (manifest.get("source") or {}).get("type", "?"), manifest))
 
     table = [["corpus", "subset", "language", "source", "saved", "train", "validation", "test"]]
     for corpus, subset, language, source, manifest in rows:
         sizes = [str((manifest or {}).get("splits", {}).get(split, "-")) for split in sources.SPLITS]
         table.append([corpus, subset, language or "-", source, manifest["saved"] if manifest else "no", *sizes])
-    widths = [max(len(row[column]) for row in table) for column in range(len(table[0]))]
-    lines = ["  ".join(cell.ljust(width) for cell, width in zip(row, widths)).rstrip() for row in table]
-    return "\n".join(lines + ["", f"Other languages, which `download <corpus> --languages <language> ...` saves: {other_languages()}."])
+    return "\n".join(in_columns(table) + ["", f"Other languages, which `download <corpus> --languages <language> ...` saves: {other_languages()}."])
+
+
+def catalogue(names=(), languages=None, access=None):
+    """What the catalogue says of the corpora: one line for each of them, or the whole description of the ones that are named."""
+    if names and (languages is not None or access is not None):
+        raise store.CorpusError("--languages and --access choose corpora of the catalogue: the corpora that are named are described whatever their languages and the way they are obtained")
+    if names:
+        return "\n\n".join(described(corpus_of(name, of_the_benchmark=True)) for name in names)
+    corpora, _ = chosen(languages, access)
+    table = [["corpus", "languages", "access", "licence", "source", "what it is"]]
+    table += [[corpus.name, ", ".join(corpus.languages()), corpus.access, corpus.licence or "-", place_of(corpus), corpus.description or "-"] for corpus in corpora]
+    return "\n".join(in_columns(table))
+
+
+def described(corpus):
+    """The whole description of a corpus of the catalogue: what its class says, and what is saved of it."""
+    subsets = [f"{language}: {', '.join(subset or '-' for subset in corpus.in_languages([language]))}" for language in corpus.languages()]
+    files = [f"{name}  {sha256}  {url}" + (f"  ({subset})" if subset else "")
+             for subset, of_the_subset in getattr(corpus.source, "files", {}).items() for name, (url, sha256) in of_the_subset.items()]
+    saved = [f"{subset} ({manifest['saved']})" for name, subset, manifest in store.saved_corpora() if name == registry.name_of(corpus.name)]
+    lines = [
+        ("module", type(corpus).__module__),
+        ("page", corpus.homepage or "-"),
+        ("access", corpus.access),
+        ("licence", corpus.licence or ("the one that the HuggingFace Hub gives" if isinstance(corpus.source, sources.Hub) else "-")),
+        ("source", place_of(corpus)),
+        *(("subsets" if number == 0 else "", line) for number, line in enumerate(subsets)),
+        *(("files" if number == 0 else "", line) for number, line in enumerate(files)),
+        ("saved", ", ".join(saved) if saved else "no. " + store.how_to_save(corpus.name, None)),
+    ]
+    width = max(len(name) for name, _ in lines)
+    return "\n".join([f"{corpus.name}: {corpus.description or '-'}"] + [f"    {name.ljust(width)}  {value}" for name, value in lines])
 
 
 def saved_subsets(name, subset=None):
@@ -340,7 +410,9 @@ def main():
     if args.command == "download":
         download(args.corpora, args.force, args.subset, args.revision, args.languages)
     elif args.command == "list":
-        print(listed())
+        print(listed(args.languages, args.access))
+    elif args.command == "catalogue":
+        print(catalogue(args.corpora, args.languages, args.access))
     elif args.command == "info":
         info(args.corpus, args.subset)
     elif args.command == "verify":

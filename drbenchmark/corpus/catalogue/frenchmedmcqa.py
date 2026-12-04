@@ -15,3 +15,4 @@ from ..sources import Hub
 
 class FrenchMedMCQA(Corpus):
     source = Hub("DrBenchmark/FrenchMedMCQA")
+    homepage = "https://aclanthology.org/2022.louhi-1.5.pdf"

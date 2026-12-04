@@ -275,7 +275,7 @@ def test_download_of_a_corpus_says_the_library_and_not_its_source(monkeypatch, t
     from drbenchmark.corpus import cli
 
     use_stores(monkeypatch, tmp_path)
-    monkeypatch.setattr(sources, "download", lambda url, target: pytest.fail(f"{url} is downloaded before the library is looked for"))
+    monkeypatch.setattr(sources, "download", lambda url, target, token=False: pytest.fail(f"{url} is downloaded before the library is looked for"))
     monkeypatch.setitem(sys.modules, "datasets", None)
     # A corpus of the HuggingFace Hub, and one that is read where its authors distribute it: its files are not downloaded first
     for corpus in ("FrenchMedMCQA", next(corpus.name for corpus in registry.CORPORA.values() if getattr(corpus.source, "kind", None) == "web")):

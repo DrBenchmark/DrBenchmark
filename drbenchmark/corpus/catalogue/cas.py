@@ -15,4 +15,5 @@ from ..sources import Hub
 
 class CAS(Corpus):
     source = Hub("DrBenchmark/CAS")
+    homepage = "http://natalia.grabar.free.fr/resources.php"
     subsets = ("pos", "cls", "ner_neg", "ner_spec")

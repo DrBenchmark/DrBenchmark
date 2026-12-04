@@ -33,6 +33,7 @@ class MedExpQA(Corpus):
         "data/fr/test.fr.casimedicos.rag.jsonl": "af484feba8c5af37aba3c9e21bafb769a1a72df4ce14eea081feafb7972f55e0",
     })
     licence = "cc-by-4.0"
+    homepage = "https://huggingface.co/datasets/HiTZ/MedExpQA"
 
     def convert(self, directory, subset=None):
         """The corpus, from the directory of its files: its three splits. It has no subset."""

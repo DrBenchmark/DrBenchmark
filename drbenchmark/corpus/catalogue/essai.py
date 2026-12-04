@@ -15,4 +15,5 @@ from ..sources import Hub
 
 class ESSAI(Corpus):
     source = Hub("DrBenchmark/ESSAI")
+    homepage = "https://web.archive.org/web/20240506123112/http://clementdalloux.fr/?page_id=28"
     subsets = ("pos", "cls", "ner_neg", "ner_spec")

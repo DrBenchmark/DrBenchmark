@@ -242,3 +242,55 @@ def test_files_are_converted_by_the_corpus_that_is_named(tmp_path):
         sources.convert("fracco", str(tmp_path))
     with pytest.raises(NotImplementedError, match="QUAERO is not read from files"):
         sources.convert("quaero", str(tmp_path))
+
+
+def test_files_of_a_repository_of_github_are_the_ones_of_a_commit():
+    source = sources.GitHub("someone/corpus", "0123abc4567890", {"data/train set.conll": "a" * 64, "LICENSE": "b" * 64})
+    assert source.files == {None: {
+        "data/train set.conll": ("https://raw.githubusercontent.com/someone/corpus/0123abc4567890/data/train%20set.conll", "a" * 64),
+        "LICENSE": ("https://raw.githubusercontent.com/someone/corpus/0123abc4567890/LICENSE", "b" * 64),
+    }}
+    assert (source.repository, source.commit, source.kind, source.reached) == ("someone/corpus", "0123abc4567890", "web", sources.WEB) and isinstance(source, sources.Web)
+    # The name of a file is written in its address as an address has it: the file keeps its name where it is downloaded
+    assert sources.Zenodo(1, {"my corpus.zip": "c" * 64}).files[None] == {"my corpus.zip": ("https://zenodo.org/records/1/files/my%20corpus.zip?download=1", "c" * 64)}
+    # Where a corpus is, as the catalogue shows it
+    assert source.where == "GitHub, files of someone/corpus at the commit 0123abc" and sources.Zenodo(17284817, {}).where == "Zenodo, record 17284817"
+    assert sources.HubFiles("HiTZ/MedExpQA", "78b57699763e00e3", {}).where == "HuggingFace Hub, files of HiTZ/MedExpQA at the commit 78b5769"
+    assert sources.Hub("DrBenchmark/CAS").where == "HuggingFace Hub, DrBenchmark/CAS" and sources.Hub("Someone/Data", "v1").where == "HuggingFace Hub, Someone/Data at v1"
+    assert sources.Web({}).where == "the web"
+
+
+def test_corpus_says_how_it_is_obtained_and_where_it_is_described():
+    class Mine(registry.Corpus):
+        source = sources.Hub("Someone/Data")
+        homepage = "https://example.org/mine"
+
+    # A corpus that has a source is downloaded as it is, unless its class says that its conditions are to accept first
+    assert (Mine().access, Mine().homepage, registry.Corpus.access, registry.Corpus.homepage) == ("open", "https://example.org/mine", None, None)
+    assert type("Gated", (Mine,), {"access": base.CONDITIONS})().access == "conditions"
+    # A corpus that has no source is prepared from files that are asked for
+    assert type("Asked", (registry.Corpus,), {})().access == "request" == base.REQUEST and base.ACCESS == ("open", "conditions", "request")
+    assert registry.Corpus("Someone/Data", (None,), sources.Hub("Someone/Data")).access == "open"
+    for name, parents, access in (("Wrong", (Mine,), "request"), ("Wrong", (registry.Corpus,), "open"), ("Wrong", (registry.Corpus,), "conditions"), ("Wrong", (Mine,), "free")):
+        with pytest.raises(ValueError) as error:
+            type(name, parents, {"access": access})()
+        assert str(error.value) == "Wrong: `access` is open or conditions for a corpus that has a source, and request for a corpus that has none, whose files are asked for"
+
+    # What a corpus is: the first line of its module, after its name
+    assert registry.CORPORA["fracco"].description == "clinical cases of oncology in French, annotated by hand with the entities of the ICD-O classification."
+    assert registry.Corpus("Someone/Data", (None,), sources.Hub("Someone/Data")).description is None
+    # A class whose module is not one that is loaded has no description
+    assert type("Elsewhere", (registry.Corpus,), {"__module__": "a_module_that_is_not_loaded"})().description is None
+
+
+def test_corpora_of_the_catalogue_have_their_page():
+    """Each corpus says how it is obtained and has the page that the README of the repository gives it."""
+    import re
+
+    readme = (REPO / "README.md").read_text(encoding="utf-8")
+    datasets = readme[readme.index("\n## Datasets\n"):readme.index("\n## Documentation\n")]
+    pages = {name.replace("-", "").lower(): page for name, page in re.findall(r"^\[([^\]]+)\]\(([^)]+)\)", datasets, re.M)}
+    assert {name: corpus.homepage for name, corpus in registry.CORPORA.items()} == pages and all(page.startswith(("http://", "https://")) for page in pages.values())
+    # DEFT-2019 is the one whose files are asked for
+    assert {name for name, corpus in registry.CORPORA.items() if corpus.access != base.OPEN} == {"deft2019"} and registry.CORPORA["deft2019"].access == base.REQUEST
+    assert all(corpus.description and corpus.description.endswith(".") for corpus in registry.CORPORA.values())

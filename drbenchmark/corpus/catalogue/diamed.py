@@ -15,3 +15,4 @@ from ..sources import Hub
 
 class DiaMED(Corpus):
     source = Hub("DrBenchmark/DiaMED")
+    homepage = "https://huggingface.co/datasets/DrBenchmark/DiaMED"
