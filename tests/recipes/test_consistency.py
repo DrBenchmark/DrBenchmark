@@ -218,9 +218,10 @@ def test_tests_are_laid_out_as_the_package():
     directories = sorted(path.name for path in tests.iterdir() if path.is_dir() and not path.name.startswith((".", "__")))
     assert directories == sorted(packages + ["docs", "recipes"])
     assert all(list((tests / directory).glob("test_*.py")) for directory in directories)
-    # What is not about one sub-package: the functions of the package itself, the files of the dependencies, and what stands for the HuggingFace Hub
+    # What is not about one sub-package: the functions of the package itself, the files of the dependencies, what stands for the HuggingFace Hub,
+    # and the small files that are written as the authors of the corpora distribute theirs
     assert sorted(path.name for path in tests.glob("*.py")) == [
-        "conftest.py", "fake_hub.py", "helpers.py", "minimum_versions.py", "synthetic.py", "test_api.py", "test_dependencies.py"]
+        "conftest.py", "distributed.py", "fake_hub.py", "helpers.py", "minimum_versions.py", "synthetic.py", "test_api.py", "test_dependencies.py"]
     # A test file is imported by its path: the directories are not packages
     assert not list(tests.rglob("__init__.py"))
     assert "--import-mode=importlib" in (REPO / "pytest.ini").read_text() and "pythonpath = . tests" in (REPO / "pytest.ini").read_text()

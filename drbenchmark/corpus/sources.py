@@ -5,6 +5,7 @@ is written in the manifest of the corpus. Whatever the source, the corpus is the
 same format, which is the only one that the runs read: see `store`.
 """
 
+import contextlib
 import copy
 import hashlib
 import os
@@ -14,6 +15,7 @@ import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
+import zipfile
 
 from . import formats
 
@@ -123,16 +125,47 @@ def is_archive(name):
     return name.lower().endswith(tuple(extension for _, extensions, _ in shutil.get_unpack_formats() for extension in extensions))
 
 
-def unpack(archive, directory, url):
+def unpack(archive, directory, url, only=None):
     """Unpack an archive of the web in a directory.
 
     The archive is not trusted: a file of a tar archive is refused when it would be written out
-    of the directory, and a file of a zip archive is written in it whatever its name says.
+    of the directory, and a file of a zip archive whose name would lead out of it is not
+    written. `only` says, from the name that a file has in the archive, whether it is
+    unpacked: every file is, without it. An archive may have much more than what a corpus is
+    made of.
     """
     try:
-        shutil.unpack_archive(archive, directory, **({"filter": "data"} if tarfile.is_tarfile(archive) else {}))
-    except (shutil.ReadError, ValueError, tarfile.TarError) as error:
+        if only is None:
+            shutil.unpack_archive(archive, directory, **({"filter": "data"} if tarfile.is_tarfile(archive) else {}))
+        elif tarfile.is_tarfile(archive):
+            # A tar archive first: one whose last file is a zip archive would be read as this zip archive
+            with tarfile.open(archive) as packed:
+                packed.extractall(directory, [member for member in packed.getmembers() if only(member.name)], filter="data")
+        else:
+            with zipfile.ZipFile(archive) as packed:
+                # A name that is absolute, or that goes up a directory, is the one of no file of the directory: it is not written
+                packed.extractall(directory, [name for name in packed.namelist() if only(name) and not name.startswith("/") and ".." not in name.split("/")])
+    except (shutil.ReadError, ValueError, tarfile.TarError, zipfile.BadZipFile) as error:
         raise SourceError(f"{url} is not an archive that can be unpacked: {error}")
+
+
+@contextlib.contextmanager
+def several_subsets(source):
+    """While several subsets of a corpus are read from its source, one after the other: the files that they are made of are downloaded once.
+
+    A source of the web then keeps the files that it downloaded for the next subset that is
+    made of the same ones (`Web.fetch`): they are removed at the end, whatever happened.
+    Another source has nothing to keep.
+    """
+    keeps = isinstance(source, Web)
+    if keeps:
+        source.keeps = True
+    try:
+        yield source
+    finally:
+        if keeps:
+            source.keeps = False
+            source.forget()
 
 
 class Hub:
@@ -282,23 +315,30 @@ class Web:
     unpacked next to the other files. `converter` is the name, in lower case, of the corpus of
     the catalogue that reads the directory of the files and gives the three splits (`convert`).
     The class of a corpus does not give it: the source of a corpus converts with this corpus
-    (`of`), whether the catalogue has it or not, and is described with its name.
+    (`of`), whether the catalogue has it or not, and is described with its name. `unpacked`
+    says which files of an archive are unpacked, from their names in it, for an archive that
+    has much more than the corpus: see `unpack`.
     """
 
     kind = "web"
     label = "the web"
     reached = WEB
 
-    def __init__(self, files, converter=None, licence=None):
+    def __init__(self, files, converter=None, licence=None, unpacked=None):
         # The files of each subset: {subset: {name of the file: (address, SHA-256)}}
         self.files = files
         self.converter = converter
         self.licence = licence
+        self.unpacked = unpacked
         # What makes the corpus of the files, for the source of a corpus: without it, the corpus of the catalogue that `converter` names does
         self.converts = None
         # Whether the files are asked for with the token of the account of the HuggingFace Hub: the ones of a corpus that has conditions
         self.token = False
         self.fetched = None
+        # Whether the files that are downloaded are kept for another subset that is made of the same ones, which what saves several
+        # subsets asks for (`several_subsets`); then the files that were downloaded last, and the directory that has them: see `fetch`
+        self.keeps = False
+        self.kept = None
 
     @property
     def where(self):
@@ -323,15 +363,42 @@ class Web:
             if found != sha256:
                 raise SourceError(f"{url} does not have the SHA-256 that is expected: {found} instead of {sha256}")
             if is_archive(name):
-                unpack(target, directory, url)
+                unpack(target, directory, url, self.unpacked)
+
+    def forget(self):
+        """Remove the files that were kept for another subset: see `fetch`."""
+        if self.kept is not None:
+            self.kept[1].cleanup()
+            self.kept = None
 
     def fetch(self, subset):
+        """The corpus that the files of a subset make: they are downloaded in a directory that is removed once the corpus is made.
+
+        Several subsets of a corpus may be made of the same files, as the ones of one archive.
+        While what saves several subsets asks for it (`several_subsets`), the directory is kept
+        for the next subset that is asked for, which downloads nothing when it is made of these
+        files: it is removed by `forget`, and when other files are downloaded. Otherwise the
+        directory of a subset is removed as any other: a run that reads one subset keeps nothing.
+        """
         # The library that a converter makes the corpus with: when it is not installed, it is said before the files are downloaded
         import datasets  # noqa: F401
-        with tempfile.TemporaryDirectory(prefix="drbenchmark_") as directory:
-            self.download(subset, directory)
+        files = self.files[subset]
+        if self.kept is None or self.kept[0] != files:
+            self.forget()
+            directory = tempfile.TemporaryDirectory(prefix="drbenchmark_")
+            try:
+                self.download(subset, directory.name)
+            except BaseException:
+                directory.cleanup()
+                raise
+            self.kept = (files, directory)
+        directory = self.kept[1]
+        try:
             self.fetched = subset
-            return self.converts(directory, subset) if self.converts is not None else convert(self.converter, directory, subset)
+            return self.converts(directory.name, subset) if self.converts is not None else convert(self.converter, directory.name, subset)
+        finally:
+            if not self.keeps or not any(other != subset and of_the_other == files for other, of_the_other in self.files.items()):
+                self.forget()
 
     def describe(self):
         """The converter, and the files of the subset that was read last, with their addresses and their SHA-256."""
@@ -361,8 +428,8 @@ class Zenodo(Web):
     corpus is another record. The files of the subsets of a corpus are given by subset.
     """
 
-    def __init__(self, record, files, converter=None, licence=None):
-        super().__init__(addressed(files, lambda name: f"https://zenodo.org/records/{record}/files/{name}?download=1"), converter, licence)
+    def __init__(self, record, files, converter=None, licence=None, unpacked=None):
+        super().__init__(addressed(files, lambda name: f"https://zenodo.org/records/{record}/files/{name}?download=1"), converter, licence, unpacked)
         self.record = record
 
     @property

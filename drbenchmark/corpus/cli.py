@@ -171,13 +171,15 @@ def download(names, force, only_subset=None, revision=None, languages=None):
             if not isinstance(corpus.source, sources.Hub):
                 raise store.CorpusError(f"--revision is the revision of a corpus of the HuggingFace Hub: the files of {corpus.name} are the ones that their SHA-256 say")
             corpus = corpus.with_source(sources.Hub(corpus.source.repository, revision))
-        for subset in subsets:
-            path = store.directory(corpus.name, subset)
-            if store.is_saved(path) and not force:
-                logging.info(f">> {named(corpus.name, subset)} is saved in {path}")
-                continue
-            logging.info(f">> Downloading {named(corpus.name, subset)}")
-            store.fetch(corpus, subset, path, language=language)
+        # The files that several subsets of the corpus are made of are downloaded once, and kept from one subset to the next
+        with sources.several_subsets(corpus.source):
+            for subset in subsets:
+                path = store.directory(corpus.name, subset)
+                if store.is_saved(path) and not force:
+                    logging.info(f">> {named(corpus.name, subset)} is saved in {path}")
+                    continue
+                logging.info(f">> Downloading {named(corpus.name, subset)}")
+                store.fetch(corpus, subset, path, language=language)
         # What is downloaded again is what the command saves: the subsets of the other languages are the ones of `--languages`
         for subset in corpus.in_languages(corpus.languages()[1:]) if force and languages is None else ():
             if store.is_saved(store.directory(corpus.name, subset)):

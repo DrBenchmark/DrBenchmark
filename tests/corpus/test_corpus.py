@@ -843,6 +843,138 @@ def test_files_of_a_subset_are_downloaded_under_their_names(tmp_path):
     assert source.describe() == ({"type": "web", "converter": "deft2019", "files": {}}, None)
 
 
+def test_files_that_several_subsets_are_made_of_are_downloaded_once(tmp_path, monkeypatch):
+    """The subsets of a corpus may be made of one archive: while several subsets are saved, it is downloaded for the first one that is asked for, and kept for the next one that is made of it."""
+    url, digest = distribution_archive(tmp_path / "web")
+    other = shutil.copy(url[len("file://"):], tmp_path / "web" / "other.zip")
+    converted, downloaded, read = [], [], sources.download
+
+    def converts(directory, subset):
+        converted.append((subset, directory, sorted(os.listdir(directory))))
+        if subset == "broken":
+            raise ValueError("These files are not a corpus")
+        return registry.CORPORA["deft2019"].convert(directory, None)
+
+    monkeypatch.setattr(sources, "download", lambda address, target, token=False: downloaded.append(address) or read(address, target, token))
+    # The directories that are made for the downloads are named here until the end: none is removed because nothing names it any more
+    made, make = [], sources.tempfile.TemporaryDirectory
+    monkeypatch.setattr(sources.tempfile, "TemporaryDirectory", lambda *arguments, **options: made.append(make(*arguments, **options)) or made[-1])
+    shared = {"distribution.zip": (url, digest)}
+    source = sources.Web({"first": shared, "second": dict(shared), "alone": {"other.zip": ("file://" + str(other), digest)}, "broken": {"other.zip": ("file://" + str(other), digest)},
+                          "last": {"last.zip": (url, digest)}}, "mine")
+    source.converts = converts
+
+    # What reads one subset keeps nothing: the directory of the files is removed once the corpus is made, as the one of a corpus that has no subset
+    assert len(source.fetch("first")["train"]) == 17 and downloaded == [url] and source.kept is None and not os.path.isdir(converted[-1][1])
+    assert converted[-1][2] == sorted(["DEFT-cas-cliniques", "distribution-corpus.txt", "distribution.zip"])
+    with sources.several_subsets(source) as several:
+        assert several is source and source.keeps
+        files_are_kept_from_one_subset_to_the_next(source, shared, url, other, converted, downloaded)
+    # Nothing is kept afterwards, and what was is removed whatever happened meanwhile
+    assert not source.keeps and source.kept is None
+    with pytest.raises(ValueError, match="These files are not a corpus"):
+        with sources.several_subsets(source):
+            source.fetch("broken")
+    assert not source.keeps and source.kept is None and not os.path.isdir(converted[-1][1])
+    # A source that downloads no file has nothing to keep
+    hub = sources.Hub("Someone/Data")
+    with sources.several_subsets(hub) as several:
+        assert several is hub and not hasattr(hub, "keeps")
+    # What is downloaded and is not what is expected is not kept
+    wrong = sources.Web({"first": {"distribution.zip": (url, "0" * 64)}, "second": {"distribution.zip": (url, "0" * 64)}}, "deft2019")
+    before = len(made)
+    with sources.several_subsets(wrong):
+        with pytest.raises(sources.SourceError, match="does not have the SHA-256 that is expected"):
+            wrong.fetch("first")
+        # Its directory is removed at once, and not when the error is forgotten
+        assert wrong.kept is None and wrong.fetched is None and len(made) == before + 1 and not os.path.isdir(made[-1].name)
+    assert len(made) > 5 and not any(os.path.isdir(directory.name) for directory in made)
+
+
+def files_are_kept_from_one_subset_to_the_next(source, shared, url, other, converted, downloaded):
+    """What a source of the web does while several subsets are saved: `downloaded` has one address so far, the one of the files of the first subset."""
+    assert len(source.fetch("first")["train"]) == 17 and downloaded == [url, url]
+    # The directory of the files is kept: another subset is made of them
+    kept = converted[-1][1]
+    assert os.path.isdir(kept) and source.kept[0] == shared and source.fetched == "first" and converted[-1][2] == sorted(["DEFT-cas-cliniques", "distribution-corpus.txt", "distribution.zip"])
+    assert len(source.fetch("second")["test"]) == 7 and downloaded == [url, url] and converted[-1][:2] == ("second", kept) and source.fetched == "second"
+    # Other files: the ones that were kept are removed, and these ones are kept for the other subset that is made of them
+    source.fetch("alone")
+    assert downloaded == [url, url, "file://" + str(other)] and not os.path.isdir(kept) and os.path.isdir(converted[-1][1]) and converted[-1][2] == sorted(["DEFT-cas-cliniques", "distribution-corpus.txt", "other.zip"])
+    # A corpus that cannot be made of its files leaves them for the other subset, and what removes them is asked for by what downloads a corpus
+    with pytest.raises(ValueError, match="These files are not a corpus"):
+        source.fetch("broken")
+    assert downloaded == [url, url, "file://" + str(other)] and os.path.isdir(converted[-1][1]) and converted[-1][1] == converted[-2][1]
+    source.forget()
+    assert not os.path.isdir(converted[-1][1]) and source.kept is None
+    source.forget()
+    # The files that no other subset is made of are removed as soon as the corpus is made
+    assert len(source.fetch("last")["train"]) == 17 and source.kept is None and not os.path.isdir(converted[-1][1]) and converted[-1][2] == sorted(["DEFT-cas-cliniques", "distribution-corpus.txt", "last.zip"])
+
+
+def test_only_some_files_of_an_archive_are_unpacked(tmp_path):
+    """An archive may have much more than a corpus is made of: its source says which of its files are unpacked."""
+    members = {"corpus/train/a.txt": "a", "corpus/train/a.ann": "", "corpus/background/b.txt": "b", "README.md": "read me", "../outside.txt": "outside"}
+    packed = tmp_path / "packed.zip"
+    with zipfile.ZipFile(packed, "w") as archive:
+        for name, content in members.items():
+            archive.writestr(name, content)
+
+    def unpacked(directory):
+        return sorted(str(path.relative_to(directory)) for path in directory.rglob("*") if path.is_file())
+
+    def annotated(name):
+        return "/train/" in name or name.endswith("outside.txt")
+
+    # A file of a zip archive whose name would lead out of the directory is not written, whether every file is unpacked or some of them
+    sources.unpack(str(packed), str(tmp_path / "everything"), "the address")
+    assert unpacked(tmp_path / "everything") == ["README.md", "corpus/background/b.txt", "corpus/train/a.ann", "corpus/train/a.txt"]
+    sources.unpack(str(packed), str(tmp_path / "some"), "the address", annotated)
+    assert unpacked(tmp_path / "some") == ["corpus/train/a.ann", "corpus/train/a.txt"] and not list(tmp_path.rglob("outside.txt"))
+    sources.unpack(str(packed), str(tmp_path / "none"), "the address", lambda name: False)
+    assert not (tmp_path / "none").exists() or unpacked(tmp_path / "none") == []
+    # A name that has two full stops and does not go up a directory is the one of a file as another one
+    with zipfile.ZipFile(tmp_path / "dots.zip", "w") as archive:
+        for name in ("corpus/a..txt", "corpus/../b.txt", "/c.txt"):
+            archive.writestr(name, "text")
+    sources.unpack(str(tmp_path / "dots.zip"), str(tmp_path / "dots"), "the address", lambda name: True)
+    assert unpacked(tmp_path / "dots") == ["corpus/a..txt"] and not (tmp_path / "b.txt").exists()
+
+    # A tar archive: the files that are chosen, and one that would be written out of the directory is refused when it is one of them
+    for name, content in members.items():
+        write(tmp_path / "files" / name.replace("../", ""), content)
+    with tarfile.open(tmp_path / "packed.tar.gz", "w:gz") as archive:
+        for name in members:
+            archive.add(tmp_path / "files" / name.replace("../", ""), arcname=name)
+    sources.unpack(str(tmp_path / "packed.tar.gz"), str(tmp_path / "of_tar"), "the address", lambda name: "/train/" in name)
+    assert unpacked(tmp_path / "of_tar") == ["corpus/train/a.ann", "corpus/train/a.txt"]
+    with pytest.raises(sources.SourceError, match="^the address is not an archive that can be unpacked: "):
+        sources.unpack(str(tmp_path / "packed.tar.gz"), str(tmp_path / "refused"), "the address", annotated)
+    assert not (tmp_path / "outside.txt").exists() and not (tmp_path / "refused" / "outside.txt").exists()
+    with pytest.raises(sources.SourceError, match="^the address is not an archive that can be unpacked: "):
+        sources.unpack(str(write(tmp_path / "text.zip", "some text")), str(tmp_path / "refused"), "the address", annotated)
+    # A tar archive that is not compressed and ends with a zip archive is read as the tar archive that it is
+    with tarfile.open(tmp_path / "outer.tar", "w") as archive:
+        archive.add(tmp_path / "files" / "corpus" / "train" / "a.txt", arcname="corpus/train/a.txt")
+        archive.add(packed, arcname="corpus/train/inner.zip")
+    assert zipfile.is_zipfile(tmp_path / "outer.tar")
+    sources.unpack(str(tmp_path / "outer.tar"), str(tmp_path / "of_outer"), "the address", lambda name: "/train/" in name)
+    assert unpacked(tmp_path / "of_outer") == ["corpus/train/a.txt", "corpus/train/inner.zip"]
+
+    # The source of a corpus: the files of its archives that it says, and every file of them without it
+    digest = hashlib.sha256(packed.read_bytes()).hexdigest()
+    files = {"packed.zip": digest}
+    source = sources.Web(sources.addressed(files, lambda name: "file://" + str(tmp_path / name)), unpacked=annotated)
+    source.download(None, str(tmp_path / "downloaded"))
+    assert unpacked(tmp_path / "downloaded") == ["corpus/train/a.ann", "corpus/train/a.txt", "packed.zip"]
+    whole = sources.Web(sources.addressed(files, lambda name: "file://" + str(tmp_path / name)))
+    whole.download(None, str(tmp_path / "whole"))
+    assert unpacked(tmp_path / "whole") == ["README.md", "corpus/background/b.txt", "corpus/train/a.ann", "corpus/train/a.txt", "packed.zip"] and whole.unpacked is None
+    # The source of a record of Zenodo says it in the same way, and the source of a corpus keeps it
+    of_a_record = sources.Zenodo(123, files, unpacked=annotated)
+    assert of_a_record.unpacked is annotated and of_a_record.of(registry.CORPORA["fracco"]).unpacked is annotated and sources.Zenodo(123, files).unpacked is None
+
+
 @pytest.fixture
 def hosts(monkeypatch):
     """Two hosts of the web, on this machine: the HuggingFace Hub, and another one that it redirects to. What each of them was asked, and the token that it was given: [(host, path, token)]."""

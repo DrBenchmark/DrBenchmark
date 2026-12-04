@@ -85,7 +85,7 @@ class FRACCO(Corpus):
 | Source                               | Where the corpus is                                                                                                              |
 |:-------------------------------------|:---------------------------------------------------------------------------------------------------------------------------------|
 | `Hub("DrBenchmark/CAS")`             | A dataset of the HuggingFace Hub that has the splits and the columns that the runs read: the library `datasets` loads it          |
-| `Zenodo(record, files)`              | Files of a record of Zenodo, by their names. A record is one version of what is deposited, and does not change                    |
+| `Zenodo(record, files)`              | Files of a record of Zenodo, by their names. A record is one version of what is deposited, and does not change. `unpacked=` says which files of an archive are unpacked, for one that has much more than the corpus |
 | `HubFiles(repository, commit, files)` | Files of a repository of the HuggingFace Hub, by their paths, at one of its commits: the class makes the corpus of them           |
 | `GitHub(repository, commit, files)`  | Files of a repository of GitHub, by their paths, at one of its commits. A file that is stored with Git LFS is not read there      |
 
