@@ -7,6 +7,7 @@ This module loads no library.
 """
 
 import copy
+import re
 
 from . import sources
 
@@ -20,7 +21,8 @@ class Corpus:
     The class of a corpus of the catalogue gives what follows as attributes of the class, and
     defines `convert` when the corpus is read from files: the corpus is created without anything.
     A dataset that has no class, as a repository of the HuggingFace Hub that is not in the
-    catalogue, is a `Corpus` that is given its name, its subsets and its source.
+    catalogue, is a `Corpus` that is given its name, its subsets and its source: nothing says
+    its language.
     """
 
     #: Its name: the one of its class, when the class gives no other one. Its directory has this name in lower case
@@ -29,7 +31,9 @@ class Corpus:
     subsets = None
     #: Where it comes from, see `sources`: None for a corpus that is prepared from files, with `python -m drbenchmark.corpus.cli prepare`
     source = None
-    #: The subsets that it has in other languages than French, which are not subsets of the benchmark: {language: subsets}
+    #: The language of its subsets, by its ISO 639 code: French for the corpora of the benchmark
+    language = FRENCH
+    #: The same subsets in the other languages that it has, {language: subsets}: the ones of a language are in the order of `subsets`, with None for a subset that the language does not have
     others = {}
     #: Its licence, for a corpus that is read on the web: the HuggingFace Hub says the one of a corpus that is read there
     licence = None
@@ -39,6 +43,8 @@ class Corpus:
         if name is None and described is Corpus:
             raise TypeError("A corpus that has no class of its own is given its name")
         self.name = name or described.name or described.__name__
+        if described is Corpus:
+            self.language = None
         if subsets is not None:
             self.subsets = tuple(subsets)
         if source is not None:
@@ -50,6 +56,11 @@ class Corpus:
                 self.subsets = tuple(self.source.files)
         if self.subsets is None:
             self.subsets = (None,)
+        wrong = [code for code in (self.language, *self.others) if code is not None and not re.fullmatch("[a-z]{2,3}", code)]
+        if wrong:
+            raise ValueError(f"{self.name}: a language is given by its ISO 639 code, in lower case, as fr, en or it: {', '.join(wrong)}")
+        if self.language in self.others or any(len(subsets) != len(self.subsets) for subsets in self.others.values()):
+            raise ValueError(f"{self.name}: `others` has the subsets of each other language than {self.language}, in the order of {self.subsets}, with None for a subset that a language does not have")
 
     def __repr__(self):
         return f"<corpus {self.name}>"
@@ -81,16 +92,22 @@ class Corpus:
         return other
 
     def language_of(self, subset):
-        """The language of a subset of the corpus: French for the ones of the benchmark, None for a subset that is not known here."""
+        """The language of a subset of the corpus: None for a subset that is not known here."""
         if subset in self.subsets:
-            return FRENCH
-        return next((language for language, subsets in self.others.items() if subset in subsets), None)
+            return self.language
+        return next((language for language, subsets in self.others.items() if subset is not None and subset in subsets), None)
 
     def in_languages(self, languages):
-        """The subsets of the corpus in languages, in the order of the languages that are asked: the ones of the benchmark for French."""
-        of_each = {FRENCH: self.subsets, **self.others}
+        """The subsets of the corpus in languages, in the order of the languages that are asked."""
+        of_each = {self.language: self.subsets, **{language: tuple(subset for subset in subsets if subset is not None) for language, subsets in self.others.items()}}
         return tuple(subset for language in dict.fromkeys(languages) for subset in of_each.get(language, ()))
 
+    def in_language(self, subset, language):
+        """The subset that one of the subsets of the corpus is in another of its languages: None when the language does not have it."""
+        if language not in self.others or subset not in self.subsets:
+            return None
+        return self.others[language][self.subsets.index(subset)]
+
     def languages(self):
-        """The languages that the corpus has, French first."""
-        return (FRENCH, *self.others)
+        """The languages that the corpus has: its own, then the other ones."""
+        return (self.language, *self.others)

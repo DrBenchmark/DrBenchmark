@@ -100,7 +100,7 @@ def test_class_of_a_module_is_the_one_that_has_its_name(monkeypatch):
 def test_corpus_is_what_its_class_says():
     class Mine(registry.Corpus):
         subsets = ("one", "two")
-        others = {"en": ("one_en",)}
+        others = {"en": ("one_en", None)}
 
     corpus = Mine()
     assert (corpus.name, corpus.key, corpus.subsets, corpus.source, corpus.licence, corpus.converter) == ("Mine", "mine", ("one", "two"), None, None, None)
@@ -124,6 +124,45 @@ def test_corpus_is_what_its_class_says():
     # The same corpus from another source: the corpus of the catalogue is not changed
     elsewhere = other.with_source(sources.Hub("Someone/Data", "v1"))
     assert (elsewhere.name, elsewhere.subsets, elsewhere.source.revision, other.source.revision) == ("Someone/Data", ("fr",), "v1", None)
+
+
+def test_corpus_says_the_language_of_its_subsets():
+    """A corpus is in its language, French when its class does not say it, and has the same subsets in other ones."""
+    class Mine(registry.Corpus):
+        language = "es"
+        subsets = ("one", "two", "three")
+        others = {"en": ("one_en", None, "three_en"), "fr": (None, "two_fr", None)}
+
+    corpus = Mine()
+    assert corpus.languages() == ("es", "en", "fr")
+    assert [corpus.language_of(subset) for subset in ("one", "three_en", "two_fr", "four", None)] == ["es", "en", "fr", None, None]
+    # The subsets of languages, in the order that the languages are asked in: a language only has the subsets that it has
+    assert corpus.in_languages(["fr", "es", "en", "de", "fr"]) == ("two_fr", "one", "two", "three", "one_en", "three_en")
+    # What a subset of the corpus is in another of its languages: nothing in a language that does not have it
+    assert [corpus.in_language("one", language) for language in ("en", "fr", "es", "de")] == ["one_en", None, None, None]
+    assert (corpus.in_language("two", "fr"), corpus.in_language("three", "en"), corpus.in_language("one_en", "fr"), corpus.in_language("four", "en")) == ("two_fr", "three_en", None, None)
+
+    # A corpus that has no subset has the only subset of each of its other languages
+    class Alone(registry.Corpus):
+        others = {"it": ("italian",)}
+
+    alone = Alone()
+    assert (alone.language, alone.languages(), alone.in_language(None, "it"), alone.language_of(None), alone.language_of("italian")) == ("fr", ("fr", "it"), "italian", "fr", "it")
+    assert alone.in_languages(["it", "fr"]) == ("italian", None)
+
+    # The subsets of another language are the ones of the corpus, one for one, and the language of the corpus is not another one
+    for others in ({"en": ("one_en",)}, {"en": ("a", "b", "c", "d")}, {"en": ("a", "b", "c"), "es": ("d", "e", "f")}):
+        with pytest.raises(ValueError) as error:
+            type("Wrong", (Mine,), {"others": others})()
+        assert str(error.value) == ("Wrong: `others` has the subsets of each other language than es, in the order of ('one', 'two', 'three'), "
+                                    "with None for a subset that a language does not have")
+    # A language is given by its code, in lower case, as the manifest of a corpus writes it
+    for said, wrong in (({"language": "ES"}, "ES"), ({"language": "spanish"}, "spanish"), ({"others": {"EN": ("a", "b", "c"), "fr": ("d", "e", "f"), "f": ("g", "h", "i")}}, "EN, f")):
+        with pytest.raises(ValueError) as error:
+            type("Wrong", (Mine,), said)()
+        assert str(error.value) == f"Wrong: a language is given by its ISO 639 code, in lower case, as fr, en or it: {wrong}"
+    # A dataset that has no class does not say its language
+    assert registry.Corpus("Someone/Data", (None,), sources.Hub("Someone/Data")).language is None and Mine.language == "es" and registry.Corpus.language == "fr"
 
 
 def test_corpus_of_the_web_is_added_with_its_files():

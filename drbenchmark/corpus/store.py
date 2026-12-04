@@ -245,9 +245,9 @@ def how_to_save(dataset, subset):
                 f"`python -m drbenchmark.corpus.cli prepare {corpus.name} --from <directory>` (see the README of its recipe).")
     # A dataset of the Hub that is not a corpus of the benchmark is saved by the name of its repository
     of_the_subset = f" --subset {subset}" if subset and not registry.is_of_the_benchmark(dataset) else ""
-    # The subsets of a corpus of the benchmark that are saved without their language are the French ones
+    # The subsets of a corpus that are saved without their language are the ones of its own language: French, for a corpus of the benchmark
     language = registry.language_of(dataset, subset)
-    in_its_language = f" --languages {language}" if language not in (None, registry.FRENCH) else ""
+    in_its_language = f" --languages {language}" if language not in (None, corpus.language) else ""
     return f"Save it with `python -m drbenchmark.corpus.cli download {corpus.name}{of_the_subset}{in_its_language}`, {corpus.source.reached}."
 
 

@@ -278,9 +278,18 @@ def test_every_subset_of_the_registry_is_the_one_of_a_task():
 
 def test_subsets_in_other_languages_are_the_ones_of_the_tasks_in_these_languages():
     """The list of the corpora and the table of the tasks say the same of the other languages: what `download --languages` saves is what `<task>@<language>` reads."""
-    in_the_registry = {(name, language, subset) for name, corpus in registry.CORPORA.items() for language, subsets in corpus.others.items() for subset in subsets}
+    in_the_registry = {(name, language, subset) for name, corpus in registry.CORPORA.items() for language in corpus.others for subset in corpus.in_languages([language])}
     of_the_tasks = {(task.split("-")[0], language, subset) for task, languages in tasks.OTHER_LANGUAGES.items() for language, subset in languages.items()}
     assert in_the_registry == of_the_tasks and len(in_the_registry) == 17
+    # The tasks follow from what the classes of the corpora say: a task is in the languages that have its subset, in their order
+    assert tasks.OTHER_LANGUAGES == {
+        "e3c-ner_clinical": {"eu": "Basque_clinical", "en": "English_clinical", "it": "Italian_clinical", "es": "Spanish_clinical"},
+        "e3c-ner_temporal": {"eu": "Basque_temporal", "en": "English_temporal", "it": "Italian_temporal", "es": "Spanish_temporal"},
+        "mantragsc-ner_emea": {"de": "de_emea", "en": "en_emea", "es": "es_emea", "nl": "nl_emea"},
+        "mantragsc-ner_medline": {"de": "de_medline", "es": "es_medline", "nl": "nl_medline"},
+        "mantragsc-ner_patents": {"de": "de_patents", "en": "en_patents"},
+    }
+    assert [list(languages) for languages in tasks.OTHER_LANGUAGES.values()] == [["eu", "en", "it", "es"]] * 2 + [["de", "en", "es", "nl"], ["de", "es", "nl"], ["de", "en"]]
     # A subset is in one language, and the French ones are the subsets of the benchmark
     subsets = [(name, subset) for name, _, subset in in_the_registry]
     assert len(set(subsets)) == len(subsets) and not set(subsets) & {(name, subset) for name, corpus in registry.CORPORA.items() for subset in corpus.subsets}
@@ -926,6 +935,30 @@ def test_download_saves_the_subsets_of_other_languages(corpus_command, repositor
     corpus_command("download", "Someone/Other")
     assert read_json(repository / "corpora" / "someone__data" / "x" / "corpus.json")["language"] == "de"
     assert read_json(repository / "corpora" / "someone__other" / "default" / "corpus.json")["language"] is None
+
+
+def test_corpus_in_another_language_is_saved_as_the_other_ones(corpus_command, repository, hub, monkeypatch):
+    """The subsets of a corpus are in its language: they are the ones that are saved without a language, and its other languages are asked for."""
+    class Spanish(registry.Corpus):
+        source = sources.Hub("Someone/Spanish")
+        language = "es"
+        others = {"en": ("english",)}
+
+    monkeypatch.setitem(registry.CORPORA, "spanish", Spanish())
+    assert (registry.language_of("Spanish"), registry.language_of("DrBenchmark/Spanish", "english"), registry.language_of("Spanish", "french")) == ("es", "en", None)
+    on_the_hub = "on a machine that has access to the HuggingFace Hub."
+    assert store.how_to_save("DrBenchmark/Spanish", None) == "Save it with `python -m drbenchmark.corpus.cli download Spanish`, " + on_the_hub
+    assert store.how_to_save("DrBenchmark/Spanish", "english") == "Save it with `python -m drbenchmark.corpus.cli download Spanish --languages en`, " + on_the_hub
+    assert next(line for line in corpus_command("list").splitlines() if line.startswith("Spanish")).split() == ["Spanish", "-", "es", "HuggingFace", "Hub", "no", "-", "-", "-"]
+
+    corpus_command("download", "Spanish")
+    path = repository / "corpora" / "spanish"
+    assert sorted(directory.name for directory in path.iterdir()) == ["default"] and read_json(path / "default" / "corpus.json")["language"] == "es"
+    corpus_command("download", "spanish", "--languages", "en", "es")
+    assert sorted(directory.name for directory in path.iterdir()) == ["default", "english"] and read_json(path / "english" / "corpus.json")["language"] == "en"
+    assert hub == [("Someone/Spanish", None), ("Someone/Spanish", "english")]
+    assert [line.split()[:3] for line in corpus_command("list").splitlines() if line.startswith("Spanish")] == [["Spanish", "-", "es"], ["Spanish", "english", "en"]]
+    assert refused(corpus_command, "download", "Spanish", "--languages", "fr").startswith("Spanish has no subset in fr: its subsets are in es, en. ")
 
 
 def test_download_refuses_the_languages_that_it_cannot_save(corpus_command, repository, hub):

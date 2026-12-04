@@ -50,7 +50,7 @@ def arguments():
                                "Another dataset of the Hub is given by the name of its repository: `organisation/dataset`.")
     download.add_argument("--subset", default=None, help="Subset to save of a dataset that is not a corpus of the benchmark (default: it has none).")
     download.add_argument("--languages", nargs="+", default=None, metavar="LANGUAGE",
-                          help="Languages to save of the corpora, by their codes: `--languages en it` (default: fr, the subsets of the benchmark). "
+                          help="Languages to save of the corpora, by their codes: `--languages en it` (default: the language of each corpus, fr for the ones of the benchmark). "
                                f"The corpora that have other languages: {other_languages()}. For a dataset that is not a corpus of the benchmark: the language that it is in.")
     download.add_argument("--revision", default=None, help="Branch, tag or commit to save of one corpus of the Hub (default: the last commit of its main branch).")
     download.add_argument("--force", action="store_true", help="Download again the corpora that are saved: their French subsets, or the ones of --languages.")

@@ -6,7 +6,8 @@ file in `recipes/<recipe>/yaml/`.
 The benchmark is in French. Some of its corpora have the same annotations in other languages:
 a task of such a corpus is also a task in each of them, named with the language after the name
 of the task of the benchmark, `e3c-ner_clinical@en`. It has the script, the YAML file and the
-prompts of the task of the benchmark, and reads another subset of the corpus.
+prompts of the task of the benchmark, and reads another subset of the corpus. The class of a
+corpus says its languages, in `drbenchmark.corpus.catalogue`: the tasks follow from it.
 """
 
 import collections
@@ -16,6 +17,7 @@ import re
 import sys
 
 from .. import paths
+from ..corpus import registry as corpora
 
 
 # What is started for a task: the script of its recipe, with its YAML file and, for a script that
@@ -83,15 +85,41 @@ TASKS = {
 # The language of the tasks of the benchmark, and what is between the name of a task and another language
 FRENCH, IN = 'fr', '@'
 
-# The other languages of the corpora that have several, and the subset that a task reads in each of them: {task: {language: subset}}.
-# The subsets are the ones of the datasets of the benchmark on the HuggingFace Hub, `DrBenchmark/E3C` and `DrBenchmark/MANTRAGSC`
-OTHER_LANGUAGES = {
-    'e3c-ner_clinical': {'eu': 'Basque_clinical', 'en': 'English_clinical', 'it': 'Italian_clinical', 'es': 'Spanish_clinical'},
-    'e3c-ner_temporal': {'eu': 'Basque_temporal', 'en': 'English_temporal', 'it': 'Italian_temporal', 'es': 'Spanish_temporal'},
-    'mantragsc-ner_emea': {'de': 'de_emea', 'en': 'en_emea', 'es': 'es_emea', 'nl': 'nl_emea'},
-    'mantragsc-ner_medline': {'de': 'de_medline', 'es': 'es_medline', 'nl': 'nl_medline'},
-    'mantragsc-ner_patents': {'de': 'de_patents', 'en': 'en_patents'},
-}
+
+def in_the_other_languages(of_the_corpora):
+    """The subset that each task reads in each of the other languages of its corpus: {task: {language: subset}}.
+
+    The class of a corpus says the subsets that it has in other languages, by the subsets of the
+    benchmark: `of_the_corpora` has the corpora by the names of their recipes. A task whose
+    script is given its subset in the table of the tasks is a task in each language that has
+    this subset, and the task of a corpus that has one subset reads the one of each language.
+    The table has to give the subset of a task whose corpus has several subsets and other
+    languages: the YAML file of the task, which gives it too, is not read here.
+
+    The tasks of the table are in French, as the benchmark: the task of a corpus that is in
+    another language has no name yet, and is refused.
+    """
+    found = {}
+    for task, script in TASKS.items():
+        corpus = of_the_corpora.get(task.split('-')[0])
+        if corpus is None:
+            continue
+        if corpus.language != FRENCH:
+            raise ValueError(f"{task}: the tasks of the table are the ones of the benchmark, which is in {FRENCH}, and the corpus {corpus.name} is in {corpus.language}")
+        if not corpus.others:
+            continue
+        if script.subset is None and len(corpus.subsets) != 1:
+            raise ValueError(f"{task}: the corpus {corpus.name} has subsets in other languages, and the table of the tasks does not give the subset that this task reads")
+        subset = corpus.subsets[0] if script.subset is None else script.subset
+        languages = {language: corpus.in_language(subset, language) for language in corpus.others}
+        languages = {language: of_the_language for language, of_the_language in languages.items() if of_the_language is not None}
+        if languages:
+            found[task] = languages
+    return found
+
+
+# The other languages of the corpora that have several, and the subset that a task reads in each of them: {task: {language: subset}}
+OTHER_LANGUAGES = in_the_other_languages(corpora.CORPORA)
 
 
 def named(task, language):

@@ -27,6 +27,54 @@ def test_names_of_the_tasks_in_other_languages():
     assert len(TASKS) == 34 and all(registry.language_of(name) == "fr" and registry.of_the_benchmark(name) == name for name in TASKS)
 
 
+def test_languages_of_the_tasks_follow_from_the_classes_of_the_corpora(monkeypatch):
+    """A task is a task in each other language of its corpus that has the subset which it reads."""
+    from drbenchmark.corpus import registry as corpora
+
+    class Several(corpora.Corpus):
+        subsets = ("a", "b")
+        others = {"en": ("a_en", None), "it": ("a_it", "b_it")}
+
+    class Alone(corpora.Corpus):
+        subsets = ("only",)
+        others = {"es": ("solo",)}
+
+    class Bare(corpora.Corpus):
+        others = {"de": ("german",)}
+
+    script = registry.Script("ner.py", "ner.yaml")
+    monkeypatch.setattr(registry, "TASKS", {
+        # The subset that a task reads is the one that the table gives to its script
+        "several-ner_b": script._replace(subset="b"), "several-ner_a": script._replace(subset="a"), "several-ner_c": script._replace(subset="c"),
+        # A script that is given none reads the only subset of its corpus, and a subset that its corpus does not have is in no other language
+        "alone-cls": script, "bare-mcqa": script, "alone-ner": script._replace(subset="another"),
+        # A corpus that the catalogue does not have
+        "elsewhere-cls": script,
+    })
+    found = registry.in_the_other_languages({"several": Several(), "alone": Alone(), "bare": Bare()})
+    assert found == {"several-ner_b": {"it": "b_it"}, "several-ner_a": {"en": "a_en", "it": "a_it"}, "alone-cls": {"es": "solo"}, "bare-mcqa": {"de": "german"}}
+    # In the order of the tasks, and of the languages of their corpus
+    assert list(found) == ["several-ner_b", "several-ner_a", "alone-cls", "bare-mcqa"] and list(found["several-ner_a"]) == ["en", "it"]
+    assert registry.in_the_other_languages({}) == {}
+
+    # The table gives the subset of a task whose corpus has several subsets and other languages: the YAML file of the task is not read here
+    monkeypatch.setitem(registry.TASKS, "several-cls", script)
+    with pytest.raises(ValueError) as error:
+        registry.in_the_other_languages({"several": Several()})
+    assert str(error.value) == "several-cls: the corpus Several has subsets in other languages, and the table of the tasks does not give the subset that this task reads"
+    # A corpus that has several subsets and no other language says nothing of its tasks
+    assert registry.in_the_other_languages({"several": type("Several", (corpora.Corpus,), {"subsets": ("a", "b")})()}) == {}
+
+    # The tasks of the table are in French: the task of a corpus that is in another language is refused, whatever its other languages
+    class Spanish(corpora.Corpus):
+        language = "es"
+
+    for others in ({}, {"fr": ("french",)}):
+        with pytest.raises(ValueError) as error:
+            registry.in_the_other_languages({"alone": type("Spanish", (Spanish,), {"others": others})()})
+        assert str(error.value) == "alone-cls: the tasks of the table are the ones of the benchmark, which is in fr, and the corpus Spanish is in es"
+
+
 def test_name_of_a_task_says_its_language():
     assert registry.named("e3c-ner_clinical", "en") == "e3c-ner_clinical@en" and registry.named("e3c-ner_clinical", "fr") == "e3c-ner_clinical"
     assert (registry.of_the_benchmark("e3c-ner_clinical@en"), registry.language_of("e3c-ner_clinical@en")) == ("e3c-ner_clinical", "en")

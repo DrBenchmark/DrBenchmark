@@ -8,7 +8,11 @@ says what the toolkit knows of the corpus:
   read it, `Zenodo` or `HubFiles` for the files that its authors distribute, each with its
   SHA-256, and nothing for a corpus whose files have to be acquired first, which is prepared
   from them (`python -m drbenchmark.corpus.cli prepare`): see `sources`;
-- `subsets`: its subsets, and `others`, the ones that it has in other languages than French;
+- `subsets`: its subsets, and `language`, the language that they are in, which is French when
+  the class does not say it;
+- `others`: the same subsets in the other languages that the corpus has, by language. A task
+  of the corpus is then a task in each of these languages, `e3c-ner_clinical@en`, when the
+  table of the tasks gives its subset or the corpus has one subset;
 - `licence`: its licence, when it is read from files;
 - `convert`: what makes its splits of the files of a directory, for a corpus that is read from
   files. The columns are the ones of the kind of its task: see `docs/adding_a_task.md`.

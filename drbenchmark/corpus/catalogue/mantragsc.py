@@ -21,9 +21,10 @@ from ..sources import Hub
 class MANTRAGSC(Corpus):
     source = Hub("DrBenchmark/MANTRAGSC")
     subsets = ("fr_emea", "fr_medline", "fr_patents")
+    # A language does not have every source
     others = {
         "de": ("de_emea", "de_medline", "de_patents"),
-        "en": ("en_emea", "en_patents"),
-        "es": ("es_emea", "es_medline"),
-        "nl": ("nl_emea", "nl_medline"),
+        "en": ("en_emea", None, "en_patents"),
+        "es": ("es_emea", "es_medline", None),
+        "nl": ("nl_emea", "nl_medline", None),
     }

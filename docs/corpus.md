@@ -75,7 +75,8 @@ class FRACCO(Corpus):
 |:-----------------------------|:--------------------------------------------------------------------------------------------------------------------------------------------|
 | `source`                     | Where the corpus comes from: see below. Without it, the corpus is prepared from files that have to be acquired first, as DEFT-2019          |
 | `subsets`                    | Its subsets. Without them, a corpus has none, or the ones of its files when it is read where its authors distribute it                      |
-| `others`                     | The subsets that it has in [other languages](#other-languages) than French, by language                                                     |
+| `language`                   | The language of its subsets, by its ISO 639 code. Without it, the corpus is in French, as the benchmark                                     |
+| `others`                     | The same subsets in the [other languages](#other-languages) that it has, by language: the tasks in these languages follow from it           |
 | `licence`                    | Its licence, for a corpus that is read from files: the Hub gives the one of a corpus that is read there                                     |
 | `convert(directory, subset)` | What makes the splits of a subset of the files of a directory, for a corpus that is read from files: the files as they are distributed      |
 
@@ -107,6 +108,8 @@ python -m drbenchmark.corpus.cli download --languages es          # the Spanish 
 ```
 
 `--languages` names languages by their ISO 639 codes. A corpus that is named has to have each of them, and without a corpus the ones that have none of them are left. The subsets are saved as the French ones are, in `corpora/e3c/English_clinical/`, with their language in their manifests: `list` shows the ones that are saved after the French subsets of their corpus, and ends with the languages that can be saved.
+
+The class of a corpus says the subsets that it has in other languages, in the order of its own, with `None` for the one that a language does not have: `"en": ("en_emea", None, "en_patents")` for the English subsets of MantraGSC, which has no titles of Medline in English. The tasks in other languages follow from it, for a task whose line of the table of the tasks gives its subset, as the ones of E3C and of MantraGSC, and for the task of a corpus that has one subset. The YAML file of a task, which gives its subset too, is not read for this: a task whose corpus has several subsets and other languages is refused until its line of the table gives its subset.
 
 A task reads such a subset under the name of the task of the benchmark, followed by the language: `e3c-ner_clinical@en`. It is trained and tested as any task, and a model that was trained in French is tested in another language with `--test e3c-ner_clinical@en`: see [train.md](./train.md). With the network, the first run of such a task saves its subset, as for any corpus.
 

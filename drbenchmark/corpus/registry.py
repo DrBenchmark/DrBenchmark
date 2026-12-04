@@ -4,8 +4,8 @@ Each corpus has a module of its own in `catalogue`, with its class: the corpora 
 the modules that the catalogue has, and there is no list to add a corpus to.
 
 The benchmark is in French: the subsets of its corpora are French ones. Some corpora have the same
-annotations in other languages, in other subsets of their dataset: they are named with their
-language in the class of the corpus, and are saved when they are asked for.
+annotations in other languages, in other subsets of their dataset: the class of the corpus names
+them by language, and they are saved when they are asked for.
 """
 
 from . import catalogue, sources
