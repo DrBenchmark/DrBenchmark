@@ -59,7 +59,9 @@ def test_nothing_names_what_moved():
     """
     earlier = ("TUTORIAL.md", "ADDING_A_TASK.md", "tools/README.md", "models.txt", "run_all_slurm", "run_all_jean_zay", "run_one_jean_zay",
                "save_models", "local_hf_", "remove-kept-models", "write-slurm-script", "python run.py", "python predict.py", "stats/",
-               "fewshot", "plot-few-shot")
+               "fewshot", "plot-few-shot",
+               # The launchers were with the scripts of their recipe: they are in its directory
+               "scripts/run", "cd scripts")
     for page in PAGES + OTHER_PAGES:
         if page.name == "migration.md":
             continue

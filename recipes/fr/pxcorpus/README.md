@@ -26,7 +26,7 @@ The corpus is saved in `corpora/pxcorpus/default/`, at the root of the repositor
 The launchers can be run from any directory: they find their files from their own location.
 
 ```bash
-cd scripts/
+cd recipes/fr/pxcorpus/
 bash run_ner.sh "Dr-BERT/DrBERT-7GB"
 bash run_cls.sh "Dr-BERT/DrBERT-7GB"
 ```

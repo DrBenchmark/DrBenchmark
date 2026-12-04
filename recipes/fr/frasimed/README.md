@@ -33,7 +33,7 @@ python -m drbenchmark.train.cli --tasks frasimed-ner --models "Dr-BERT/DrBERT-7G
 Or with the launcher of the task, which can be run from any directory:
 
 ```bash
-bash recipes/fr/frasimed/scripts/run_ner.sh "Dr-BERT/DrBERT-7GB"
+bash recipes/fr/frasimed/run_ner.sh "Dr-BERT/DrBERT-7GB"
 ```
 
 ## Named Entity Recognition (NER)

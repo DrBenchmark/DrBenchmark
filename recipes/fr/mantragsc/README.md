@@ -21,7 +21,7 @@ The subsets are saved in `corpora/mantragsc/<subset>/`, at the root of the repos
 The launcher can be run from any directory: it finds its files from its own location. Its second argument is the subset.
 
 ```bash
-cd scripts/
+cd recipes/fr/mantragsc/
 bash run_ner.sh "Dr-BERT/DrBERT-7GB" "fr_emea"
 bash run_ner.sh "Dr-BERT/DrBERT-7GB" "fr_medline"
 bash run_ner.sh "Dr-BERT/DrBERT-7GB" "fr_patents"

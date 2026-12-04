@@ -30,7 +30,7 @@ python -m drbenchmark.train.cli --tasks medmcqait-mcqa --models "IVN-RIN/bioBIT"
 Or with the launcher of the task, which can be run from any directory:
 
 ```bash
-bash recipes/it/medmcqait/scripts/run_mcqa.sh "IVN-RIN/bioBIT"
+bash recipes/it/medmcqait/run_mcqa.sh "IVN-RIN/bioBIT"
 ```
 
 ## Multiple-Choice Question Answering (MCQA)

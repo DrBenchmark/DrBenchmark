@@ -33,7 +33,7 @@ The files are read by [drbenchmark/corpus/catalogue/fr/deft2019.py](../../../drb
 The launcher can be run from any directory: it finds its files from its own location.
 
 ```bash
-cd scripts/
+cd recipes/fr/deft2019/
 bash run_ner.sh "Dr-BERT/DrBERT-7GB"
 ```
 

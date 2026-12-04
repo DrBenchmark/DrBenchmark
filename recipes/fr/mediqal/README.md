@@ -20,7 +20,7 @@ The corpus is saved in `corpora/mediqal/mcqu/` and `corpora/mediqal/mcqm/`, at t
 The launchers can be run from any directory: they find their files from their own location.
 
 ```bash
-cd scripts/
+cd recipes/fr/mediqal/
 bash run_mcqu.sh "Dr-BERT/DrBERT-7GB"
 bash run_mcqm.sh "Dr-BERT/DrBERT-7GB"
 ```

@@ -1,4 +1,4 @@
-"""Tests of the launchers (`recipes/fr/<recipe>/scripts/run*.sh`): they can be run from any directory.
+"""Tests of the launchers (`recipes/fr/<recipe>/run*.sh`): they can be run from any directory.
 
 `python` is replaced by a program that records how it is called: nothing is trained.
 """
@@ -9,7 +9,7 @@ import sys
 
 import pytest
 
-from helpers import ALL_TASKS, RECIPES, REPO, relative_path, use_stores
+from helpers import ALL_TASKS, RECIPES, REPO, WITH_A_RECIPE, relative_path, use_stores
 
 from drbenchmark.train import arguments as script_arguments, run as run_module
 
@@ -40,7 +40,8 @@ def launch(tmp_path):
     environ = dict(os.environ, PATH=f"{programs}{os.pathsep}{os.environ['PATH']}")
 
     def launch(task, cwd, launcher):
-        arguments = [MODEL] + ([task.cli_subset] if task.cli_subset else []) + EXTRA_ARGUMENTS
+        # The subset follows the model, for a launcher that takes one
+        arguments = [MODEL] + ([task.launcher_subset] if task.launcher_subset else []) + EXTRA_ARGUMENTS
         completed = subprocess.run(
             [*launcher, *arguments], cwd=cwd, env=environ, capture_output=True, text=True, timeout=60,
         )
@@ -53,23 +54,26 @@ def launch(tmp_path):
 
 def ways_to_launch(task, elsewhere):
     """{description: (directory the launcher is run from, launcher as it is typed there)}"""
-    other_recipe = "essai" if task.recipe != "essai" else "cas"
-    other_scripts = RECIPES / other_recipe / "scripts"
+    other_recipe = RECIPES / ("essai" if task.recipe != "essai" else "cas")
     return {
-        "from scripts/, where the command starts the scripts": (task.scripts_dir, [f"./{task.launcher}"]),
-        "from scripts/, as the scripts for SLURM do": (task.scripts_dir, ["bash", task.launcher]),
+        "from the directory of the recipe, where the launchers are": (task.recipe_dir, [f"./{task.launcher}"]),
+        "from the directory of the recipe, with bash": (task.recipe_dir, ["bash", task.launcher]),
         "from the root of the repository": (REPO, [relative_path(task.launcher_path, REPO)]),
         "from the root of the repository, with bash": (REPO, ["bash", relative_path(task.launcher_path, REPO)]),
         "from a directory out of the repository": (elsewhere, [str(task.launcher_path)]),
-        # Its `../yaml/` directory has files with the same names as the one of the task
-        "from the scripts of another recipe": (other_scripts, [relative_path(task.launcher_path, other_scripts)]),
+        # Its `scripts/` and `yaml/` directories have files with the same names as the ones of the task
+        "from another recipe": (other_recipe, [relative_path(task.launcher_path, other_recipe)]),
+        # Where the launchers were, next to the scripts: a directory of the recipe, which has no `scripts/` and no `yaml/`
+        "from the scripts of the recipe": (task.scripts_dir, [f"../{task.launcher}"]),
     }
 
 
-@pytest.mark.parametrize("task", ALL_TASKS, ids=task_ids)
+# The launchers of the benchmark, and the ones of the recipes of the other languages
+@pytest.mark.parametrize("task", WITH_A_RECIPE, ids=task_ids)
 def test_launcher_finds_its_files_from_any_directory(task, launch, tmp_path):
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
+    assert task.launcher_path.parent == task.recipe_dir != task.scripts_dir
 
     for description, (cwd, launcher) in ways_to_launch(task, elsewhere).items():
         directory, (script, config, model, *others) = launch(task, cwd, launcher)
@@ -80,7 +84,7 @@ def test_launcher_finds_its_files_from_any_directory(task, launch, tmp_path):
         assert config.startswith("--config="), description
         assert os.path.samefile(os.path.join(cwd, config[len("--config="):]), task.config_path), description
         assert model == f"--model={MODEL}", description
-        subset = [f"--subset={task.cli_subset}"] if task.cli_subset else []
+        subset = [f"--subset={task.launcher_subset}"] if task.launcher_subset else []
         assert others == subset + EXTRA_ARGUMENTS, description
 
 

@@ -29,7 +29,7 @@ python -m drbenchmark.train.cli --tasks medqadutch-mcqa --models "CLTL/MedRoBERT
 Or with the launcher of the task, which can be run from any directory:
 
 ```bash
-bash recipes/nl/medqadutch/scripts/run_mcqa.sh "CLTL/MedRoBERTa.nl"
+bash recipes/nl/medqadutch/run_mcqa.sh "CLTL/MedRoBERTa.nl"
 ```
 
 ## Multiple-Choice Question Answering (MCQA)

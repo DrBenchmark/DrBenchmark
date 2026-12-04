@@ -36,7 +36,7 @@ python -m drbenchmark.train.cli --tasks cantemist-ner --models "PlanTL-GOB-ES/bs
 Or with the launcher of the task, which can be run from any directory:
 
 ```bash
-bash recipes/es/cantemist/scripts/run_ner.sh "PlanTL-GOB-ES/bsc-bio-ehr-es"
+bash recipes/es/cantemist/run_ner.sh "PlanTL-GOB-ES/bsc-bio-ehr-es"
 ```
 
 ## Named Entity Recognition (NER)

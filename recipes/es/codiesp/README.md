@@ -36,8 +36,8 @@ python -m drbenchmark.train.cli --tasks codiesp-cls_diagnoses codiesp-cls_proced
 Or with the launcher of a task, which can be run from any directory:
 
 ```bash
-bash recipes/es/codiesp/scripts/run_cls_diagnoses.sh "PlanTL-GOB-ES/bsc-bio-ehr-es"
-bash recipes/es/codiesp/scripts/run_cls_procedures.sh "PlanTL-GOB-ES/bsc-bio-ehr-es"
+bash recipes/es/codiesp/run_cls_diagnoses.sh "PlanTL-GOB-ES/bsc-bio-ehr-es"
+bash recipes/es/codiesp/run_cls_procedures.sh "PlanTL-GOB-ES/bsc-bio-ehr-es"
 ```
 
 ## Task 1 - Multi-label Classification (CLS), codes of diagnoses

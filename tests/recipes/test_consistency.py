@@ -47,7 +47,8 @@ def test_every_recipe_has_a_task():
 
 @pytest.mark.parametrize("task", WITH_A_RECIPE, ids=task_ids)
 def test_launcher(task):
-    assert task.launcher_path.is_file()
+    # A launcher is in the directory of its recipe, next to the directories of the scripts and of the YAML files
+    assert task.launcher_path.is_file() and task.launcher_path.parent == task.recipe_dir
     assert os.access(task.launcher_path, os.X_OK), f"{task.launcher_path} is not executable"
     assert (task.scripts_dir / task.script).is_file()
     assert task.config_path.is_file()
@@ -60,9 +61,11 @@ def test_no_unused_file(recipe):
     tasks = [task for task in WITH_A_RECIPE if (task.language, task.recipe) == (language, name)]
     scripts_dir = ALL_RECIPES / recipe / "scripts"
 
-    assert sorted(path.name for path in scripts_dir.glob("run*.sh")) == sorted({task.launcher for task in tasks})
+    assert sorted(path.name for path in (ALL_RECIPES / recipe).glob("*.sh")) == sorted({task.launcher for task in tasks})
     training_scripts = sorted(path.name for path in scripts_dir.glob("*.py"))
     assert training_scripts == sorted({task.script for task in tasks})
+    # The directory of the scripts has nothing but them: a launcher that is still there is one that the recipe has twice, or that nothing reads
+    assert sorted(path.name for path in scripts_dir.iterdir() if is_something(path)) == training_scripts
     assert sorted((ALL_RECIPES / recipe / "yaml").glob("*.yaml")) == sorted({task.config_path for task in tasks})
 
 
@@ -120,7 +123,10 @@ def test_yaml_file(task):
 def test_recipes_only_have_their_scripts_and_their_yaml_files():
     """Neither data, nor results, nor models: they are in the directories of the repository. A recipe may have the prompts of its tasks."""
     for recipe in EVERY_RECIPE + ["fr/template"]:
-        assert sorted(path.name for path in (ALL_RECIPES / recipe).iterdir() if not path.name.startswith(".") and path.name != "prompts") == ["README.md", "scripts", "yaml"], recipe
+        names = sorted(path.name for path in (ALL_RECIPES / recipe).iterdir() if not path.name.startswith(".") and path.name != "prompts")
+        # The launchers of its tasks are files of the recipe itself, next to its README and to its two directories
+        launchers = [name for name in names if re.fullmatch(r"run_[a-z_]+\.sh", name) and (ALL_RECIPES / recipe / name).is_file()]
+        assert launchers and sorted(set(names) - set(launchers)) == ["README.md", "scripts", "yaml"], recipe
         # A file of prompts has the name of the YAML file of its task
         if (ALL_RECIPES / recipe / "prompts").exists():
             assert {path.name for path in (ALL_RECIPES / recipe / "prompts").iterdir()} <= {path.name for path in (ALL_RECIPES / recipe / "yaml").iterdir()}, recipe
@@ -238,12 +244,30 @@ def test_recipe_readme_documents_the_task(task):
         assert f"`{task.subset}`" in readme
 
 
+@pytest.mark.parametrize("recipe", EVERY_RECIPE + ["fr/template"])
+def test_recipe_readme_shows_its_launchers_where_they_are(recipe):
+    """The commands of the README of a recipe start its launchers, each one, where they are: from the root of the repository, or from the directory that the commands go to first."""
+    directory = ALL_RECIPES / recipe
+    # The README of the template is the one of the recipe that is made from it, which the guide names `mycorpus`
+    readme = (directory / "README.md").read_text(encoding="utf-8").replace("recipes/fr/mycorpus/", "recipes/fr/template/")
+    started = set()
+    for block in re.findall(r"^```bash\n(.*?)^```$", readme, re.M | re.S):
+        typed_from = REPO
+        for words in (shlex.split(line, comments=True) for line in block.splitlines()):
+            if words[:1] == ["cd"]:
+                typed_from = typed_from / words[1]
+            elif words[:1] == ["bash"]:
+                assert (typed_from / words[1]).is_file(), words
+                started.add((typed_from / words[1]).resolve())
+    assert started == {path.resolve() for path in directory.glob("*.sh")} != set(), recipe
+
+
 def text_files():
     """The files of the repository that are written by hand: code, scripts, configuration and documentation."""
     patterns = [
         "*.md", "*.py", "*.sh", "*.txt", "*.toml", "*.yml", "*.yaml", "*.ini", ".flake8", ".gitignore", ".github/workflows/*.yml",
         "drbenchmark/**/*.py", "drbenchmark/**/*.md", "recipes/*.md", "recipes/**/*.md",
-        "recipes/**/scripts/*.py", "recipes/**/scripts/*.sh", "recipes/**/yaml/*.yaml", "tests/*.py",
+        "recipes/**/scripts/*.py", "recipes/**/*.sh", "recipes/**/yaml/*.yaml", "tests/*.py",
     ]
     return sorted({path for pattern in patterns for path in REPO.glob(pattern) if path.is_file()})
 

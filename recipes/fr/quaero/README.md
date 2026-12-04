@@ -55,7 +55,7 @@ The subsets are saved in `corpora/quaero/<subset>/`, at the root of the reposito
 The launcher can be run from any directory: it finds its files from its own location. Its second argument is the subset.
 
 ```bash
-cd scripts/
+cd recipes/fr/quaero/
 bash run_ner.sh "Dr-BERT/DrBERT-7GB" "emea"
 bash run_ner.sh "Dr-BERT/DrBERT-7GB" "medline"
 ```

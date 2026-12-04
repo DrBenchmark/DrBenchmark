@@ -29,7 +29,7 @@ python -m drbenchmark.train.cli --tasks frbmedqa-mcqa --models "Dr-BERT/DrBERT-7
 Or with the launcher of the task, which can be run from any directory:
 
 ```bash
-bash recipes/fr/frbmedqa/scripts/run_mcqa.sh "Dr-BERT/DrBERT-7GB"
+bash recipes/fr/frbmedqa/run_mcqa.sh "Dr-BERT/DrBERT-7GB"
 ```
 
 ## Find the entity that is missing in a sentence, among the entities of the example. (Multiple-choice question answering - MCQA)

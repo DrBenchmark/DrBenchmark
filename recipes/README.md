@@ -3,8 +3,9 @@
 The recipes of DrBenchmark are in [fr/](./fr/), the directory of the language of the benchmark, which is in French. The recipes of the corpora that the catalogue has in other languages are in the directory of their language, as [es/](./es/): see [Datasets in other languages](#datasets-in-other-languages). Each sub-directory of a language contains the recipe of one dataset:
 
 - `README.md`: description of the dataset and of its tasks
-- `scripts/`: fine-tuning and evaluation scripts, with one launcher (`run*.sh`) per task. A script only states what is specific to its task: the code shared by the recipes is in the package [drbenchmark](../drbenchmark/), which each script finds from its own location
+- `scripts/`: fine-tuning and evaluation scripts. A script only states what is specific to its task: the code shared by the recipes is in the package [drbenchmark](../drbenchmark/), which each script finds from its own location
 - `yaml/`: default hyper-parameters of each task
+- `run*.sh`: one launcher per task, a shortcut for a shell that starts the script of the task with its YAML file
 - `prompts/`: for the tasks that a decoder answers, what the model is asked for an example, in a file that has the name of the YAML file of the task: see [docs/decoders.md](../docs/decoders.md)
 
 A recipe has nothing else. What the runs read and write is at the root of the repository, in the same directories for every task:
@@ -18,7 +19,7 @@ A recipe has nothing else. What the runs read and write is at the root of the re
 
 ## Datasets
 
-| Dataset                              | Task                                                          | Task name               | Launcher (from `scripts/`)         |
+| Dataset                              | Task                                                          | Task name               | Launcher (from its recipe)         |
 |:-------------------------------------|:--------------------------------------------------------------|:------------------------|:-----------------------------------|
 | [CAS](./fr/cas/)                     | Task 1 - Part-Of-Speech Tagging (POS)                         | `cas-pos`               | `./run_pos.sh <model>`             |
 |                                      | Task 2 - Multi-class Classification (CLS)                     | `cas-cls`               | `./run_cls.sh <model>`             |
@@ -66,7 +67,7 @@ The catalogue of the corpora also has corpora in other languages than French: `p
 
 ### `es`
 
-| Dataset                                | Task                                                                         | Task name                    | Launcher (from `scripts/`)        |
+| Dataset                                | Task                                                                         | Task name                    | Launcher (from its recipe)        |
 |:---------------------------------------|:-----------------------------------------------------------------------------|:-----------------------------|:----------------------------------|
 | [PharmaCoNER](./es/pharmaconer/)       | Named Entity Recognition (NER), chemical compounds, drugs and proteins       | `pharmaconer-ner`            | `./run_ner.sh <model>`            |
 | [CANTEMIST](./es/cantemist/)           | Named Entity Recognition (NER), morphology of tumours                        | `cantemist-ner`              | `./run_ner.sh <model>`            |
@@ -94,7 +95,7 @@ The catalogue of the corpora also has corpora in other languages than French: `p
 
 ### `it`
 
-| Dataset                                | Task                                                                               | Task name                      | Launcher (from `scripts/`)       |
+| Dataset                                | Task                                                                               | Task name                      | Launcher (from its recipe)       |
 |:---------------------------------------|:-----------------------------------------------------------------------------------|:-------------------------------|:---------------------------------|
 | [PsyNIT](./it/psynit/)                 | Named Entity Recognition (NER), neuropsychiatry                                    | `psynit-ner`                   | `./run_ner.sh <model>`           |
 | [MultiCardioNER](./it/multicardioner/) | Named Entity Recognition (NER), drugs, in Italian                                  | `multicardioner-ner_drug@it`   | `./run_ner_drug.sh <model>`      |
@@ -108,7 +109,7 @@ The catalogue of the corpora also has corpora in other languages than French: `p
 
 ### `de`
 
-| Dataset                                    | Task                                                                              | Task name             | Launcher (from `scripts/`) |
+| Dataset                                    | Task                                                                              | Task name             | Launcher (from its recipe) |
 |:-------------------------------------------|:----------------------------------------------------------------------------------|:----------------------|:---------------------------|
 | [GraSCCo](./de/grascco/)                   | Named Entity Recognition (NER), personal data to de-identify                      | `grascco-ner`         | `./run_ner.sh <model>`     |
 | [GPTNERMED](./de/gptnermed/)               | Named Entity Recognition (NER), drugs, doses and diagnoses in generated sentences | `gptnermed-ner`       | `./run_ner.sh <model>`     |
@@ -116,7 +117,7 @@ The catalogue of the corpora also has corpora in other languages than French: `p
 
 ### `nl`
 
-| Dataset                          | Task                                                                            | Task name                      | Launcher (from `scripts/`)       |
+| Dataset                          | Task                                                                            | Task name                      | Launcher (from its recipe)       |
 |:---------------------------------|:--------------------------------------------------------------------------------|:-------------------------------|:---------------------------------|
 | [MedQA-Dutch](./nl/medqadutch/)  | Multiple-Choice Question Answering (MCQA), USMLE questions in Dutch             | `medqadutch-mcqa`              | `./run_mcqa.sh <model>`          |
 | [MultiClinAI](./nl/multiclinai/) | Task 1 - Named Entity Recognition (NER), diseases, in Dutch                     | `multiclinai-ner_disease@nl`   | `./run_ner_disease.sh <model>`   |
@@ -139,13 +140,13 @@ Or directly, with the Python script of the task and its YAML file: this is what 
 python recipes/fr/cas/scripts/pos.py --config recipes/fr/cas/yaml/pos.yaml --model_name "Dr-BERT/DrBERT-7GB"
 ```
 
-The launcher of the task, in the `scripts/` directory of its recipe, is a shortcut for a shell: it starts the same script with the same YAML file. The scripts and the launchers find their files from their own location: they can be run from any directory.
+The launcher of the task, in the directory of its recipe, is a shortcut for a shell: it starts the same script with the same YAML file. The scripts and the launchers find their files from their own location: they can be run from any directory.
 
 ```bash
-bash recipes/fr/cas/scripts/run_pos.sh "Dr-BERT/DrBERT-7GB"
+bash recipes/fr/cas/run_pos.sh "Dr-BERT/DrBERT-7GB"
 ```
 
-The other arguments override the values of the YAML file: they follow the model for a launcher (and the subset, for the launchers that take one), e.g. `bash recipes/fr/cas/scripts/run_pos.sh "Dr-BERT/DrBERT-7GB" --seed 42 --epochs 5`. `--run_dir`, `--output_dir` and `--data_dir` give other directories than the ones of the repository for the results, the kept model and the corpora. A relative path given on the command line, such as the one of a local model, is relative to the current directory: a script stays in the directory it is started from.
+The other arguments override the values of the YAML file: they follow the model for a launcher (and the subset, for the launchers that take one), e.g. `bash recipes/fr/cas/run_pos.sh "Dr-BERT/DrBERT-7GB" --seed 42 --epochs 5`. `--run_dir`, `--output_dir` and `--data_dir` give other directories than the ones of the repository for the results, the kept model and the corpora. A relative path given on the command line, such as the one of a local model, is relative to the current directory: a script stays in the directory it is started from.
 
 Each run writes its metrics, its hyper-parameters, its predictions on the test set and the versions that computed it (Python, the libraries and the commit of the repository) in `runs/<task>/DrBenchmark-<task>-<hash>.json`, and saves its best model in `models/fine_tuned/<task>/DrBenchmark-<task>-<hash>/`. The hash is the one of what the run computes: its task, its model, its seed and its hyper-parameters. Neither where its files are nor the offline mode are part of it: a run has the same name on every machine, with or without the network. With `--seed`, a run whose results exist is not computed again; without it, a seed that was not used yet is drawn.
 

@@ -25,7 +25,7 @@ python -m drbenchmark.train.cli --tasks headqav2-mcqa@it --models "IVN-RIN/bioBI
 Or with the launcher of the task, which can be run from any directory:
 
 ```bash
-bash recipes/it/headqav2/scripts/run_mcqa.sh "IVN-RIN/bioBIT"
+bash recipes/it/headqav2/run_mcqa.sh "IVN-RIN/bioBIT"
 ```
 
 ## Multiple-Choice Question Answering (MCQA)

@@ -46,8 +46,8 @@ python -m drbenchmark.train.cli --tasks meddoprof-ner meddoprof-ner_class --mode
 Or with the launcher of a task, which can be run from any directory:
 
 ```bash
-bash recipes/es/meddoprof/scripts/run_ner.sh "PlanTL-GOB-ES/bsc-bio-ehr-es"
-bash recipes/es/meddoprof/scripts/run_ner_class.sh "PlanTL-GOB-ES/bsc-bio-ehr-es"
+bash recipes/es/meddoprof/run_ner.sh "PlanTL-GOB-ES/bsc-bio-ehr-es"
+bash recipes/es/meddoprof/run_ner_class.sh "PlanTL-GOB-ES/bsc-bio-ehr-es"
 ```
 
 ## Task 1 - Named Entity Recognition (NER), occupations

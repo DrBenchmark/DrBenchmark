@@ -42,7 +42,7 @@ python -m drbenchmark.train.cli --tasks wl-ner --models "PlanTL-GOB-ES/bsc-bio-e
 Or with the launcher of the task, which can be run from any directory:
 
 ```bash
-bash recipes/es/wl/scripts/run_ner.sh "PlanTL-GOB-ES/bsc-bio-ehr-es"
+bash recipes/es/wl/run_ner.sh "PlanTL-GOB-ES/bsc-bio-ehr-es"
 ```
 
 ## Named Entity Recognition (NER)

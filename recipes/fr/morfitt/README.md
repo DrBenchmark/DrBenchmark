@@ -17,7 +17,7 @@ The subset is saved in `corpora/morfitt/source/`, at the root of the repository,
 The launcher can be run from any directory: it finds its files from its own location.
 
 ```bash
-cd scripts/
+cd recipes/fr/morfitt/
 bash run_cls.sh "Dr-BERT/DrBERT-7GB"
 ```
 

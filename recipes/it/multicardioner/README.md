@@ -34,7 +34,7 @@ python -m drbenchmark.train.cli --tasks multicardioner-ner_drug@it --models "IVN
 Or with the launcher of the task, which can be run from any directory:
 
 ```bash
-bash recipes/it/multicardioner/scripts/run_ner_drug.sh "IVN-RIN/bioBIT"
+bash recipes/it/multicardioner/run_ner_drug.sh "IVN-RIN/bioBIT"
 ```
 
 ## Named Entity Recognition (NER), drugs

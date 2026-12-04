@@ -25,7 +25,7 @@ python -m drbenchmark.train.cli --tasks mycorpus-cls --models "Dr-BERT/DrBERT-7G
 Or with the launcher of the task, which can be run from any directory:
 
 ```bash
-bash recipes/fr/mycorpus/scripts/run_cls.sh "Dr-BERT/DrBERT-7GB"
+bash recipes/fr/mycorpus/run_cls.sh "Dr-BERT/DrBERT-7GB"
 ```
 
 ## Classification

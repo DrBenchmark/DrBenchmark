@@ -52,7 +52,7 @@ python -m drbenchmark.train.cli --tasks grascco-ner --models "SCAI-BIO/bio-gottb
 Or with the launcher of the task, which can be run from any directory:
 
 ```bash
-bash recipes/de/grascco/scripts/run_ner.sh "SCAI-BIO/bio-gottbert-base"
+bash recipes/de/grascco/run_ner.sh "SCAI-BIO/bio-gottbert-base"
 ```
 
 ## Named Entity Recognition (NER)

@@ -19,7 +19,7 @@ The corpus is saved in `corpora/diamed/default/`, at the root of the repository,
 The launcher can be run from any directory: it finds its files from its own location.
 
 ```bash
-cd scripts/
+cd recipes/fr/diamed/
 bash run_cls.sh "Dr-BERT/DrBERT-7GB"
 ```
 

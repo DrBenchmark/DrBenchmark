@@ -37,7 +37,7 @@ python -m drbenchmark.train.cli --tasks fracco-ner --models "Dr-BERT/DrBERT-7GB"
 Or with the launcher of the task, which can be run from any directory:
 
 ```bash
-bash recipes/fr/fracco/scripts/run_ner.sh "Dr-BERT/DrBERT-7GB"
+bash recipes/fr/fracco/run_ner.sh "Dr-BERT/DrBERT-7GB"
 ```
 
 ## Named Entity Recognition (NER)

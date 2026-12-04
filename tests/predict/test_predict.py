@@ -556,7 +556,7 @@ def test_script_of_a_model_that_was_kept_before_the_recipes_moved(predict, tmp_p
     # A script that is not in the repository, by its path and from the root of the repository
     "{outside}", "{outside_from_the_repository}",
     # Files of the repository that are not scripts of the recipes
-    "drbenchmark/train/cli.py", "recipes/fr/cas/yaml/pos.yaml", "recipes/fr/cas/scripts/run_pos.sh",
+    "drbenchmark/train/cli.py", "recipes/fr/cas/yaml/pos.yaml", "recipes/fr/cas/run_pos.sh",
     "recipes/fr/cas/scripts/nothing.py",
     # The same ones where the recipes were before they were in the directory of their language: what is not a script there is not one in `recipes/fr/` either
     "recipes/cas/yaml/pos.yaml", "recipes/cas/scripts/run_pos.sh", "recipes/cas/scripts/nothing.py", "recipes/../drbenchmark/train/cli.py", "fr/cas/scripts/ner.py",

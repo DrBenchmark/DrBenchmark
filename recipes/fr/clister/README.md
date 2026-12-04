@@ -17,7 +17,7 @@ The subset is saved in `corpora/clister/source/`, at the root of the repository,
 The launcher can be run from any directory: it finds its files from its own location.
 
 ```bash
-cd scripts/
+cd recipes/fr/clister/
 bash run_regr.sh "Dr-BERT/DrBERT-7GB"
 ```
 

@@ -39,8 +39,8 @@ python -m drbenchmark.train.cli --tasks multicardioner-ner_disease multicardione
 Or with the launcher of a task, which can be run from any directory:
 
 ```bash
-bash recipes/es/multicardioner/scripts/run_ner_disease.sh "PlanTL-GOB-ES/bsc-bio-ehr-es"
-bash recipes/es/multicardioner/scripts/run_ner_drug.sh "PlanTL-GOB-ES/bsc-bio-ehr-es"
+bash recipes/es/multicardioner/run_ner_disease.sh "PlanTL-GOB-ES/bsc-bio-ehr-es"
+bash recipes/es/multicardioner/run_ner_drug.sh "PlanTL-GOB-ES/bsc-bio-ehr-es"
 ```
 
 ## Track 1 - Named Entity Recognition (NER), diseases

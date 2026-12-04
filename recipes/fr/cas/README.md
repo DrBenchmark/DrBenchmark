@@ -20,7 +20,7 @@ The subsets are saved in `corpora/cas/<subset>/`, at the root of the repository,
 The launchers can be run from any directory: they find their files from their own location.
 
 ```bash
-cd scripts/
+cd recipes/fr/cas/
 bash run_pos.sh "Dr-BERT/DrBERT-7GB"
 bash run_cls.sh "Dr-BERT/DrBERT-7GB"
 bash run_ner_neg.sh "Dr-BERT/DrBERT-7GB"

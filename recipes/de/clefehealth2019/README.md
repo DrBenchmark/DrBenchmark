@@ -27,7 +27,7 @@ python -m drbenchmark.train.cli --tasks clefehealth2019-cls --models "SCAI-BIO/b
 Or with the launcher of the task, which can be run from any directory:
 
 ```bash
-bash recipes/de/clefehealth2019/scripts/run_cls.sh "SCAI-BIO/bio-gottbert-base"
+bash recipes/de/clefehealth2019/run_cls.sh "SCAI-BIO/bio-gottbert-base"
 ```
 
 ## Multi-label Classification (CLS)

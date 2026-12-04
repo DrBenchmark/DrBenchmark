@@ -35,7 +35,7 @@ python -m drbenchmark.train.cli --tasks gptnermed-ner --models "SCAI-BIO/bio-got
 Or with the launcher of the task, which can be run from any directory:
 
 ```bash
-bash recipes/de/gptnermed/scripts/run_ner.sh "SCAI-BIO/bio-gottbert-base"
+bash recipes/de/gptnermed/run_ner.sh "SCAI-BIO/bio-gottbert-base"
 ```
 
 ## Named Entity Recognition (NER)

@@ -30,7 +30,7 @@ python -m drbenchmark.train.cli --tasks headqav2-mcqa --models "PlanTL-GOB-ES/bs
 Or with the launcher of the task, which can be run from any directory:
 
 ```bash
-bash recipes/es/headqav2/scripts/run_mcqa.sh "PlanTL-GOB-ES/bsc-bio-ehr-es"
+bash recipes/es/headqav2/run_mcqa.sh "PlanTL-GOB-ES/bsc-bio-ehr-es"
 ```
 
 ## Multiple-Choice Question Answering (MCQA)

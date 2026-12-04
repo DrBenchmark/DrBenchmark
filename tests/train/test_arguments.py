@@ -35,13 +35,13 @@ def parse(monkeypatch, stores):
     """Parse the arguments as the script of a task does.
 
     The script is run with the arguments given by its launcher, followed by `extra_args`.
-    It is started from `cwd`: from its `scripts/` directory by default.
+    It is started from `cwd`: from the directory of its recipe by default, where its launcher is.
     """
     def parse(task, *extra_args, model=MODEL, cwd=None):
         if isinstance(task, str):
             task = Task(task)
-        script = task.script if cwd is None else relative_path(task.scripts_dir / task.script, cwd)
-        monkeypatch.chdir(task.scripts_dir if cwd is None else cwd)
+        script = task.script_arg if cwd is None else relative_path(task.scripts_dir / task.script, cwd)
+        monkeypatch.chdir(task.recipe_dir if cwd is None else cwd)
         monkeypatch.setattr(sys, "argv", [script, *task.script_args(model, cwd), *extra_args])
         return script_arguments.parse_args()
 
@@ -50,12 +50,16 @@ def parse(monkeypatch, stores):
 
 @pytest.fixture
 def starting_directories(tmp_path):
-    """Directories a script can be started from, other than its `scripts/` directory."""
+    """Directories a script can be started from, other than the directory of its recipe."""
     def directories(task):
         other_recipe = "essai" if task.recipe != "essai" else "cas"
         return {
             "the root of the repository": REPO,
             "a directory out of the repository": tmp_path,
+            # Its `yaml/` directory has files with the same names as the one of the task
+            "another recipe": RECIPES / other_recipe,
+            # Where the script is: `../yaml/` is then the directory of its YAML file
+            "the scripts of its recipe": task.scripts_dir,
             # Its `../yaml/` directory has files with the same names as the one of the task
             "the scripts of another recipe": RECIPES / other_recipe / "scripts",
         }
@@ -264,9 +268,10 @@ def test_run_of_the_repository_already_computed_is_skipped(parse, stores, capsys
     with pytest.raises(SystemExit) as exit_info:
         parse("cas-pos", "--seed", "1")
     assert exit_info.value.code == 0
-    # The script first says where the values of its run come from, then that the run is computed
+    # The script first says where the values of its run come from, then that the run is computed: its YAML file is shown from the directory of
+    # the recipe, which the run is started from
     configuration, said = capsys.readouterr().out.splitlines()[:2]
-    assert configuration == f"Configuration: {Task('cas-pos').config_path}, then {REPO / 'config.yaml'}, then the command line (--model_name {MODEL} --seed 1)"
+    assert configuration == f"Configuration: yaml/pos.yaml, then {REPO / 'config.yaml'}, then the command line (--model_name {MODEL} --seed 1)"
     assert said == f"This configuration was already computed (seed: 1, model: {MODEL})."
     # The run of another task, or with another seed, is not this one
     assert parse("cas-cls", "--seed", "1").seed == 1 and parse("cas-pos", "--seed", "2").seed == 2
@@ -290,11 +295,10 @@ def test_run_already_computed_shows_the_scores_of_its_test_set(parse, stores, ca
         assert stopped.value.code == 0
         # Where the values of the run come from, which a run that is computed says too, then what follows
         configuration, _, following = capsys.readouterr().out.partition("\n")
-        assert configuration == (f"Configuration: {Task('frenchmedmcqa-mcqa').config_path}, then {REPO / 'config.yaml'}, "
-                                 f"then the command line (--model_name {MODEL} --seed 1)")
+        assert configuration == f"Configuration: yaml/mcqa.yaml, then {REPO / 'config.yaml'}, then the command line (--model_name {MODEL} --seed 1)"
         return following
 
-    # The run is started from the scripts of its recipe, which its results are not in: their path is whole
+    # The run is started from the directory of its recipe, which its results are not in: their path is whole
     assert started_again(json.dumps(results)) == (
         f"{said}\nTest set: 622 examples\n    hamming score  0.3227\n    exact match    0.1399\nResults: {run_path}\n")
     # Results that are not the ones of a run, or that cannot be read: the run is not computed again, and where they are is said
@@ -509,14 +513,17 @@ def test_arguments_do_not_depend_on_the_starting_directory(task, parse, starting
         assert os.path.samefile(os.getcwd(), directory), description
 
 
-@pytest.mark.parametrize("spelling", ["./../yaml/pos.yaml", "../yaml/../yaml/pos.yaml", "absolute"])
+@pytest.mark.parametrize("spelling", ["./yaml/pos.yaml", "scripts/../yaml/pos.yaml", "yaml/../yaml/pos.yaml", "absolute"])
 def test_run_is_the_same_however_the_yaml_file_is_given(spelling, parse, monkeypatch):
-    """The launchers give `<their directory>/../yaml/<file>.yaml`, the command gives the whole path: the run must keep its name."""
+    """The launchers give `<their directory>/yaml/<file>.yaml`, the command gives the whole path: the run must keep its name.
+
+    A launcher that is next to the script, where the launchers were, gives `<its directory>/../yaml/<file>.yaml`.
+    """
     task = Task("cas-pos")
     reference = parse(task, "--seed", "1")
 
     config = str(task.config_path) if spelling == "absolute" else spelling
-    monkeypatch.setattr(sys, "argv", [f"./{task.script}", f"--config={config}", f"--model={MODEL}", "--seed", "1"])
+    monkeypatch.setattr(sys, "argv", [f"./{task.script_arg}", f"--config={config}", f"--model={MODEL}", "--seed", "1"])
     args = script_arguments.parse_args()
     assert args.config == config
     assert but(args, "config") == but(reference, "config")
@@ -530,10 +537,10 @@ def test_command_line_paths_are_relative_to_the_starting_directory(parse, tmp_pa
     args = parse(task, "--seed", "1", *typed, cwd=tmp_path)
     assert (args.data_dir, args.run_dir, args.output_dir) == (str(tmp_path / "data"), str(tmp_path / "results"), str(tmp_path / "models"))
 
-    # The same directories, typed from `scripts/`, give the same arguments
-    from_scripts = [relative_path(tmp_path / path, task.scripts_dir) for path in ("data", "results", "models")]
-    same = parse(task, "--seed", "1", "--data_dir", from_scripts[0] + "/", "--run_dir", from_scripts[1],
-                 "--output_dir", from_scripts[2] + "/")
+    # The same directories, typed from the directory of the recipe, give the same arguments
+    from_the_recipe = [relative_path(tmp_path / path, task.recipe_dir) for path in ("data", "results", "models")]
+    same = parse(task, "--seed", "1", "--data_dir", from_the_recipe[0] + "/", "--run_dir", from_the_recipe[1],
+                 "--output_dir", from_the_recipe[2] + "/")
     assert but(same, "config") == but(args, "config")
 
 

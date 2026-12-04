@@ -39,7 +39,7 @@ def test_template_has_the_files_of_a_recipe():
     files = sorted(str(path.relative_to(TEMPLATE)) for path in TEMPLATE.rglob("*")
                    if path.is_file() and "__pycache__" not in path.parts and not path.name.startswith("."))
     # Nothing else: the corpora, the runs and the models are in the directories of the repository
-    written = ["README.md", "scripts/cls.py", "scripts/run_cls.sh", "yaml/cls.yaml"]
+    written = ["README.md", "run_cls.sh", "scripts/cls.py", "yaml/cls.yaml"]
     assert files == written
     # The guide lists them
     guide = GUIDE.read_text(encoding="utf-8")
@@ -70,7 +70,7 @@ def test_yaml_file_of_the_template_has_the_keys_of_the_other_ones():
 
 
 def test_launcher_of_the_template_is_the_one_of_a_recipe():
-    launcher = TEMPLATE / "scripts" / "run_cls.sh"
+    launcher = TEMPLATE / "run_cls.sh"
     assert os.access(launcher, os.X_OK)
     reference = Task("diamed-cls")
     # A script is named after its task: the one of a classification is `cls.py` in both recipes
@@ -169,7 +169,7 @@ def test_guide_adds_a_task_that_runs(tiny_bert, tmp_path):
     (results,) = (repository / "runs" / "mycorpus-cls").glob("DrBenchmark-mycorpus-cls-*.json")
     assert (repository / "models" / "fine_tuned" / "mycorpus-cls" / results.stem / "config.json").is_file()
     # The recipe has nothing but its files, and what a file browser left in the template that it is a copy of
-    assert sorted(path.name for path in recipe.iterdir() if not path.name.startswith(".")) == ["README.md", "scripts", "yaml"]
+    assert sorted(path.name for path in recipe.iterdir() if not path.name.startswith(".")) == ["README.md", "run_cls.sh", "scripts", "yaml"]
 
     completed = run_tool("collect-and-average-scores", repository, cwd=repository)
     assert completed.returncode == 0, completed.stderr[-3000:]
@@ -186,6 +186,6 @@ def test_guide_adds_a_task_that_runs(tiny_bert, tmp_path):
     assert completed.stdout.strip() in ("first", "second", "third")
 
     # The launcher of the recipe does the same run: it is already computed
-    completed = run_command(f"bash recipes/fr/mycorpus/scripts/run_cls.sh {tiny_bert} --seed 0 --epochs 1", cwd=repository)
+    completed = run_command(f"bash recipes/fr/mycorpus/run_cls.sh {tiny_bert} --seed 0 --epochs 1", cwd=repository)
     assert completed.returncode == 0 and "This configuration was already computed" in completed.stdout
     assert [path.name for path in (repository / "runs" / "mycorpus-cls").glob("*.json")] == [results.name]

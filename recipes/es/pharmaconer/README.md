@@ -35,7 +35,7 @@ python -m drbenchmark.train.cli --tasks pharmaconer-ner --models "PlanTL-GOB-ES/
 Or with the launcher of the task, which can be run from any directory:
 
 ```bash
-bash recipes/es/pharmaconer/scripts/run_ner.sh "PlanTL-GOB-ES/bsc-bio-ehr-es"
+bash recipes/es/pharmaconer/run_ner.sh "PlanTL-GOB-ES/bsc-bio-ehr-es"
 ```
 
 ## Named Entity Recognition (NER)

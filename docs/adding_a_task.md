@@ -12,7 +12,7 @@ The recipes are in `recipes/fr/`, the directory of the language of the benchmark
 |:----------------------------------|:-----------------------------------------------------------------------------------|
 | `scripts/cls.py`                  | The script of the task: it states what is specific to the task, in `TASK = ...`    |
 | `yaml/cls.yaml`                   | Its hyper-parameters, its name and its dataset                                     |
-| `scripts/run_cls.sh`              | Its launcher, a shortcut for a shell: the script with its YAML file                |
+| `run_cls.sh`                      | Its launcher, a shortcut for a shell: the script with its YAML file                |
 | `README.md`                       | The description of the corpus and of its tasks                                     |
 
 What is to change in these files is marked `TODO`. A recipe has nothing else: the corpora, the results of the runs and the models that they keep are in the directories of the repository, `corpora/`, `runs/` and `models/`.

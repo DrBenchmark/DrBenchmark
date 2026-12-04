@@ -39,9 +39,9 @@ python -m drbenchmark.train.cli --tasks multiclinai-ner_disease@nl multiclinai-n
 Or with the launcher of a task, which can be run from any directory:
 
 ```bash
-bash recipes/nl/multiclinai/scripts/run_ner_disease.sh "CLTL/MedRoBERTa.nl"
-bash recipes/nl/multiclinai/scripts/run_ner_symptom.sh "CLTL/MedRoBERTa.nl"
-bash recipes/nl/multiclinai/scripts/run_ner_procedure.sh "CLTL/MedRoBERTa.nl"
+bash recipes/nl/multiclinai/run_ner_disease.sh "CLTL/MedRoBERTa.nl"
+bash recipes/nl/multiclinai/run_ner_symptom.sh "CLTL/MedRoBERTa.nl"
+bash recipes/nl/multiclinai/run_ner_procedure.sh "CLTL/MedRoBERTa.nl"
 ```
 
 ## Task 1 - Named Entity Recognition (NER), diseases

@@ -81,8 +81,8 @@ class Task:
         self.language, self.language_of_the_corpus = registry.language_of(name), registry.language_of(registry.of_the_benchmark(name))
         # Python script that is started for the task, and the subset that is given to a script that reads several
         self.script, config, self.cli_subset = registry.started_for(name)
-        # Path of the YAML file that is given to the script, relative to `scripts/`
-        self.config_arg = f"../yaml/{config}"
+        # What the launcher of the task starts, from the directory of the recipe, where the launchers are: the script, and the YAML file that it is given
+        self.script_arg, self.config_arg = f"scripts/{self.script}", f"yaml/{config}"
         # Its recipe, in the real repository: the one of its corpus, in the directory of the language of the corpus, or the one that the
         # corpus has in the directory of the language of the task, which has the YAML file of the task
         in_its_language = ALL_RECIPES / self.language / self.recipe
@@ -103,21 +103,21 @@ class Task:
 
     @property
     def launcher(self):
-        """The launcher of the task: the one of its recipe that starts its script with its YAML file."""
+        """The launcher of the task: the one of its recipe that starts its script with its YAML file. It is in the directory of the recipe."""
         launchers = [
-            path.name for path in sorted(self.scripts_dir.glob("run*.sh"))
-            if re.search(rf'^python "\$scripts_dir/{re.escape(self.script)}" --config="\$scripts_dir/{re.escape(self.config_arg)}" ', path.read_text(), re.M)
+            path.name for path in sorted(self.recipe_dir.glob("run*.sh"))
+            if re.search(rf'^python "\$recipe_dir/{re.escape(self.script_arg)}" --config="\$recipe_dir/{re.escape(self.config_arg)}" ', path.read_text(), re.M)
         ]
         assert len(launchers) == 1, f"{len(launchers)} launchers for {self.name}"
         return launchers[0]
 
     @property
     def launcher_path(self):
-        return self.scripts_dir / self.launcher
+        return self.recipe_dir / self.launcher
 
     @property
     def config_path(self):
-        return (self.scripts_dir / self.config_arg).resolve()
+        return (self.recipe_dir / self.config_arg).resolve()
 
     @property
     def config(self):
@@ -132,7 +132,7 @@ class Task:
         """Arguments the launcher gives to the Python script.
 
         The path of the YAML file is given from `cwd`, the directory the launcher is run
-        from: `scripts/` by default.
+        from: the one of the recipe by default.
         """
         config = self.config_arg if cwd is None else relative_path(self.config_path, cwd)
         args = [f"--config={config}", f"--model={model}"]
@@ -145,8 +145,8 @@ class Task:
         return registry.command(self.name, str(model))
 
     def launcher_command(self, model, cwd=None):
-        """The command of the launcher of the task for a shell, typed from `cwd`: `scripts/` by default."""
-        launcher = "./" + self.launcher if cwd is None else shlex.quote(os.path.join(relative_path(self.scripts_dir, cwd), self.launcher))
+        """The command of the launcher of the task for a shell, typed from `cwd`: the directory of the recipe by default."""
+        launcher = "./" + self.launcher if cwd is None else shlex.quote(os.path.join(relative_path(self.recipe_dir, cwd), self.launcher))
         return " ".join([launcher, shlex.quote(str(model))] + ([shlex.quote(self.launcher_subset)] if self.launcher_subset else []))
 
 

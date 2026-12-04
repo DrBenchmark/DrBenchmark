@@ -58,7 +58,7 @@ The subsets are saved in `corpora/deft2021/<subset>/`, at the root of the reposi
 The launchers can be run from any directory: they find their files from their own location.
 
 ```bash
-cd scripts/
+cd recipes/fr/deft2021/
 bash run_ner.sh "Dr-BERT/DrBERT-7GB"
 bash run_cls.sh "Dr-BERT/DrBERT-7GB"
 ```

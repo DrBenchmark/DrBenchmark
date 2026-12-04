@@ -38,7 +38,7 @@ python -m drbenchmark.train.cli --tasks psynit-ner --models "IVN-RIN/bioBIT"
 Or with the launcher of the task, which can be run from any directory:
 
 ```bash
-bash recipes/it/psynit/scripts/run_ner.sh "IVN-RIN/bioBIT"
+bash recipes/it/psynit/run_ner.sh "IVN-RIN/bioBIT"
 ```
 
 ## Named Entity Recognition (NER)

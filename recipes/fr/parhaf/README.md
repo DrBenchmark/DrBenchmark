@@ -27,7 +27,7 @@ python -m drbenchmark.train.cli --tasks parhaf-cls --models "Dr-BERT/DrBERT-7GB"
 Or with the launcher of the task, which can be run from any directory:
 
 ```bash
-bash recipes/fr/parhaf/scripts/run_cls.sh "Dr-BERT/DrBERT-7GB"
+bash recipes/fr/parhaf/run_cls.sh "Dr-BERT/DrBERT-7GB"
 ```
 
 ## Find the medical specialty that a report was written in. (Multi-class classification - CLS)

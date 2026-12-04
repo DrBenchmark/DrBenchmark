@@ -52,8 +52,8 @@ python -m drbenchmark.train.cli --tasks ctebmsp-ner_umls ctebmsp-ner_cues --mode
 Or with the launcher of a task, which can be run from any directory:
 
 ```bash
-bash recipes/es/ctebmsp/scripts/run_ner_umls.sh "PlanTL-GOB-ES/bsc-bio-ehr-es"
-bash recipes/es/ctebmsp/scripts/run_ner_cues.sh "PlanTL-GOB-ES/bsc-bio-ehr-es"
+bash recipes/es/ctebmsp/run_ner_umls.sh "PlanTL-GOB-ES/bsc-bio-ehr-es"
+bash recipes/es/ctebmsp/run_ner_cues.sh "PlanTL-GOB-ES/bsc-bio-ehr-es"
 ```
 
 ## Task 1 - Named Entity Recognition (NER), semantic groups of the UMLS

@@ -25,7 +25,7 @@ python -m drbenchmark.train.cli --tasks medexpqa-mcqa --models "Dr-BERT/DrBERT-7
 Or with the launcher of the task, which can be run from any directory:
 
 ```bash
-bash recipes/fr/medexpqa/scripts/run_mcqa.sh "Dr-BERT/DrBERT-7GB"
+bash recipes/fr/medexpqa/run_mcqa.sh "Dr-BERT/DrBERT-7GB"
 ```
 
 ## Find the right answer of a question among the ones proposed. (Multiple-choice question answering - MCQA)

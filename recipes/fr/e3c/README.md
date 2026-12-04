@@ -22,7 +22,7 @@ The subsets are saved in `corpora/e3c/<subset>/`, at the root of the repository,
 The launcher can be run from any directory: it finds its files from its own location. Its second argument is the subset.
 
 ```bash
-cd scripts/
+cd recipes/fr/e3c/
 bash run_ner.sh "Dr-BERT/DrBERT-7GB" "French_clinical"
 bash run_ner.sh "Dr-BERT/DrBERT-7GB" "French_temporal"
 ```
@@ -52,7 +52,7 @@ python -m drbenchmark.train.cli --tasks e3c-ner_clinical@en --models "Dr-BERT/Dr
 # A model that is trained in French, and tested in French, in English and in Italian
 python -m drbenchmark.train.cli --tasks e3c-ner_clinical --models "Dr-BERT/DrBERT-7GB" --test e3c-ner_clinical@en e3c-ner_clinical@it
 # The launcher, with the subset of the language
-bash scripts/run_ner.sh "Dr-BERT/DrBERT-7GB" "English_clinical"
+bash recipes/fr/e3c/run_ner.sh "Dr-BERT/DrBERT-7GB" "English_clinical"
 ```
 
 A decoder is asked the prompts of this recipe, `prompts/ner.yaml`, which are written in French and say that the texts are French: a prompt for another language is added to this file under another name, and chosen with `--prompt`.

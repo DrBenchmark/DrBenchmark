@@ -194,7 +194,8 @@ def test_results_and_kept_model_are_moved(repository, migrate, monkeypatch):
     # Nothing is left of the earlier layout: the directory that it had for the recipe is removed with what was moved from it, and the
     # recipe is in the directory of its language, with what a file browser left in the recipe that it is a copy of
     assert not (repository / "recipes" / "cas").exists()
-    assert sorted(path.name for path in (repository / "recipes" / "fr" / "cas").iterdir() if not path.name.startswith(".")) == ["README.md", "prompts", "scripts", "yaml"]
+    assert sorted(path.name for path in (repository / "recipes" / "fr" / "cas").iterdir() if not path.name.startswith(".")) == [
+        "README.md", "prompts", "run_cls.sh", "run_ner_neg.sh", "run_ner_spec.sh", "run_pos.sh", "scripts", "yaml"]
     assert sorted(path.name for path in (repository / "recipes").iterdir() if not path.name.startswith(".")) == ["README.md", "fr"]
     assert tree(repository / "runs") == [f"cas-pos/{name}.json"]
     assert tree(repository / "models") == [f"fine_tuned/cas-pos/{name}/config.json", f"fine_tuned/cas-pos/{name}/model.safetensors"]

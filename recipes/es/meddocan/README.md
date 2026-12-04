@@ -54,7 +54,7 @@ python -m drbenchmark.train.cli --tasks meddocan-ner --models "PlanTL-GOB-ES/bsc
 Or with the launcher of the task, which can be run from any directory:
 
 ```bash
-bash recipes/es/meddocan/scripts/run_ner.sh "PlanTL-GOB-ES/bsc-bio-ehr-es"
+bash recipes/es/meddocan/run_ner.sh "PlanTL-GOB-ES/bsc-bio-ehr-es"
 ```
 
 ## Named Entity Recognition (NER)

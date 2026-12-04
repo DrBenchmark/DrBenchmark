@@ -7,7 +7,7 @@ A task of the benchmark is a Python script and a YAML file in the recipe of its 
 | The table of the tasks                                 | `TASKS`, in [drbenchmark/task/registry.py](../drbenchmark/task/registry.py), and `IN_LANGUAGES` for the corpora of other languages |
 | The script of a task                                   | `recipes/fr/<recipe>/scripts/<task>.py`: `pos.py`, `cls.py`, `ner.py`, `regr.py`, `mcqa.py`    |
 | Its hyper-parameters, its name and its dataset         | `recipes/fr/<recipe>/yaml/<task>.yaml`                                                         |
-| Its launcher, a shortcut for a shell                   | `recipes/fr/<recipe>/scripts/run_<task>.sh`                                                    |
+| Its launcher, a shortcut for a shell                   | `recipes/fr/<recipe>/run_<task>.sh`                                                            |
 | The description of the corpus and of its tasks         | `recipes/fr/<recipe>/README.md`, and the table of [recipes/README.md](../recipes/README.md)    |
 
 - **A task is named `<recipe>-<task>`**: `cas-pos`, `quaero-ner_medline`. The name says its kind: `pos` and `ner` label words, `cls` gives a class or several labels, `regr` a similarity score, `mcqa` the answers of a question.
