@@ -145,7 +145,7 @@ def code_of(language):
 def language_of(manifest):
     """The language of a corpus that is saved, from its manifest: an ISO 639 code, `fr`.
 
-    The one that the manifest says, or the one of a subset of a corpus of the benchmark that
+    The one that the manifest says, or the one of a subset of a corpus of the catalogue that
     was saved before a manifest said it. None for a corpus that does not say it: one of your
     own that was imported without its language.
     """
@@ -164,7 +164,7 @@ def write_manifest(path, corpus, subset=None, source=None, licence=None, saved=N
     """Write the manifest of the corpus whose dataset is in a directory: it is written last, a corpus that has one is whole.
 
     `language` is the language of the corpus, when what saves it knows it. The one of a subset of
-    a corpus of the benchmark is the one that the list of the corpora gives it.
+    a corpus of the catalogue is the one that its class gives it.
     """
     written = {
         "format": FORMAT,
@@ -222,7 +222,7 @@ def adopt(saved_dataset, path, corpus, subset=None, source=None, saved=None):
 
 
 def fetch(corpus, subset, path, replace=True, language=None):
-    """Read a corpus from its source and save it. `language` is the one of a dataset that is not a corpus of the benchmark, when it is known."""
+    """Read a corpus from its source and save it. `language` is the one of a dataset that is not a corpus of the catalogue, when it is known."""
     try:
         dataset = corpus.source.fetch(subset)
     except Exception as error:
@@ -238,13 +238,13 @@ def how_to_save(dataset, subset):
     """What to do for a corpus that is not saved: a sentence."""
     corpus = registry.find(dataset)
     if corpus is None:
-        return ("It is not a corpus of the benchmark: import it from your files with "
+        return ("It is not a corpus of the catalogue: import it from your files with "
                 f"`python -m drbenchmark.corpus.cli import --name {registry.name_of(dataset)} ...`.")
     if corpus.source is None:
         return (f"It is not on the HuggingFace Hub: prepare it from the files of its distribution with "
                 f"`python -m drbenchmark.corpus.cli prepare {corpus.name} --from <directory>` (see the README of its recipe).")
-    # A dataset of the Hub that is not a corpus of the benchmark is saved by the name of its repository
-    of_the_subset = f" --subset {subset}" if subset and not registry.is_of_the_benchmark(dataset) else ""
+    # A dataset of the Hub that is not a corpus of the catalogue is saved by the name of its repository
+    of_the_subset = f" --subset {subset}" if subset and not registry.is_of_the_catalogue(dataset) else ""
     # The subsets of a corpus that are saved without their language are the ones of its own language: French, for a corpus of the benchmark
     language = registry.language_of(dataset, subset)
     in_its_language = f" --languages {language}" if language not in (None, corpus.language) else ""

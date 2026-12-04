@@ -1,4 +1,4 @@
-"""The corpora of the benchmark, and the ones of your own.
+"""The corpora of the catalogue, and the ones of your own.
 
     python -m drbenchmark.corpus.cli download
     python -m drbenchmark.corpus.cli download QUAERO CAS
@@ -17,11 +17,13 @@ splits, and a manifest, `corpus.json`, which says where it comes from, its langu
 splits, its columns, the names of its classes and a fingerprint of its examples. The runs read the
 corpora there.
 
-- `download` saves the corpora of the benchmark that are downloaded, from the HuggingFace Hub or
-  from where their authors distribute them: the ones that are named, or all of them. A corpus
-  that is saved is not downloaded again without `--force`. `--revision` saves another revision
-  of one corpus of the Hub than the last one. The benchmark is in French: `--languages` saves the
-  subsets that a corpus has in other languages, which the tasks named `<task>@<language>` read.
+- `download` saves the corpora of the catalogue that are downloaded, from the HuggingFace Hub or
+  from where their authors distribute them: the ones that are named, or the ones of the
+  benchmark, which is in French. A corpus that is saved is not downloaded again without
+  `--force`. `--revision` saves another revision of one corpus of the Hub than the last one.
+  `--languages` saves the subsets that a corpus has in other languages than its own, which the
+  tasks named `<task>@<language>` read, and, when no corpus is named, what every corpus of
+  the catalogue has in these languages: `--languages es` saves the Spanish corpora too.
 - `list` shows the corpora, their subsets, their language and whether they are saved; `info`
   prints the manifest of a corpus; `verify` checks that the saved corpora are as their manifests say.
 - `catalogue` shows what the catalogue says of the corpora, saved or not: what each of them is,
@@ -29,6 +31,7 @@ corpora there.
   described whole, with its subsets, its page and the files that it is made of.
 - `prepare` saves a corpus from the files of its distribution, which are on the disk: DEFT-2019,
   whose access is restricted, or a corpus that is read where its authors distribute it.
+  `--languages` saves the subsets of its other languages, as for `download`.
 - `import` saves a corpus of your own, from one file for each split: CoNLL for the labels of words,
   CSV, TSV or JSON lines for the other tasks. The files may be the ones of an archive of the web (`--url`).
 - `export` writes the splits of a saved corpus in files of these formats.
@@ -51,14 +54,15 @@ def arguments():
 
     download = commands.add_parser("download", help="Save corpora that are downloaded: from the HuggingFace Hub, or from where their authors distribute them.")
     download.add_argument("corpora", nargs="*", metavar="CORPUS",
-                          help=f"Corpora to save (default: all the ones of the benchmark that are downloaded). The corpora: {names}. "
+                          help=f"Corpora to save (default: the ones of the benchmark that are downloaded, which are in {registry.FRENCH}, or with --languages what "
+                               f"every corpus has in these languages). The corpora: {names}. "
                                "Another dataset of the Hub is given by the name of its repository: `organisation/dataset`.")
-    download.add_argument("--subset", default=None, help="Subset to save of a dataset that is not a corpus of the benchmark (default: it has none).")
+    download.add_argument("--subset", default=None, help="Subset to save of a dataset that is not a corpus of the catalogue (default: it has none).")
     download.add_argument("--languages", nargs="+", default=None, metavar="LANGUAGE",
                           help="Languages to save of the corpora, by their codes: `--languages en it` (default: the language of each corpus, fr for the ones of the benchmark). "
-                               f"The corpora that have other languages: {other_languages()}. For a dataset that is not a corpus of the benchmark: the language that it is in.")
+                               f"The corpora that have other languages: {other_languages()}. For a dataset that is not a corpus of the catalogue: the language that it is in.")
     download.add_argument("--revision", default=None, help="Branch, tag or commit to save of one corpus of the Hub (default: the last commit of its main branch).")
-    download.add_argument("--force", action="store_true", help="Download again the corpora that are saved: their French subsets, or the ones of --languages.")
+    download.add_argument("--force", action="store_true", help="Download again the corpora that are saved: the subsets of their own language, or the ones of --languages.")
 
     listing = commands.add_parser("list", help="List the corpora, their subsets, their language and whether they are saved.")
     catalogue = commands.add_parser(
@@ -81,6 +85,8 @@ def arguments():
     prepare = commands.add_parser("prepare", help="Save a corpus from the files of its distribution, which are on the disk.")
     prepare.add_argument("corpus", metavar="CORPUS")
     prepare.add_argument("--from", dest="directory", required=True, metavar="DIRECTORY", help="Directory of the files of the corpus.")
+    prepare.add_argument("--languages", nargs="+", default=None, metavar="LANGUAGE",
+                         help="Languages to save of the corpus, by their codes, as for `download`: `--languages it nl` (default: the language of the corpus).")
 
     imported = commands.add_parser("import", help="Save a corpus of your own, from one file for each split.")
     imported.add_argument("--name", required=True, help="Name of the corpus: the one that the YAML file of a task gives as its dataset.")
@@ -108,13 +114,13 @@ def arguments():
     return parser.parse_args()
 
 
-def corpus_of(name, of_the_benchmark=False):
-    """A corpus of the benchmark, by its name whatever its case, or a dataset of the HuggingFace Hub, by the name of its repository."""
+def corpus_of(name, of_the_catalogue=False):
+    """A corpus of the catalogue, by its name whatever its case, or a dataset of the HuggingFace Hub, by the name of its repository."""
     corpus = registry.find(name)
-    if corpus is None or (of_the_benchmark and not registry.is_of_the_benchmark(name)):
+    if corpus is None or (of_the_catalogue and not registry.is_of_the_catalogue(name)):
         raise store.CorpusError(
-            f"{name} is not a corpus of the benchmark. Its corpora are: {', '.join(corpus.name for corpus in registry.CORPORA.values())}"
-            + ("" if of_the_benchmark else ". Another dataset of the HuggingFace Hub is given by the name of its repository: `organisation/dataset`"))
+            f"{name} is not a corpus of the catalogue. Its corpora are: {', '.join(corpus.name for corpus in registry.CORPORA.values())}"
+            + ("" if of_the_catalogue else ". Another dataset of the HuggingFace Hub is given by the name of its repository: `organisation/dataset`"))
     return corpus
 
 
@@ -123,28 +129,28 @@ def named(corpus, subset):
 
 
 def other_languages():
-    """The corpora of the benchmark that have other languages than French, with them: a text."""
+    """The corpora of the catalogue that have other languages than their own, with them: a text."""
     return ", ".join(f"{corpus.name} ({', '.join(corpus.languages()[1:])})" for corpus in registry.CORPORA.values() if corpus.others)
 
 
 def to_save(asked, are_named, only_subset, languages):
     """What is saved of each corpus that is asked for: [(corpus, its subsets to save, the language that is given for them)].
 
-    Without languages, the subsets of the benchmark: the French ones. With languages, the
-    subsets that a corpus of the benchmark has in them: a corpus that is named has to have
-    each of them, and when every corpus is asked for, the ones that have none of them have
-    nothing to save. A dataset that is not a corpus of the benchmark is in the one language
-    that is given.
+    Without languages, the subsets of the language of each corpus: the French ones, for a
+    corpus of the benchmark. With languages, the subsets that a corpus of the catalogue has in
+    them: a corpus that is named has to have each of them, and when no corpus is named, the
+    ones that have none of them have nothing to save. A dataset that is not a corpus of the
+    catalogue is in the one language that is given.
     """
     if languages is None:
         return [(corpus, corpus.subsets if only_subset is None else (only_subset,), None) for corpus in asked]
     languages = list(dict.fromkeys(store.code_of(language) for language in languages))
-    others = f". The corpora that have other languages than {registry.FRENCH}: {other_languages()}"
+    others = f". The corpora that have other languages than their own: {other_languages()}"
     saved = []
     for corpus in asked:
-        if not registry.is_of_the_benchmark(corpus.name):
+        if not registry.is_of_the_catalogue(corpus.name):
             if len(languages) != 1:
-                raise store.CorpusError(f"{corpus.name} is not a corpus of the benchmark: --languages is then the one language that it is in")
+                raise store.CorpusError(f"{corpus.name} is not a corpus of the catalogue: --languages is then the one language that it is in")
             saved.append((corpus, corpus.subsets if only_subset is None else (only_subset,), languages[0]))
             continue
         missing = [language for language in languages if language not in corpus.languages()]
@@ -153,14 +159,23 @@ def to_save(asked, are_named, only_subset, languages):
         saved.append((corpus, corpus.in_languages(languages), None))
     nowhere = [language for language in languages if not any(language in corpus.languages() for corpus, _, _ in saved)]
     if nowhere and not are_named:
-        raise store.CorpusError(f"No corpus of the benchmark has a subset in {', '.join(nowhere)}" + others)
+        raise store.CorpusError(f"No corpus of the catalogue has a subset in {', '.join(nowhere)}" + others)
     return saved
 
 
+def saved_without_a_name(languages=None):
+    """The corpora that are saved when none is named, among the ones that are downloaded: the ones of the benchmark, which are in French.
+
+    With languages, every corpus of the catalogue: what each of them has in these languages
+    is saved, and the corpora of another language are among them.
+    """
+    return [corpus for corpus in registry.CORPORA.values() if corpus.source is not None and (languages is not None or corpus.language == registry.FRENCH)]
+
+
 def download(names, force, only_subset=None, revision=None, languages=None):
-    asked = [corpus_of(name) for name in names] or [corpus for corpus in registry.CORPORA.values() if corpus.source is not None]
-    if only_subset is not None and (len(asked) != 1 or registry.is_of_the_benchmark(asked[0].name)):
-        raise store.CorpusError("--subset is the subset of one dataset that is not a corpus of the benchmark: the French subsets of its corpora are all saved, "
+    asked = [corpus_of(name) for name in names] or saved_without_a_name(languages)
+    if only_subset is not None and (len(asked) != 1 or registry.is_of_the_catalogue(asked[0].name)):
+        raise store.CorpusError("--subset is the subset of one dataset that is not a corpus of the catalogue: the subsets that its corpora have in their own language are all saved, "
                                 "and the ones of other languages with --languages")
     if revision is not None and len(names) != 1:
         raise store.CorpusError("--revision is the revision of one corpus: give this corpus")
@@ -205,10 +220,10 @@ def place_of(corpus):
 
 
 def listed(languages=None, access=None):
-    """The corpora of the benchmark, then the other ones that are saved: a table, and the other languages that can be saved.
+    """The corpora of the catalogue, then the other ones that are saved: a table, and the other languages that can be saved.
 
-    The subsets of a corpus of the benchmark are the French ones, saved or not, then the ones
-    of its other languages that are saved. With languages, the subsets are the ones that the
+    The subsets of a corpus of the catalogue are the ones of its own language, saved or not, then
+    the ones of its other languages that are saved. With languages, the subsets are the ones that the
     corpora have in these languages, saved or not; with a way to obtain a corpus, the corpora
     are the ones of the catalogue that are obtained in this way.
     """
@@ -244,7 +259,7 @@ def catalogue(names=(), languages=None, access=None):
     if names and (languages is not None or access is not None):
         raise store.CorpusError("--languages and --access choose corpora of the catalogue: the corpora that are named are described whatever their languages and the way they are obtained")
     if names:
-        return "\n\n".join(described(corpus_of(name, of_the_benchmark=True)) for name in names)
+        return "\n\n".join(described(corpus_of(name, of_the_catalogue=True)) for name in names)
     corpora, _ = chosen(languages, access)
     table = [["corpus", "languages", "access", "licence", "source", "what it is"]]
     table += [[corpus.name, ", ".join(corpus.languages()), corpus.access, corpus.licence or "-", place_of(corpus), corpus.description or "-"] for corpus in corpora]
@@ -307,11 +322,13 @@ def verify(names):
     return changed
 
 
-def prepare(name, directory):
-    corpus = corpus_of(name, of_the_benchmark=True)
+def prepare(name, directory, languages=None):
+    corpus = corpus_of(name, of_the_catalogue=True)
     if corpus.converter is None:
         raise store.CorpusError(f"{corpus.name} is on the HuggingFace Hub: it is saved with `python -m drbenchmark.corpus.cli download {corpus.name}`")
-    for subset in corpus.subsets:
+    # The subsets of the language of the corpus, or the ones that it has in the languages that are asked for, as `download` saves them
+    [(_, subsets, _)] = to_save([corpus], True, None, languages)
+    for subset in subsets:
         try:
             dataset = corpus.convert(directory, subset)
         except FileNotFoundError as error:
@@ -338,8 +355,8 @@ def import_corpus(args):
     path = store.directory(args.name, args.subset)
     if store.is_saved(path) and not args.force:
         raise store.CorpusError(f"{named(args.name, args.subset)} is already saved in {path}: give --force to replace it")
-    if registry.is_of_the_benchmark(args.name):
-        raise store.CorpusError(f"{args.name} is the name of a corpus of the benchmark: give another name to yours")
+    if registry.is_of_the_catalogue(args.name):
+        raise store.CorpusError(f"{args.name} is the name of a corpus of the catalogue: give another name to yours")
     # A corpus that has no validation set has no file for it
     files = {split: getattr(args, split) for split in sources.SPLITS if getattr(args, split)}
 
@@ -420,7 +437,7 @@ def main():
     elif args.command == "verify":
         sys.exit(1 if verify(args.corpora) else 0)
     elif args.command == "prepare":
-        prepare(args.corpus, args.directory)
+        prepare(args.corpus, args.directory, args.languages)
     elif args.command == "import":
         import_corpus(args)
     elif args.command == "export":

@@ -59,6 +59,51 @@ def test_run_of_a_task_in_another_language_reads_the_subset_of_this_language(run
     assert [said in (path / "README.md").read_text(encoding="utf-8") for path in of_the_card] == [True, False]
 
 
+# Tasks of the corpora of the other languages, of each kind that they have, and such a task in another language of its corpus, with and without a
+# recipe in this language: the task, its language, its YAML file, its dataset, its subset and the directory of its synthetic corpus
+OF_OTHER_CORPORA = [
+    ("pharmaconer-ner", "es", "recipes/es/pharmaconer/yaml/ner.yaml", "DrBenchmark/PharmaCoNER", None),
+    ("multicardioner-ner_drug@en", "en", "recipes/es/multicardioner/yaml/ner_drug.yaml", "DrBenchmark/MultiCardioNER", "drug_en"),
+    ("medexpqa-mcqa@it", "it", "recipes/it/medexpqa/yaml/mcqa.yaml", "DrBenchmark/MedExpQA", "it"),
+    ("medqait-mcqa", "it", "recipes/it/medqait/yaml/mcqa.yaml", "DrBenchmark/MedQAit", None),
+    ("clefehealth2019-cls", "de", "recipes/de/clefehealth2019/yaml/cls.yaml", "DrBenchmark/CLEFeHealth2019", None),
+]
+
+
+@pytest.mark.parametrize("task, language, config, dataset, subset", OF_OTHER_CORPORA, ids=[task for task, *_ in OF_OTHER_CORPORA])
+def test_run_of_a_task_of_a_corpus_of_another_language(run_recipe, tiny_bert, synthetic_data, task, language, config, dataset, subset):
+    """The task of a corpus of another language is run as a task of the benchmark: from the recipe of its language, on its corpus, with results under its name."""
+    from drbenchmark import predict
+
+    run = run_recipe(task, tiny_bert, "--devices", "cpu")
+    result = run.result
+    hyperparameters = result["hyperparameters"]
+    assert (hyperparameters["task"], hyperparameters["dataset"], hyperparameters["subset"], hyperparameters["config"]) == (task, dataset, subset, config)
+    assert run.run_files[0].name.startswith(f"DrBenchmark-{task}-") and run.model_dir.name == run.run_files[0].stem
+    # The corpus that the run read is the one of its language, and its results say this language
+    recipe = dataset.split("/")[1].lower()
+    manifest = read_json(synthetic.corpus_dir(synthetic_data, recipe, subset) / "corpus.json")
+    assert result["sources"]["corpus"] == {"corpus": recipe, "subset": subset, "language": language, "source": {"type": "synthetic"}, "fingerprint": manifest["fingerprint"],
+                                           "saved": manifest["saved"]}
+    test = synthetic.test_set(synthetic_data, recipe, subset)
+    assert result["predictions"]["identifiers"] == test["id"] and len(result["predictions"]["system_predictions"]) == N_TEST and result["metrics"]
+
+    # The model that the run kept is read by the name of its task, with the script of the recipe that the run was started from
+    description = read_json(run.model_dir / "drbenchmark.json")
+    assert description["task"] == task and description["script"] == config.replace("/yaml/", "/scripts/").rsplit("/", 1)[0] + "/" + run.task.script
+    kept = predict.load(model_dir=str(run.model_dir))
+    assert len(kept.predict(list(test))) == N_TEST
+    if task.split("-")[1].startswith("ner"):
+        assert result["predictions"]["real_labels"] == expected_of(test) and result["predictions"]["system_predictions"] == kept.predict(list(test))
+    # Its card says the language of what it was trained on, and what a task in another language of its corpus is
+    card = (run.model_dir / "README.md").read_text(encoding="utf-8")
+    assert card.split("---\n")[1].splitlines()[0] == f"language: {language}"
+    of_the_table = task.partition("@")[0]
+    said = {"multicardioner-ner_drug@en": "`multicardioner-ner_drug@en` is the task `multicardioner-ner_drug` of a corpus in `es` in another language of its corpus: `en`.",
+            "medexpqa-mcqa@it": "`medexpqa-mcqa@it` is the task `medexpqa-mcqa` of the benchmark in another language of its corpus: `it`."}
+    assert (said[task] in card) if task in said else (f"is the task `{of_the_table}`" not in card)
+
+
 def test_model_of_a_french_run_is_tested_in_other_languages(run_recipe, tiny_bert, synthetic_data):
     """`--test e3c-ner_clinical@en e3c-ner_clinical@it`: the model of the French run on the test sets of the same task in English and in Italian."""
     from drbenchmark import predict

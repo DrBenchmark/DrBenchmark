@@ -194,6 +194,43 @@ def med_exp_qa():
     )
 
 
+def head_qa():
+    """HEAD-QA: a question out of two has four answers, and its fifth one is empty; a question has its examination, its field and its year, and may be about an image."""
+    return questions(
+        [[0], [1], [2], [3], [4], [2]],
+        {"answer_e": lambda i: text(i + 5) if i % 2 == 0 else "", "exam": lambda i: f"Cuaderno_{2013 + i % 5}_1_{'ME'[i % 2]}", "category": lambda i: ["medicine", "nursing"][i % 2],
+         "year": lambda i: 2013 + i % 5, "image": lambda i: i % 7 == 0},
+        {"year": Value("int32"), "image": Value("bool")},
+    )
+
+
+def summaries_of_experiments():
+    """The corpus of CLEF eHealth 2019: summaries of animal experiments with their parts, the text that is read of them, and several codes of the ICD-10."""
+    labels, parts = ["C00-C97", "II", "IX", "VI"], ("title", "goals", "harms", "replacement", "reduction", "refinement")
+
+    def one_hot_vector(i):
+        active = one_hot(i, len(labels))
+        return [float(j in active) for j in range(len(labels))]
+
+    return build(
+        {"id": str, "text": text, **{part: (lambda i, rank=rank: text(i + rank)) for rank, part in enumerate(parts)},
+         "specialities": lambda i: one_hot(i, len(labels)), "specialities_one_hot": one_hot_vector},
+        {"id": Value("string"), "text": Value("string"), **{part: Value("string") for part in parts},
+         "specialities": Sequence(ClassLabel(names=labels)), "specialities_one_hot": Sequence(Value("float32"))},
+    )
+
+
+def questions_of_four():
+    """Questions with four answers and one right one, each with its subject: the Italian translations of MedQA and of MedMCQA."""
+    letters = ["a", "b", "c", "d"]
+    made = {"id": str, "question": text, "correct_answers": lambda i: [i % 4], "subject": lambda i: ["Pathology", "Anatomy"][i % 2]}
+    types = {"id": Value("string"), "question": Value("string"), "correct_answers": Sequence(ClassLabel(names=letters)), "subject": Value("string")}
+    for rank, letter in enumerate(letters):
+        made[f"answer_{letter}"] = lambda i, rank=rank: text(i + rank + 1)
+        types[f"answer_{letter}"] = Value("string")
+    return build(made, types)
+
+
 def parhaf():
     """PARHAF: reports of four of its twenty specialties, two for each patient."""
     from drbenchmark.corpus.catalogue.fr.parhaf import SPECIALTIES
@@ -280,7 +317,8 @@ def build_all():
         "frasimed": {"distemist": sentences_of_documents(["disease"])},
         "frbmedqa": {None: fr_b_med_qa()},
         "frenchmedmcqa": {None: french_med_mcqa()},
-        "medexpqa": {None: med_exp_qa()},
+        # The French questions, which have no subset, and the ones of the three other languages of the corpus
+        "medexpqa": {subset: med_exp_qa() for subset in (None, "en", "es", "it")},
         "mediqal": {
             "mcqu": medi_qal([[0], [1], [2], [3], [4]]),
             "mcqm": medi_qal([[0, 1], [1, 2], [0, 3, 4], [0, 1, 2, 3], [0, 1, 2, 3, 4], [2, 3]]),
@@ -315,6 +353,54 @@ def build_all():
                 },
             ),
         },
+        # The corpora of the other languages
+        "pharmaconer": {None: sentences_of_documents(["NORMALIZABLES", "NO_NORMALIZABLES", "PROTEINAS"])},
+        "cantemist": {None: sentences_of_documents(["MORFOLOGIA_NEOPLASIA"])},
+        "distemist": {None: sentences_of_documents(["ENFERMEDAD"])},
+        "medprocner": {None: sentences_of_documents(["PROCEDIMIENTO"])},
+        "meddocan": {
+            None: sentences_of_documents([
+                "CALLE", "CENTRO_SALUD", "CORREO_ELECTRONICO", "EDAD_SUJETO_ASISTENCIA", "FAMILIARES_SUJETO_ASISTENCIA", "FECHAS", "HOSPITAL",
+                "ID_ASEGURAMIENTO", "ID_CONTACTO_ASISTENCIAL", "ID_EMPLEO_PERSONAL_SANITARIO", "ID_SUJETO_ASISTENCIA", "ID_TITULACION_PERSONAL_SANITARIO",
+                "INSTITUCION", "NOMBRE_PERSONAL_SANITARIO", "NOMBRE_SUJETO_ASISTENCIA", "NUMERO_FAX", "NUMERO_TELEFONO", "OTROS_SUJETO_ASISTENCIA", "PAIS",
+                "PROFESION", "SEXO_SUJETO_ASISTENCIA", "TERRITORIO"]),
+        },
+        "meddoprof": {
+            "ner": sentences_of_documents(["PROFESION", "SITUACION_LABORAL", "ACTIVIDAD"]),
+            "class": sentences_of_documents(["PACIENTE", "FAMILIAR", "SANITARIO", "OTROS"]),
+        },
+        "meddoplace": {
+            None: sentences_of_documents([
+                "GPE_NOM", "GPE_GEN", "GEO_NOM", "GEO_GEN", "FAC_NOM", "FAC_GEN", "DEPARTAMENTO", "TRANSPORTE", "COMUNIDAD", "IDIOMA"]),
+        },
+        "ctebmsp": {
+            "umls": sentences_of_documents(["ANAT", "CHEM", "CONC", "DEVI", "DISO", "GENE", "LIVB", "PHYS", "PROC"]),
+            "cues": sentences_of_documents(["Neg_cue", "Spec_cue"]),
+        },
+        "symptemist": {None: sentences_of_documents(["SINTOMA"])},
+        "livingner": {None: sentences_of_documents(["SPECIES", "HUMAN"])},
+        "multicardioner": {"disease": sentences_of_documents(["ENFERMEDAD"]), **{subset: sentences_of_documents(["FARMACO"]) for subset in ("drug", "drug_en", "drug_it")}},
+        "wl": {None: token_classification(["O"] + [f"{prefix}-{label}" for label in ("Disease", "Medication", "Abbreviation", "Body_Part", "Family_Member", "Sign_or_Symptom", "Laboratory_or_Test_Result", "Clinical_Finding", "Diagnostic_Procedure", "Laboratory_Procedure", "Therapeutic_Procedure") for prefix in "BI"])},
+        "codiesp": {subset: multi_label(codes, text_column="text") for subset, codes in (("diagnoses", ["a23.9", "n44.8", "r52", "r60.9"]), ("procedures", ["3e02329", "bn20", "bw03zzz"]))},
+        "multiclinai": {(entity if language == "es" else f"{entity}_{language}"): sentences_of_documents([entity.upper()])
+                        for language in ("es", "cs", "en", "it", "nl", "ro", "sv") for entity in ("disease", "symptom", "procedure")},
+        "headqa": {subset: head_qa() for subset in (None, "en")},
+        "headqav2": {subset: head_qa() for subset in (None, "en", "gl", "it", "ru")},
+        "psynit": {
+            None: sentences_of_documents([
+                "TRATTAMENTO_FARMACOLOGICO", "TEST", "DIAGNOSI_E_COMORBIDITÀ", "SINTOMI_COGNITIVI", "SINTOMI_NEUROPSICHIATRICI"]),
+        },
+        "medqait": {None: questions_of_four()},
+        "medmcqait": {None: questions_of_four()},
+        "grascco": {
+            None: sentences_of_documents([
+                "AGE", "CONTACT_EMAIL", "CONTACT_FAX", "CONTACT_PHONE", "DATE", "ID", "LOCATION_CITY", "LOCATION_COUNTRY", "LOCATION_HOSPITAL",
+                "LOCATION_ORGANIZATION", "LOCATION_STREET", "LOCATION_ZIP", "NAME_DOCTOR", "NAME_EXT", "NAME_PATIENT", "NAME_RELATIVE", "NAME_TITLE",
+                "NAME_USERNAME", "PROFESSION"]),
+        },
+        "gptnermed": {None: token_classification(["O", "B-Medikation", "I-Medikation", "B-Dosis", "I-Dosis", "B-Diagnose", "I-Diagnose"])},
+        "clefehealth2019": {None: summaries_of_experiments()},
+        "medqadutch": {None: questions([[0], [1], [2], [3], [4]])},
     }
 
 

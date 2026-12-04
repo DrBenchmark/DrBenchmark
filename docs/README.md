@@ -7,6 +7,7 @@ The [main README](../README.md) presents the benchmark and how to run it. These 
 | [tutorial.md](./tutorial.md)            | One task and one model, step by step, with what each command prints: train, collect the scores, predict |
 | [adding_a_task.md](./adding_a_task.md)  | A guide to add a task, from a template recipe                                                           |
 | [corpus.md](./corpus.md)                | The corpora: the format they are saved in, their catalogue, the command that manages them, a corpus of your own |
+| [languages.md](./languages.md)          | The corpora that the catalogue has in other languages than French, and their tasks                      |
 | [model.md](./model.md)                  | The models: `models.yaml` and its short names, the copies, the models that the runs kept                |
 | [decoders.md](./decoders.md)            | The models that generate a text: their methods, the prompts of a task, how an answer is read            |
 | [task.md](./task.md)                    | What a task is: its script, its YAML file and its kind                                                  |
@@ -34,6 +35,7 @@ The commands are run from the root of the repository, or from any directory once
 |:--------------------------------|:---------------------------------------------------------------------------------|
 | `drbenchmark/`                  | The package                                                                      |
 | `recipes/fr/<recipe>/`          | The script, the YAML file and the prompts of each task of a corpus, and its description |
+| `recipes/<language>/<recipe>/`  | The same for a corpus of another language: `recipes/es/pharmaconer/`             |
 | `corpora/<corpus>/<subset>/`    | The corpora that are saved, in one format, with their manifests                  |
 | `models/pretrained/`            | The copies of the models that are fine-tuned, under their names                  |
 | `models/fine_tuned/<task>/`     | The models that the runs kept                                                    |

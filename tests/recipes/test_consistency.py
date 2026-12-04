@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from helpers import ALL_RECIPES, ALL_TASKS, PACKAGE, RECIPE_NAMES, RECIPES, REPO, load_module, use_repository
+from helpers import ALL_RECIPES, ALL_TASKS, IN_THEIR_LANGUAGE, OF_OTHER_CORPORA, PACKAGE, RECIPE_NAMES, RECIPES, RECIPES_OF, REPO, WITH_A_RECIPE, load_module, use_repository
 
 from drbenchmark.task import registry as tasks_registry
 
@@ -23,11 +23,29 @@ def task_ids(task):
     return task.name
 
 
+def arguments_of_a_run():
+    """The module that reads the arguments of a run: it is imported where it is used, as it loads what reads the models."""
+    from drbenchmark.train import arguments
+
+    return arguments
+
+
+# The recipes of every language, each with the directory of its language: `fr/cas`, `es/pharmaconer`
+EVERY_RECIPE = [f"{language}/{recipe}" for language, recipes in RECIPES_OF.items() for recipe in recipes]
+
+
 def test_every_recipe_has_a_task():
-    assert sorted({task.recipe for task in ALL_TASKS}) == RECIPE_NAMES
+    assert sorted({task.recipe for task in ALL_TASKS}) == RECIPE_NAMES == RECIPES_OF["fr"]
+    # The recipe of a corpus is in the directory of the language of the corpus, and the one that it has in another of its languages in the directory of this language
+    of_the_tasks = {}
+    for task in WITH_A_RECIPE:
+        assert task.recipe_dir == ALL_RECIPES / task.language / task.recipe, task.name
+        of_the_tasks.setdefault(task.language, set()).add(task.recipe)
+    assert {language: sorted(recipes) for language, recipes in of_the_tasks.items()} == RECIPES_OF
+    assert all(task.language == task.language_of_the_corpus != "fr" for task in OF_OTHER_CORPORA) and all(task.language != task.language_of_the_corpus for task in IN_THEIR_LANGUAGE)
 
 
-@pytest.mark.parametrize("task", ALL_TASKS, ids=task_ids)
+@pytest.mark.parametrize("task", WITH_A_RECIPE, ids=task_ids)
 def test_launcher(task):
     assert task.launcher_path.is_file()
     assert os.access(task.launcher_path, os.X_OK), f"{task.launcher_path} is not executable"
@@ -35,16 +53,17 @@ def test_launcher(task):
     assert task.config_path.is_file()
 
 
-@pytest.mark.parametrize("recipe", RECIPE_NAMES)
+@pytest.mark.parametrize("recipe", EVERY_RECIPE)
 def test_no_unused_file(recipe):
-    """Every launcher, training script and YAML file of a recipe belongs to a task of the benchmark."""
-    tasks = [task for task in ALL_TASKS if task.recipe == recipe]
-    scripts_dir = RECIPES / recipe / "scripts"
+    """Every launcher, training script and YAML file of a recipe belongs to a task: one of the table, or one in the language of the recipe."""
+    language, name = recipe.split("/")
+    tasks = [task for task in WITH_A_RECIPE if (task.language, task.recipe) == (language, name)]
+    scripts_dir = ALL_RECIPES / recipe / "scripts"
 
     assert sorted(path.name for path in scripts_dir.glob("run*.sh")) == sorted({task.launcher for task in tasks})
     training_scripts = sorted(path.name for path in scripts_dir.glob("*.py"))
     assert training_scripts == sorted({task.script for task in tasks})
-    assert sorted((RECIPES / recipe / "yaml").glob("*.yaml")) == sorted({task.config_path for task in tasks})
+    assert sorted((ALL_RECIPES / recipe / "yaml").glob("*.yaml")) == sorted({task.config_path for task in tasks})
 
 
 def test_code_of_the_recipes_has_no_symbolic_link():
@@ -52,12 +71,12 @@ def test_code_of_the_recipes_has_no_symbolic_link():
 
     The scripts of the recipes used to import the code they share through a link `scripts/common`.
     """
-    directories = [PACKAGE] + [RECIPES / recipe / name for recipe in RECIPE_NAMES for name in ("scripts", "yaml")]
+    directories = [PACKAGE] + [ALL_RECIPES / recipe / name for recipe in EVERY_RECIPE for name in ("scripts", "yaml")]
     assert [path for directory in directories for path in directory.rglob("*") if path.is_symlink()] == []
-    assert not any((RECIPES / recipe / "scripts" / "common").exists() for recipe in RECIPE_NAMES)
+    assert not any((ALL_RECIPES / recipe / "scripts" / "common").exists() for recipe in EVERY_RECIPE)
 
 
-@pytest.mark.parametrize("task", ALL_TASKS, ids=task_ids)
+@pytest.mark.parametrize("task", WITH_A_RECIPE, ids=task_ids)
 def test_training_script_finds_the_shared_code_by_itself(task):
     """A training script adds the root of the repository to the search path, from its own location, before it imports the package."""
     lines = (task.scripts_dir / task.script).read_text().splitlines()
@@ -67,7 +86,7 @@ def test_training_script_finds_the_shared_code_by_itself(task):
     assert imports and path < min(imports)
 
 
-@pytest.mark.parametrize("task", ALL_TASKS, ids=task_ids)
+@pytest.mark.parametrize("task", WITH_A_RECIPE, ids=task_ids)
 def test_training_script_uses_the_shared_code(task):
     """A training script only states what is specific to its task: the rest is in the package."""
     script = (task.scripts_dir / task.script).read_text()
@@ -76,7 +95,7 @@ def test_training_script_uses_the_shared_code(task):
         assert duplicated not in script, f"{duplicated} should be called by the package"
 
 
-@pytest.mark.parametrize("task", ALL_TASKS, ids=task_ids)
+@pytest.mark.parametrize("task", WITH_A_RECIPE, ids=task_ids)
 def test_yaml_file(task):
     config = task.config
     required = {"epochs", "model_name", "batch_size", "weight_decay", "learning_rate", "subset", "train_ratio", "task", "dataset"}
@@ -87,6 +106,10 @@ def test_yaml_file(task):
     assert config["task"].split("-")[0] == task.recipe
     # `arguments.parse_args` appends the subset to the name: e3c-ner -> e3c-ner_clinical
     assert task.name.startswith(config["task"])
+    # The run of the task is named with it: by the YAML file and the subset that the launcher gives, and by the YAML file alone when it gives none
+    assert arguments_of_a_run().task_of(config["task"], task.subset) == task.name
+    if not task.cli_subset:
+        assert tasks_registry.named_by(config["task"], config["subset"]) == task.name
     assert config["dataset"].startswith("DrBenchmark/")
     assert config["dataset"].split("/")[1].lower() == task.recipe
     assert config["train_ratio"] == 1.0
@@ -96,12 +119,15 @@ def test_yaml_file(task):
 
 def test_recipes_only_have_their_scripts_and_their_yaml_files():
     """Neither data, nor results, nor models: they are in the directories of the repository. A recipe may have the prompts of its tasks."""
-    for recipe in RECIPE_NAMES + ["template"]:
-        assert sorted(path.name for path in (RECIPES / recipe).iterdir() if not path.name.startswith(".") and path.name != "prompts") == ["README.md", "scripts", "yaml"], recipe
+    for recipe in EVERY_RECIPE + ["fr/template"]:
+        assert sorted(path.name for path in (ALL_RECIPES / recipe).iterdir() if not path.name.startswith(".") and path.name != "prompts") == ["README.md", "scripts", "yaml"], recipe
         # A file of prompts has the name of the YAML file of its task
-        if (RECIPES / recipe / "prompts").exists():
-            assert {path.name for path in (RECIPES / recipe / "prompts").iterdir()} <= {path.name for path in (RECIPES / recipe / "yaml").iterdir()}, recipe
-        assert not [path for path in (RECIPES / recipe / "scripts").iterdir() if path.is_dir() and path.name != "__pycache__"], recipe
+        if (ALL_RECIPES / recipe / "prompts").exists():
+            assert {path.name for path in (ALL_RECIPES / recipe / "prompts").iterdir()} <= {path.name for path in (ALL_RECIPES / recipe / "yaml").iterdir()}, recipe
+        assert not [path for path in (ALL_RECIPES / recipe / "scripts").iterdir() if path.is_dir() and path.name != "__pycache__"], recipe
+    # The recipe of a corpus of another language has the prompts of each of its tasks, in the language of the corpus: a decoder is asked in the language of the texts
+    for task in OF_OTHER_CORPORA + IN_THEIR_LANGUAGE:
+        assert (task.recipe_dir / "prompts" / task.config_path.name).is_file(), task.name
 
 
 def is_something(path):
@@ -124,12 +150,16 @@ def test_recipes_are_in_the_directory_of_their_language(tmp_path):
     (left / "yaml" / "pos.yaml").write_text("epochs: 1\n")
     assert is_something(left)
 
-    assert sorted(path.name for path in ALL_RECIPES.iterdir() if is_something(path)) == ["README.md", "fr"]
+    # The directory of each language that the table has tasks for, the one of the benchmark among them
+    assert sorted(path.name for path in ALL_RECIPES.iterdir() if is_something(path)) == ["README.md", *sorted(tasks_registry.by_language())] == ["README.md", *RECIPES_OF]
     assert sorted(path.name for path in RECIPES.iterdir() if is_something(path)) == sorted(RECIPE_NAMES + ["template"]) and len(RECIPE_NAMES) == 19
+    for language, recipes in RECIPES_OF.items():
+        assert sorted(path.name for path in (ALL_RECIPES / language).iterdir() if is_something(path)) == sorted(recipes + ["template"] * (language == "fr")), language
     # Each recipe is where the table of the tasks looks for it, with the script and the YAML file of each of its tasks
-    for task in ALL_TASKS:
-        assert Path(tasks_registry.recipe_dir(task.name)) == RECIPES / task.recipe, task.name
+    for task in ALL_TASKS + OF_OTHER_CORPORA:
+        assert Path(tasks_registry.recipe_dir(task.name)) == ALL_RECIPES / task.language / task.recipe == task.recipe_dir, task.name
         assert Path(tasks_registry.script_of(task.name)).is_file() and Path(tasks_registry.config_of(task.name)).is_file(), task.name
+    assert all(task.recipe_dir == RECIPES / task.recipe for task in ALL_TASKS)
 
 
 def test_file_that_is_still_where_the_recipes_were_is_read_there(tmp_path, monkeypatch):
@@ -176,16 +206,31 @@ def test_what_the_commands_write_is_not_in_the_repository_of_git(directory):
 
 
 def test_recipes_readme_lists_every_task():
-    """The table of `recipes/README.md` gives the name of each task of the benchmark and the command of its launcher."""
-    rows = re.findall(r"\| `([a-z0-9]+-[a-z_]+)`\s*\| `(\./run[^`]*)`\s*\|$", (ALL_RECIPES / "README.md").read_text(), re.M)
-    assert dict(rows) == {
-        task.name: " ".join([f"./{task.launcher}", "<model>"] + ([task.cli_subset] if task.cli_subset else [])) for task in ALL_TASKS
-    }
+    """The tables of `recipes/README.md` give the name of each task that has a recipe and the command of its launcher: the tasks of the benchmark, then the ones of each other language."""
+    readme = (ALL_RECIPES / "README.md").read_text()
+    of_the_benchmark, _, others = readme.partition("\n## Datasets in other languages\n")
+
+    def rows(text):
+        found = re.findall(r"\| `([a-z0-9]+-[a-z_]+(?:@[a-z]+)?)`\s*\| `(\./run[^`]*)`\s*\|$", text, re.M)
+        assert len(dict(found)) == len(found)
+        return dict(found)
+
+    def expected(tasks):
+        return {task.name: " ".join([f"./{task.launcher}", "<model>"] + ([task.launcher_subset] if task.launcher_subset else [])) for task in tasks}
+
+    assert rows(of_the_benchmark) == expected(ALL_TASKS)
+    assert others and rows(others.partition("\n## ")[0]) == expected(OF_OTHER_CORPORA + IN_THEIR_LANGUAGE)
+    # A table for each language, under its code, with a link to the recipe of each of its corpora
+    for language, recipes in RECIPES_OF.items():
+        if language != "fr":
+            table = others.partition(f"\n### `{language}`")[2].partition("\n### ")[0]
+            assert set(rows(table)) == {task.name for task in OF_OTHER_CORPORA + IN_THEIR_LANGUAGE if task.language == language}, language
+            assert sorted(re.findall(rf"\]\(\./{language}/([a-z0-9]+)/\)", table)) == recipes, language
 
 
-@pytest.mark.parametrize("task", ALL_TASKS, ids=task_ids)
+@pytest.mark.parametrize("task", WITH_A_RECIPE, ids=task_ids)
 def test_recipe_readme_documents_the_task(task):
-    readme = (RECIPES / task.recipe / "README.md").read_text()
+    readme = (task.recipe_dir / "README.md").read_text()
     assert task.name in readme
     assert f"`{task.launcher}`" in readme
     assert f"`yaml/{task.config_path.name}`" in readme

@@ -52,6 +52,27 @@ def with_their_spaces(words):
     return words[:1] + [" " + word if word else word for word in words[1:]]
 
 
+def split_into_words(tokenizer, sentences, **options):
+    """What a tokenizer makes of sentences that are lists of words: the words are split as in the text that they make.
+
+    A byte-level tokenizer that does not add the space before a word is given the words with
+    their spaces. The class of some of these tokenizers, as the one of RoBERTa, refuses words
+    that are already split when it does not add this space itself (`add_prefix_space`): they
+    would lose it. It is told that they have it, for the time of this call.
+    """
+    if not reads_the_space_before_a_word(tokenizer):
+        return tokenizer(sentences, is_split_into_words=True, **options)
+    sentences = [with_their_spaces(words) for words in sentences]
+    refuses = getattr(tokenizer, "add_prefix_space", None) is False
+    if refuses:
+        tokenizer.add_prefix_space = True
+    try:
+        return tokenizer(sentences, is_split_into_words=True, **options)
+    finally:
+        if refuses:
+            tokenizer.add_prefix_space = False
+
+
 def tokenize(tokenizer, sentences, max_length, model_name):
     """Tokenize sentences that are lists of words, for the model named `model_name`.
 
@@ -83,11 +104,8 @@ def tokenize(tokenizer, sentences, max_length, model_name):
 
         return {"input_ids": input_ids}, word_ids
 
-    sentences = list(sentences)
-    if reads_the_space_before_a_word(tokenizer):
-        # The words are split as in the sentence that they make, where a space is before each of them but the first one
-        sentences = [with_their_spaces(words) for words in sentences]
-    tokenized_inputs = tokenizer(sentences, truncation=True, max_length=max_length, padding="do_not_pad", is_split_into_words=True)
+    # The words are split as in the sentence that they make, where a space is before each of them but the first one
+    tokenized_inputs = split_into_words(tokenizer, list(sentences), truncation=True, max_length=max_length, padding="do_not_pad")
     return tokenized_inputs, [tokenized_inputs.word_ids(batch_index=i) for i in range(len(tokenized_inputs["input_ids"]))]
 
 

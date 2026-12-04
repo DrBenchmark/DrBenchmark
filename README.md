@@ -308,6 +308,17 @@ The first version of the benchmark has 20 of these tasks. The tasks 2, 3 and 4 o
 
 [FrBMedQA](https://huggingface.co/datasets/abdellahennajari/FrBMedQA) is a French biomedical question answering dataset in the cloze style, made automatically from the biomedical articles of the French Wikipedia: an example is a passage and a sentence in which a biomedical entity is missing, and the answer is one of the entities of the example. The benchmark has the 19,841 distinct examples of the files that it reads, and a model gives the number of the right entity among the candidates.
 
+## Corpora in other languages
+
+The benchmark is in French. The catalogue of the corpora also has medical corpora in other languages, as PharmaCoNER in Spanish, with a recipe for each of them in the directory of its language, `recipes/es/pharmaconer/`. Their tasks are run as the ones of the benchmark, and are not part of it: `--tasks all` does not start them.
+
+```bash
+python -m drbenchmark.corpus.cli catalogue --languages es
+python -m drbenchmark.train.cli --tasks pharmaconer-ner --models "PlanTL-GOB-ES/bsc-bio-ehr-es"
+```
+
+The page [docs/languages.md](./docs/languages.md) lists these corpora and their tasks, language by language.
+
 ## Documentation
 
 [docs/](./docs/README.md) has a page for each part of the toolkit:
@@ -316,6 +327,7 @@ The first version of the benchmark has 20 of these tasks. The tasks 2, 3 and 4 o
 |:-----------------------------------------|:-----------------------------------------------------------------------------------|
 | [tutorial](./docs/tutorial.md)           | One task and one model, step by step, with what each command prints                |
 | [corpus](./docs/corpus.md)               | The corpora: their format, their catalogue, the command that manages them, a corpus of your own |
+| [languages](./docs/languages.md)         | The corpora that the catalogue has in other languages than French, and their tasks |
 | [model](./docs/model.md)                 | The models: `models.yaml`, the copies, the models that the runs kept               |
 | [decoders](./docs/decoders.md)           | The models that generate a text: their methods, the prompts, how an answer is read |
 | [task](./docs/task.md)                   | What a task is: its script, its YAML file and its kind                             |

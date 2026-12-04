@@ -28,8 +28,8 @@ def anchors(path):
 
 def test_documentation_has_a_page_for_each_sub_package():
     names = [page.name for page in PAGES]
-    assert names == sorted(["README.md", "adding_a_task.md", "api.md", "corpus.md", "decoders.md", "metrics.md", "migration.md", "model.md", "predict.md", "task.md",
-                            "tools.md", "train.md", "tutorial.md"])
+    assert names == sorted(["README.md", "adding_a_task.md", "api.md", "corpus.md", "decoders.md", "languages.md", "metrics.md", "migration.md", "model.md", "predict.md",
+                            "task.md", "tools.md", "train.md", "tutorial.md"])
     packages = sorted(path.name for path in PACKAGE.iterdir() if path.is_dir() and (path / "__init__.py").is_file())
     assert packages == ["corpus", "metrics", "model", "predict", "task", "tools", "train"]
     assert all(f"{package}.md" in names for package in packages)

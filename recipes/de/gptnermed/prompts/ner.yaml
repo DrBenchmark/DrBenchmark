@@ -1,0 +1,18 @@
+# The prompts of the task for a decoder, each under its name: `--prompt <name>` chooses one, and the first one is the
+# prompt of a run that names none. `user` is what the model is asked for an example: a template, which is given the
+# columns that the task gives to read, here the words of a sentence, `tokens`, and the names of the labels, `labels`.
+# The model answers with one word on each line, followed by its label. `answer` is what begins the answer of a model
+# that continues a text. The texts are in German, as the corpus. See docs/decoders.md.
+default:
+  system: |-
+    Du bist ein Assistent, der auf die Annotation medizinischer Texte in deutscher Sprache spezialisiert ist.
+  user: |-
+    Dies sind die Wörter eines Satzes, eines pro Zeile:
+    {% for word in tokens %}
+    {{ word }}
+    {% endfor %}
+
+    Finde in diesem Satz aus einer klinischen Notiz die Medikamente (Medikation), die Dosierungen (Dosis) und die Diagnosen (Diagnose) und gib jedem seiner Wörter ein Etikett im IOB2-Format: `B-` gefolgt vom Typ der Entität für das erste Wort einer Entität, `I-` gefolgt von diesem Typ für ihre weiteren Wörter und `O` für ein Wort, das zu keiner Entität gehört.
+    Die möglichen Etiketten sind: {{ labels | join(', ') }}.
+    Antworte, indem du jedes Wort in eine eigene Zeile schreibst, gefolgt von einem Leerzeichen und seinem Etikett, und sonst nichts.
+  answer: "Antwort:"

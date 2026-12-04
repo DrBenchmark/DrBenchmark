@@ -71,19 +71,25 @@ class FakeRepository:
         directory.mkdir()
         copy_package(directory)
 
-    def scripts_dir(self, task_name):
-        return self.directory / "recipes" / "fr" / Task(task_name).recipe / "scripts"
+    def scripts_dir(self, task_name, in_its_language=False):
+        """The scripts of the recipe of the corpus of a task, in the directory of the language of the corpus: French for a task of the benchmark.
 
-    def create_scripts(self, exit_codes, already_computed=()):
+        Or the ones of the recipe that the corpus has in the directory of the language of the task, for a task in another language of its corpus.
+        """
+        task = Task(task_name)
+        return self.directory / "recipes" / (task.language if in_its_language else task.language_of_the_corpus) / task.recipe / "scripts"
+
+    def create_scripts(self, exit_codes, already_computed=(), in_their_language=()):
         """Create the script of each task of `exit_codes`, which ends with the exit code given for the task.
 
         The scripts of the tasks of `already_computed` say, as a recipe does, that the
-        results of their run exist.
+        results of their run exist. The scripts of the tasks of `in_their_language`, which are
+        tasks in another language of their corpus, are the ones of the recipe of this language.
         """
         tasks = read_json(self.tasks) if self.tasks.exists() else {}
         for task_name, exit_code in exit_codes.items():
             task = Task(task_name)
-            scripts_dir = self.scripts_dir(task_name)
+            scripts_dir = self.scripts_dir(task_name, task_name in in_their_language)
             scripts_dir.mkdir(parents=True, exist_ok=True)
             (scripts_dir / task.script).write_text(FAKE_SCRIPT % {"tasks": str(self.tasks), "calls": str(self.calls)})
             # What the command gives to the script says which task it is
@@ -103,7 +109,7 @@ class FakeRepository:
     def config_of(self, task_name):
         """The YAML file of a task, as the command gives it to the script: by its path."""
         task = Task(task_name)
-        return str(self.directory / "recipes" / "fr" / task.recipe / "yaml" / task.config_path.name)
+        return str(self.directory / "recipes" / task.language_of_the_corpus / task.recipe / "yaml" / task.config_path.name)
 
     def started(self):
         """How the scripts were started, in the order they were: [(task, program, script, directory, arguments)]."""
@@ -369,7 +375,7 @@ def test_each_run_is_given_the_tasks_of_its_kind_that_its_model_is_tested_on(fak
     for options, said in (
             (("--tasks", "cas-pos", "--test", "essai-cls", "essai-pos"), "--test: no task of --tasks has a model to evaluate on essai-cls. A model is evaluated on the test set of another task than its own, of the same kind."),
             (("--tasks", "cas-pos", "cas-cls", "--test", "cas-pos", "clister-regr"), "--test: no task of --tasks has a model to evaluate on cas-pos, clister-regr. "),
-            (("--tasks", "cas-pos", "--test", "essai-pos", "nothing"), "--test: nothing: not a task of the benchmark. Its tasks are: " + ", ".join(sorted(cli.TASKS))),
+            (("--tasks", "cas-pos", "--test", "essai-pos", "nothing"), "--test: nothing: not a task of the benchmark. " + cli.its_tasks()),
     ):
         fake_repository.calls.unlink(missing_ok=True)
         completed = fake_repository.run(*options, "--models", MODEL)
@@ -395,8 +401,10 @@ def test_task_in_another_language_is_started_with_the_subset_of_its_language(fak
 
     # The names of the command: a language that the corpus of a task does not have is not one
     usage = train("--help").stdout.replace("\n", "").replace(" ", "")
-    assert all(name in usage for name in cli.in_other_languages()) and len(cli.in_other_languages()) == 17
-    for name in ("e3c-ner_clinical@de", "cas-pos@en", "e3c-ner_clinical@fr"):
+    assert all(name in usage for name in cli.in_other_languages()) and len([name for name in cli.in_other_languages() if name.split("-")[0] in ("e3c", "mantragsc")]) == 17
+    # The tasks of the corpora of the other languages are names of the command too, and so are these tasks in the other languages of their corpus
+    assert all(name in usage for name in cli.of_other_corpora()) and "pharmaconer-ner" in cli.of_other_corpora() and "multicardioner-ner_drug@it" in cli.in_other_languages()
+    for name in ("e3c-ner_clinical@de", "cas-pos@en", "e3c-ner_clinical@fr", "pharmaconer-ner@es", "pharmaconer-ner@fr", "multicardioner-ner_disease@it"):
         refused = fake_repository.run("--tasks", name, "--models", MODEL)
         assert refused.returncode == 2 and f"invalid choice: '{name}'" in refused.stderr
     refused = fake_repository.run("--tasks", "e3c-ner_clinical", "--models", MODEL, "--test", "e3c-ner_clinical@de")
@@ -414,6 +422,36 @@ def test_task_in_another_language_is_started_with_the_subset_of_its_language(fak
     completed = fake_repository.run("--tasks", "e3c-ner_temporal@it", "all", "cas-pos", "e3c-ner_clinical@en", "--models", MODEL)
     assert completed.returncode == 0, completed.stderr
     assert [call.task for call in fake_repository.recorded_calls()] == sorted(TASKS) + ["e3c-ner_temporal@it", "e3c-ner_clinical@en"]
+
+
+def test_task_of_a_corpus_of_another_language_is_started_from_the_recipe_of_its_language(fake_repository):
+    """`--tasks pharmaconer-ner`: the script of the recipe of the Spanish corpus, in `recipes/es/`, as the script of a task of the benchmark is started from `recipes/fr/`."""
+    fake_repository.create_scripts({"pharmaconer-ner": 0, "multicardioner-ner_drug": 0, "multicardioner-ner_drug@en": 0, "cas-pos": 0})
+    # The corpus has a recipe in Italian, whose script is there: its YAML file is not, in this repository
+    fake_repository.create_scripts({"multicardioner-ner_drug@it": 0}, in_their_language=["multicardioner-ner_drug@it"])
+    completed = fake_repository.run("--tasks", "pharmaconer-ner", "multicardioner-ner_drug", "multicardioner-ner_drug@it", "multicardioner-ner_drug@en", "cas-pos", "--models", MODEL)
+    assert completed.returncode == 0, completed.stderr
+
+    recipes = fake_repository.directory / "recipes"
+    spanish = ["--config", str(recipes / "es" / "multicardioner" / "yaml" / "ner_drug.yaml"), "--model_name", MODEL]
+    assert [(task, script, arguments) for task, _, script, _, arguments in fake_repository.started()] == [
+        ("pharmaconer-ner", str(recipes / "es" / "pharmaconer" / "scripts" / "ner.py"),
+         ["--config", str(recipes / "es" / "pharmaconer" / "yaml" / "ner.yaml"), "--model_name", MODEL, "--seed", "0"]),
+        # The table of the tasks gives its subset to a task whose corpus has other languages
+        ("multicardioner-ner_drug", str(recipes / "es" / "multicardioner" / "scripts" / "ner.py"), [*spanish, "--subset", "drug", "--seed", "0"]),
+        # In another language of its corpus: the files that the recipe of this language has, and the ones of the recipe of the corpus for what it does not have
+        ("multicardioner-ner_drug@it", str(recipes / "it" / "multicardioner" / "scripts" / "ner.py"), [*spanish, "--subset", "drug_it", "--seed", "0"]),
+        ("multicardioner-ner_drug@en", str(recipes / "es" / "multicardioner" / "scripts" / "ner.py"), [*spanish, "--subset", "drug_en", "--seed", "0"]),
+        ("cas-pos", str(recipes / "fr" / "cas" / "scripts" / "pos.py"), ["--config", str(recipes / "fr" / "cas" / "yaml" / "pos.yaml"), "--model_name", MODEL, "--seed", "0"]),
+    ]
+    assert sorted(path.name for path in recipes.iterdir()) == ["es", "fr", "it"]
+
+    # A model of a task is tested on the test set of a task of its kind, whatever the languages of the two
+    fake_repository.calls.unlink()
+    completed = fake_repository.run("--tasks", "cas-pos", "pharmaconer-ner", "--models", MODEL, "--test", "pharmaconer-ner", "multicardioner-ner_drug@it")
+    assert completed.returncode == 0, completed.stderr
+    assert [(call.task, call.arguments[-3:]) for call in fake_repository.recorded_calls()] == [
+        ("cas-pos", ["--test", "pharmaconer-ner", "multicardioner-ner_drug@it"]), ("pharmaconer-ner", ["0", "--test", "multicardioner-ner_drug@it"])]
 
 
 def test_run_that_only_asks_a_decoder_is_known_from_its_arguments(monkeypatch):

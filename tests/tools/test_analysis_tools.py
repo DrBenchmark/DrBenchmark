@@ -414,6 +414,24 @@ def test_latex_table_has_a_task_in_other_languages_after_the_one_of_the_benchmar
     assert "language" not in latex.rows()[1]
 
 
+def test_latex_table_has_the_tasks_of_the_corpora_of_other_languages_after_the_ones_of_the_benchmark(latex):
+    """The tasks of the corpora of other languages follow the ones of the benchmark, in the order of the table of the tasks, and a task that the table does not have comes last."""
+    latex.write({"second/model": {
+        "mine|ner|1.0": tagging(0.5), "multicardioner|ner_drug@it|1.0": tagging(0.25), "meddoprof|ner_class|1.0": tagging(0.5), "pharmaconer|ner|1.0": tagging(0.75),
+        "multicardioner|ner_drug|1.0": tagging(0.5), "meddoprof|ner|1.0": tagging(0.5), "psynit|ner|1.0": tagging(0.5), "quaero|ner_emea|1.0": tagging(0.5)}})
+    rows, caption = latex.rows()
+    assert rows == [
+        "QUAERO & NER EMEA & 50.00 \\\\",
+        # The Spanish corpora, in the order of the table of the tasks, each with its tasks in this order, then the Italian one
+        "PHARMACONER & NER & 75.00 \\\\",
+        "\\multirow{2}{*}{MEDDOPROF} & NER & 50.00 \\\\", " & NER\\_CLASS & 50.00 \\\\",
+        "\\multirow{2}{*}{MULTICARDIONER} & NER\\_DRUG & 50.00 \\\\", " & NER\\_DRUG (it) & 25.00 \\\\",
+        "PSYNIT & NER & 50.00 \\\\",
+        "MINE & NER & 50.00 \\\\",
+    ]
+    assert "A task that is followed by the code of a language is this task in another language of its corpus." in caption
+
+
 def test_latex_table_shows_the_main_score_that_a_file_gives_to_a_task(latex):
     """`main_metric`, in `config.yaml` or in the YAML file of a task: the row of the task has this score, and the caption or the row says which one it is."""
     scores = {

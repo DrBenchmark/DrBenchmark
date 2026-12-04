@@ -6,7 +6,7 @@ A task of the benchmark is a Python script and a YAML file in a recipe, with a l
 cp -r recipes/fr/template recipes/fr/mycorpus
 ```
 
-The recipes are in `recipes/fr/`, the directory of the language of the benchmark, which is in French: the table of the tasks looks for a recipe there. The template is next to them, and is the recipe of no task.
+The recipes are in `recipes/fr/`, the directory of the language of the benchmark, which is in French: the table of the tasks looks for a recipe there. The template is next to them, and is the recipe of no task. The recipe of a corpus in another language is in the directory of its language, `recipes/es/mycorpus/`, with its prompts in this language, and its tasks are lines of `IN_LANGUAGES`, the tasks of the other languages, in the same file as `TASKS`: [languages.md](./languages.md).
 
 | File of the recipe                | What it is                                                                         |
 |:----------------------------------|:-----------------------------------------------------------------------------------|
@@ -62,7 +62,7 @@ A line of `TASKS`, in [drbenchmark/task/registry.py](../drbenchmark/task/registr
     'mycorpus-cls': Script('cls.py', 'cls.yaml'),
 ```
 
-One script can do several tasks, each with a YAML file of its own, as the two scope detection tasks of CAS. A script that reads several subsets of a dataset with one YAML file has the subset as a third value, as E3C: `subset2task_detail`, in [drbenchmark/train/arguments.py](../drbenchmark/train/arguments.py), then gives what the subset adds to the name of the task.
+One script can do several tasks, each with a YAML file of its own, as the two scope detection tasks of CAS. A script that reads several subsets of a dataset with one YAML file has the subset as a third value, as E3C: the YAML file names what the tasks share, `e3c-ner`, and a run is the one of the task of the table that reads its subset and whose name begins with it, `e3c-ner_clinical`.
 
 ## 4. Give the data
 

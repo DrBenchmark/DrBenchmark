@@ -13,18 +13,25 @@ import pytest
 from helpers import PACKAGE, REPO, copy_package, environ_of, python_m
 
 from drbenchmark.corpus import base, catalogue, registry, sources
+from drbenchmark.task import registry as tasks
 
 CATALOGUE = PACKAGE / "corpus" / "catalogue"
-# The modules of the catalogue, each with the directory of its language: (language, name)
-MODULES = sorted((path.parent.name, path.stem) for path in CATALOGUE.glob("*/*.py") if path.stem != "__init__")
+# The modules of the corpora of the catalogue, each with the directory of its language: (language, name). A module whose name begins with an underscore
+# has what several corpora share
+MODULES = sorted((path.parent.name, path.stem) for path in CATALOGUE.glob("*/*.py") if not path.stem.startswith("_"))
 
 
 def test_catalogue_has_the_class_of_each_corpus_in_its_module():
     """A corpus is added by its module, in the directory of its language: the corpora are the ones of the modules, in the order of their names."""
-    assert list(registry.CORPORA) == sorted(name for _, name in MODULES) and len(MODULES) == 19
-    # The corpora of today are the ones of the benchmark, which is in French: the catalogue has their directory, and nothing next to it
-    assert {language for language, _ in MODULES} == {"fr"} and sorted(path.name for path in CATALOGUE.iterdir() if path.is_dir() and path.name != "__pycache__") == ["fr"]
-    assert sorted(path.name for path in CATALOGUE.glob("*.py")) == ["__init__.py"] and (CATALOGUE / "fr" / "__init__.py").is_file()
+    assert list(registry.CORPORA) == sorted(name for _, name in MODULES) and len([name for language, name in MODULES if language == "fr"]) == 19
+    # The corpora of the benchmark, which is in French, and the ones of the other languages: the catalogue has the directory of each language that the table of the
+    # tasks has tasks for, and nothing next to them
+    languages = sorted({language for language, _ in MODULES})
+    assert languages == sorted(tasks.by_language()) == catalogue.languages() and "fr" in languages
+    assert sorted(path.name for path in CATALOGUE.iterdir() if path.is_dir() and path.name != "__pycache__") == languages
+    assert sorted(path.name for path in CATALOGUE.glob("*.py")) == ["__init__.py"] and all((CATALOGUE / language / "__init__.py").is_file() for language in languages)
+    # The directory of a language says the language, and what it has
+    assert all((sys.modules[f"drbenchmark.corpus.catalogue.{language}"].__doc__ or "").startswith("The corpora in ") for language in languages)
     for language, name in MODULES:
         corpus = registry.CORPORA[name]
         described = type(corpus)
@@ -48,7 +55,7 @@ def test_catalogue_is_read_without_any_library():
         "for library in dependencies.LIBRARIES:\n"
         "    sys.modules[library] = None\n"
         "from drbenchmark.corpus import registry\n"
-        "print(len(registry.CORPORA), sum(name.startswith('drbenchmark.corpus.catalogue.') and name.count('.') == 4 for name in sys.modules))\n"
+        "print(len(registry.CORPORA), sum(name.startswith('drbenchmark.corpus.catalogue.') and name.count('.') == 4 and not name.rpartition('.')[2].startswith('_') for name in sys.modules))\n"
     )
     done = subprocess.run([sys.executable, "-c", program], cwd=REPO, env=environ_of(REPO), capture_output=True, text=True, timeout=300)
     assert (done.returncode, done.stdout, done.stderr) == (0, f"{len(MODULES)} {len(MODULES)}\n", "")
@@ -123,44 +130,43 @@ def test_catalogue_reads_the_directory_of_each_language(tmp_path):
         path.write_text(text, encoding="utf-8")
         return path
 
-    french = [f"{name} fr drbenchmark.corpus.catalogue.fr.{name}" for _, name in MODULES]
-    assert read_by(repository) == french
+    # The corpora of the catalogue, in the order of their names whatever their languages
+    existing = [f"{name} {language} drbenchmark.corpus.catalogue.{language}.{name}" for language, name in sorted(MODULES, key=lambda module: module[1])]
+    assert read_by(repository) == existing and "sw" not in {language for language, _ in MODULES}
 
-    # A corpus in Spanish is a module of `es/`, which is a package. Its class is made of one that several corpora share, in a directory
-    # that is not the one of a language
-    written("es/__init__.py", '"""The corpora in Spanish."""\n')
+    # A corpus in a language that the catalogue does not have yet, Swahili, is a module of `sw/`, which is a package. Its class is made
+    # of one that several corpora share, in a directory that is not the one of a language
+    written("sw/__init__.py", '"""The corpora in Swahili."""\n')
     written("_shared/__init__.py")
     written("_shared/bases.py", "from ...base import Corpus\n\n\nclass Annotated(Corpus):\n    licence = 'cc-by-4.0'\n")
-    written("es/historias.py", '"""Historias: clinical histories in Spanish, for this test."""\n\nfrom .._shared.bases import Annotated\n\n\n'
+    written("sw/historias.py", '"""Historias: clinical histories in Swahili, for this test."""\n\nfrom .._shared.bases import Annotated\n\n\n'
                                'class Historias(Annotated):\n    subsets = ("default",)\n    others = {"fr": ("french",)}\n')
     # What is not a corpus: a module whose name begins with an underscore, what is left of a directory that has no module any more, what
     # a tool hides, and what is not a module
     written("_notes.py", "raise RuntimeError('This module is not read')\n")
-    written("es/_helpers.py", "raise RuntimeError('This module is not read')\n")
-    written("it/__pycache__/corpus.cpython-311.pyc")
+    written("sw/_helpers.py", "raise RuntimeError('This module is not read')\n")
+    written("tr/__pycache__/corpus.cpython-311.pyc")
     written(".hidden/corpus.py", "raise RuntimeError('This module is not read')\n")
     written("notes/README.md", "Not a module\n")
-    with_spanish = sorted(french + ["historias es drbenchmark.corpus.catalogue.es.historias"])
-    # The corpora are in the order of their names, whatever their languages: Python lists the directory of Spanish before the one of French
-    assert with_spanish.index("historias es drbenchmark.corpus.catalogue.es.historias") not in (0, len(french))
+    with_swahili = sorted(existing + ["historias sw drbenchmark.corpus.catalogue.sw.historias"])
+    # The corpora are in the order of their names, whatever their languages: Python lists the directory of Swahili after the one of French
+    assert with_swahili.index("historias sw drbenchmark.corpus.catalogue.sw.historias") not in (0, len(existing))
     more = ("corpus = registry.CORPORA['historias']\n\n\nclass Mine(type(corpus)):\n    pass\n\n\n"
             "print(corpus.licence, corpus.languages(), registry.language_of('Historias', 'french'), Mine().language, len(registry.CORPORA))\n")
     # A class that is written somewhere else and made of the one of a corpus of the catalogue is in the language of this corpus
-    assert read_by(repository, more) == [*with_spanish, f"cc-by-4.0 ('es', 'fr') fr es {len(french) + 1}"]
-    shown = python_m("drbenchmark.corpus.cli", "catalogue", "--languages", "es", repository=repository)
+    assert read_by(repository, more) == [*with_swahili, f"cc-by-4.0 ('sw', 'fr') fr sw {len(existing) + 1}"]
+    shown = python_m("drbenchmark.corpus.cli", "catalogue", "--languages", "sw", repository=repository)
     assert (shown.returncode, shown.stderr) == (0, "")
-    # The command shows it with the corpora in French that have subsets in Spanish
-    assert [" ".join(line.split()) for line in shown.stdout.splitlines()[1:]] == [
-        "E3C fr, eu, en, it, es open - HuggingFace Hub, DrBenchmark/E3C clinical narratives in five languages, annotated with clinical entities and with temporal information.",
-        "Historias es, fr request cc-by-4.0 its files (prepare) clinical histories in Spanish, for this test.",
-        "MANTRAGSC fr, de, en, es, nl open - HuggingFace Hub, DrBenchmark/MANTRAGSC biomedical texts of three sources in five languages, annotated with entities.",
-    ]
+    # The command shows it, alone in its language, and with the corpora that have subsets in French
+    assert [" ".join(line.split()) for line in shown.stdout.splitlines()[1:]] == ["Historias sw, fr request cc-by-4.0 its files (prepare) clinical histories in Swahili, for this test."]
+    in_french = python_m("drbenchmark.corpus.cli", "catalogue", "--languages", "fr", repository=repository).stdout.splitlines()[1:]
+    assert sum(line.startswith("Historias ") for line in in_french) == 1 and "E3C" in [line.split()[0] for line in in_french]
 
     # What would leave corpora out without a word is refused, with what is wrong
-    two = "cas is the name of two corpora of the catalogue, in es and in fr: a corpus has one module, in the directory of the language of its subsets"
+    two = "cas is the name of two corpora of the catalogue, in fr and in sw: a corpus has one module, in the directory of the language of its subsets"
     for name, text, error in (
         # A directory of modules that is not a package: Python does not list it
-        ("de/befunde.py", "", "de/ has no __init__.py: the directory of a language is a package, as fr/, and the corpora of its modules would not be read"),
+        ("no/funn.py", "", "no/ has no __init__.py: the directory of a language is a package, as fr/, and the corpora of its modules would not be read"),
         # A directory whose name is not the code of a language, whether it is a package or not
         ("pt_br/__init__.py", "", "pt_br/ is not the directory of a language: a directory of the catalogue has the ISO 639 code of a language as its name, "
                                   "in lower case, as fr, en or it, or a name that begins with an underscore when it has what several corpora share"),
@@ -170,13 +176,13 @@ def test_catalogue_reads_the_directory_of_each_language(tmp_path):
         ("alone.py", "", "alone.py is in no directory of the catalogue: the module of a corpus is in the directory of the language of the corpus, "
                          "as fr/alone.py for a corpus in French"),
         # A corpus has one module: two languages do not have a corpus of the same name
-        ("es/cas.py", "from ...base import Corpus\n\n\nclass CAS(Corpus):\n    pass\n", two),
+        ("sw/cas.py", "from ...base import Corpus\n\n\nclass CAS(Corpus):\n    pass\n", two),
     ):
         wrong = written(name, text)
         assert read_by(repository) == f"ImportError: {error}", name
         wrong.unlink()
     # The directories of these modules are still there, and have no module: they are not the ones of the catalogue
-    assert all((repository / "drbenchmark" / "corpus" / "catalogue" / name).is_dir() for name in ("de", "pt_br", "shared")) and read_by(repository) == with_spanish
+    assert all((repository / "drbenchmark" / "corpus" / "catalogue" / name).is_dir() for name in ("no", "pt_br", "shared")) and read_by(repository) == with_swahili
 
 
 def test_corpus_of_the_catalogue_is_in_the_language_of_its_directory():
@@ -422,10 +428,19 @@ def test_corpora_of_the_catalogue_have_their_page():
     """Each corpus says how it is obtained and has the page that the README of the repository gives it."""
     import re
 
+    def pages_of(text):
+        return {name.replace("-", "").lower(): page for name, page in re.findall(r"^\[([^\]]+)\]\(([^)]+)\)", text, re.M)}
+
     readme = (REPO / "README.md").read_text(encoding="utf-8")
-    datasets = readme[readme.index("\n## Datasets\n"):readme.index("\n## Documentation\n")]
-    pages = {name.replace("-", "").lower(): page for name, page in re.findall(r"^\[([^\]]+)\]\(([^)]+)\)", datasets, re.M)}
-    assert {name: corpus.homepage for name, corpus in registry.CORPORA.items()} == pages and all(page.startswith(("http://", "https://")) for page in pages.values())
-    # DEFT-2019 is the one whose files are asked for
-    assert {name for name, corpus in registry.CORPORA.items() if corpus.access != base.OPEN} == {"deft2019"} and registry.CORPORA["deft2019"].access == base.REQUEST
+    pages = pages_of(readme[readme.index("\n## Datasets\n"):readme.index("\n## Documentation\n")])
+    of_the_benchmark = {name: corpus for name, corpus in registry.CORPORA.items() if corpus.language == "fr"}
+    assert {name: corpus.homepage for name, corpus in of_the_benchmark.items()} == pages and all(page.startswith(("http://", "https://")) for page in pages.values())
+    # The corpora of the other languages have theirs in the page of these languages, under the code of their language
+    languages = (REPO / "docs" / "languages.md").read_text(encoding="utf-8")
+    for language in sorted({corpus.language for corpus in registry.CORPORA.values()} - {"fr"}):
+        section = languages.partition(f"\n## `{language}`")[2].partition("\n## ")[0]
+        assert pages_of(section) == {name: corpus.homepage for name, corpus in registry.CORPORA.items() if corpus.language == language}, language
+    assert all(corpus.homepage.startswith(("http://", "https://")) for corpus in registry.CORPORA.values())
+    # DEFT-2019 is the one of the benchmark whose files are asked for
+    assert {name for name, corpus in of_the_benchmark.items() if corpus.access != base.OPEN} == {"deft2019"} and registry.CORPORA["deft2019"].access == base.REQUEST
     assert all(corpus.description and corpus.description.endswith(".") for corpus in registry.CORPORA.values())

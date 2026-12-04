@@ -417,7 +417,7 @@ def test_missing_corpus_of_one_s_own(offline, trainer, arguments, saved_model, t
     message = message_of(trainer, arguments(dataset="mycorpus", subset=None, offline=offline))
     assert message == (
         f"The corpus mycorpus is not in {tmp_path}/corpora/mycorpus/default, where it is read.\n"
-        "It is not a corpus of the benchmark: import it from your files with `python -m drbenchmark.corpus.cli import --name mycorpus ...`."
+        "It is not a corpus of the catalogue: import it from your files with `python -m drbenchmark.corpus.cli import --name mycorpus ...`."
     )
 
 

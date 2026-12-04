@@ -1,0 +1,1 @@
+"""The corpora in Spanish."""

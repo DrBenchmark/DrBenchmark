@@ -14,7 +14,7 @@ import argparse
 from transformers import AutoTokenizer
 
 from ...corpus.store import load_for_tool
-from ...model.encoders.token_classification import reads_the_space_before_a_word, with_their_spaces
+from ...model.encoders.token_classification import split_into_words
 from ...model.store import local_model, models_to_evaluate, short_name
 from ...task.base import tokens_of_a_text
 from ... import paths
@@ -63,10 +63,7 @@ tasks = [
 
 def sub_tokens(tokenizer, words):
     """The sub-tokens of the words of a sentence, with the tokens that the tokenizer adds: the words are split as in the sentence that they make."""
-    words = list(words)
-    if reads_the_space_before_a_word(tokenizer):
-        words = with_their_spaces(words)
-    return tokenizer(words, is_split_into_words=True)["input_ids"]
+    return split_into_words(tokenizer, [list(words)])["input_ids"][0]
 
 
 def arguments():

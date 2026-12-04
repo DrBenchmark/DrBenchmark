@@ -10,7 +10,7 @@ import urllib.parse
 import pytest
 
 import synthetic
-from helpers import ALL_TASKS, Task, load_module
+from helpers import ALL_TASKS, OF_OTHER_CORPORA, Task, load_module
 
 from drbenchmark.corpus import registry, sources
 
@@ -55,7 +55,8 @@ def convert(corpus, directory, subset=None):
 def test_corpus_of_the_web_has_its_files_and_its_converter(corpus):
     """Each subset has its files, at an address that always gives the same file, with its SHA-256; the class of the corpus reads them."""
     assert corpus.converter == corpus.name.lower() == corpus.source.converter and corpus.source.licence
-    assert tuple(corpus.source.files) == corpus.subsets
+    # The files of its subsets, then of the ones of its other languages
+    assert tuple(corpus.source.files) == corpus.in_languages(corpus.languages()) and corpus.in_languages([corpus.language]) == corpus.subsets
     for subset, files in corpus.source.files.items():
         assert files, subset
         for name, (url, digest) in files.items():
@@ -64,8 +65,9 @@ def test_corpus_of_the_web_has_its_files_and_its_converter(corpus):
             assert url == address_of(corpus.source, name), url
     # Its class is the one of its module of the catalogue, in the directory of its language, and makes the corpus of these files
     assert type(corpus).__module__ == f"drbenchmark.corpus.catalogue.{corpus.language}.{corpus.converter}" and type(corpus).convert is not registry.Corpus.convert
-    # The corpus has a recipe, and its tasks read its subsets
-    assert {task.subset for task in ALL_TASKS if task.recipe == corpus.converter} == set(corpus.subsets)
+    # The corpus has a recipe, and its tasks read its subsets: the tasks of the benchmark for a French corpus, the ones of the table of its language for another one
+    assert {task.subset for task in ALL_TASKS + OF_OTHER_CORPORA if task.recipe == corpus.converter} == set(corpus.subsets)
+    assert {task.language for task in ALL_TASKS + OF_OTHER_CORPORA if task.recipe == corpus.converter} == {corpus.language}
 
 
 def assert_same_columns(dataset, recipe, subset):

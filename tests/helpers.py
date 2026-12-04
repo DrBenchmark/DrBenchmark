@@ -15,7 +15,7 @@ from pathlib import Path
 import yaml
 
 REPO = Path(__file__).resolve().parents[1]
-# The recipes are in the directory of the language of the benchmark, which is in French: `recipes/fr/`
+# The recipes are in the directory of the language of their corpus: the ones of the benchmark, which is in French, in `recipes/fr/`
 ALL_RECIPES = REPO / "recipes"
 RECIPES = ALL_RECIPES / "fr"
 PACKAGE = REPO / "drbenchmark"
@@ -53,6 +53,9 @@ TEMPLATE = RECIPES / "template"
 
 # The recipes of the benchmark: the directories of `recipes/fr/` with scripts, but the template
 RECIPE_NAMES = sorted(path.name for path in RECIPES.iterdir() if (path / "scripts").is_dir() and path != TEMPLATE)
+# The recipes of each language, the ones of the benchmark among them: {language: [recipe]}, for the directories of `recipes/` that have the code of a language
+RECIPES_OF = {directory.name: sorted(path.name for path in directory.iterdir() if (path / "scripts").is_dir() and path != TEMPLATE)
+              for directory in sorted(ALL_RECIPES.iterdir()) if directory.is_dir() and directory.name.isalpha() and directory.name.islower()}
 
 # A `models.yaml` with what is not a model: empty lines and comments, some after spaces. Its
 # last line does not end with a new line. Whatever reads the file has to find the same models.
@@ -63,23 +66,40 @@ MODELS_OF_THE_FILE = ["first/model", "second/model"]
 class Task:
     """Everything the table of the tasks says about a task, and the launcher of its recipe that does the same.
 
-    A task of the benchmark, or the same one in another language of its corpus, `e3c-ner_clinical@en`:
-    it has the script and the YAML file of the task of the benchmark, and another subset.
+    A task of the table, of the benchmark or of a corpus of another language, or the same one in
+    another language of its corpus, `e3c-ner_clinical@en`: it has the script and the YAML file of
+    the task of the table, unless its corpus has a recipe in the directory of its language, and
+    another subset.
     """
 
     def __init__(self, name):
         self.name = name
-        self.recipe, detail = name.split("-")
+        self.recipe, detail = registry.of_the_benchmark(name).split("-")
         # pos, cls, ner, regr or mcqa
         self.kind = detail.split("_")[0]
+        # The language of its texts, and the one of its corpus
+        self.language, self.language_of_the_corpus = registry.language_of(name), registry.language_of(registry.of_the_benchmark(name))
         # Python script that is started for the task, and the subset that is given to a script that reads several
         self.script, config, self.cli_subset = registry.started_for(name)
         # Path of the YAML file that is given to the script, relative to `scripts/`
         self.config_arg = f"../yaml/{config}"
-        self.scripts_dir = RECIPES / self.recipe / "scripts"
+        # Its recipe, in the real repository: the one of its corpus, in the directory of the language of the corpus, or the one that the
+        # corpus has in the directory of the language of the task, which has the YAML file of the task
+        in_its_language = ALL_RECIPES / self.language / self.recipe
+        self.recipe_dir = in_its_language if (in_its_language / "yaml" / config).is_file() else ALL_RECIPES / self.language_of_the_corpus / self.recipe
+        self.scripts_dir = self.recipe_dir / "scripts"
+        # The subset that the launcher of the task is given: the one of the table, for a launcher that takes a subset, as the one of a YAML file
+        # that several tasks share. A launcher that takes none is the one of a task whose YAML file has its subset
+        of_the_yaml = (yaml.safe_load((self.recipe_dir / "yaml" / config).read_text()) or {}).get("subset") if (self.recipe_dir / "yaml" / config).is_file() else None
+        self.launcher_subset = None if self.cli_subset is not None and of_the_yaml == self.cli_subset and not self.shares_its_yaml_file() else self.cli_subset
 
     def __repr__(self):
         return f"Task({self.name})"
+
+    def shares_its_yaml_file(self):
+        """Whether the YAML file of the task is the one of another task of the table, which reads another subset with it: `ner.yaml` for the two tasks of E3C."""
+        return any(other != registry.of_the_benchmark(self.name) and other.split("-")[0] == self.recipe and script.config == self.config_arg.rsplit("/", 1)[1]
+                   for tasks in registry.by_language().values() for other, script in tasks.items())
 
     @property
     def launcher(self):
@@ -116,8 +136,8 @@ class Task:
         """
         config = self.config_arg if cwd is None else relative_path(self.config_path, cwd)
         args = [f"--config={config}", f"--model={model}"]
-        if self.cli_subset:
-            args.append(f"--subset={self.cli_subset}")
+        if self.launcher_subset:
+            args.append(f"--subset={self.launcher_subset}")
         return args
 
     def command(self, model):
@@ -127,12 +147,18 @@ class Task:
     def launcher_command(self, model, cwd=None):
         """The command of the launcher of the task for a shell, typed from `cwd`: `scripts/` by default."""
         launcher = "./" + self.launcher if cwd is None else shlex.quote(os.path.join(relative_path(self.scripts_dir, cwd), self.launcher))
-        return " ".join([launcher, shlex.quote(str(model))] + ([shlex.quote(self.cli_subset)] if self.cli_subset else []))
+        return " ".join([launcher, shlex.quote(str(model))] + ([shlex.quote(self.launcher_subset)] if self.launcher_subset else []))
 
 
 ALL_TASKS = [Task(name) for name in TASKS]
-# The same tasks in the other languages of their corpus, for the corpora that have several: `e3c-ner_clinical@en`
+# The tasks of the corpora of the other languages, which the table has by language after the ones of the benchmark: `pharmaconer-ner`
+OF_OTHER_CORPORA = [Task(name) for name in registry.of_other_corpora()]
+# The tasks of the table in the other languages of their corpus, for the corpora that have several: `e3c-ner_clinical@en`
 IN_OTHER_LANGUAGES = [Task(name) for name in registry.in_other_languages()]
+# The ones of them whose corpus has a recipe in the directory of their language: they are started from it
+IN_THEIR_LANGUAGE = [task for task in IN_OTHER_LANGUAGES if task.recipe_dir == ALL_RECIPES / task.language / task.recipe]
+# Every task that a recipe is written for: the ones of the table, and the ones of the recipes that a corpus has in its other languages
+WITH_A_RECIPE = ALL_TASKS + OF_OTHER_CORPORA + IN_THEIR_LANGUAGE
 
 
 def run_command(command, cwd, timeout=900):

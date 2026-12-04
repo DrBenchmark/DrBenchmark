@@ -1,0 +1,9 @@
+epochs: 20
+model_name: "IVN-RIN/bioBIT"
+batch_size: 16
+weight_decay: 0.01
+learning_rate: 2.0e-5
+subset: null
+train_ratio: 1.0
+task: "medqait-mcqa"
+dataset: "DrBenchmark/MedQAit"

@@ -570,6 +570,15 @@ def test_labels_are_the_ones_of_the_words_that_the_answer_has():
     # A label that has a colon, or an underscore, is read whole
     assert token_classification.read(WORDS, "une B-DET:ART\ndouleur B_scope_neg", TAGS, SENTENCE_OF_WORDS) == ["O", "O", "O", "B-DET:ART", "B_scope_neg", "O", "O"]
     assert token_classification.lines_of("une : B-DET:ART\ndouleur/B-DISO\nmg/ml/O\nrien\nA B C O", TAGS) == [("une", "B-DET:ART"), ("douleur", "B-DISO"), ("mg/ml", "O"), ("A B C", "O")]
+    # A line that is a label alone labels no word
+    assert token_classification.lines_of("B-DISO\ndouleur B-DISO\nO", TAGS) == [("douleur", "B-DISO")]
+    # A label that has an accent is read with or without it, whatever its case: the labels of a corpus of another language may have one
+    accented = ["O", "B-DIAGNOSI_E_COMORBIDITÀ", "I-DIAGNOSI_E_COMORBIDITÀ"]
+    assert token_classification.lines_of("demenza B-DIAGNOSI_E_COMORBIDITA\nsenile i-diagnosi_e_comorbidità\nlieve B-DIAGNOSI_E_COMORBIDITÀ\ne B-DIAGNOSI", accented) == [
+        ("demenza", accented[1]), ("senile", accented[2]), ("lieve", accented[1])]
+    assert token_classification.read(WORDS, "demenza B-DIAGNOSI_E_COMORBIDITA\nsenile I-DIAGNOSI_E_COMORBIDITA", accented, {"tokens": ["demenza", "senile"]}) == accented[1:]
+    # Two labels that an accent alone tells apart are read as they are written, and neither is read for another accent
+    assert token_classification.lines_of("a B-A\nb B-À\nc b-a\nd B-Á", ["O", "B-A", "B-À"]) == [("a", "B-A"), ("b", "B-À"), ("c", "B-A")]
 
 
 @pytest.mark.parametrize("answer", ["", "aucune entité", "Le patient présente une douleur thoracique .", "fièvre B-DISO\ntoux B-DISO", "douleur B-XXX"])

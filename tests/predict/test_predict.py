@@ -612,10 +612,10 @@ def test_command_does_not_load_torch_to_list_the_runs():
     (["--task", "cas-pos", "--model", MODEL, "--input", "a.txt", "--evaluate", "b.conll"], "give texts, or --input, or --evaluate"),
     # A task of the benchmark in a language that its corpus does not have is not taken for a file that is missing
     (["--task", "e3c-ner_clinical", "--model", MODEL, "--evaluate", "e3c-ner_clinical@de"],
-     "error: --evaluate: e3c-ner_clinical@de is neither a file, nor a saved corpus, nor a task of the benchmark. A task in another language than French "
-     "is named with its language, as e3c-ner_clinical@en: e3c-ner_clinical is in fr, eu, en, it, es\n"),
+     "error: --evaluate: e3c-ner_clinical@de is neither a file, nor a saved corpus, nor a task of the benchmark. A task in another language than the one "
+     "of its corpus is named with this language, as e3c-ner_clinical@en: e3c-ner_clinical is in fr, eu, en, it, es\n"),
     (["--task", "e3c-ner_clinical", "--model", MODEL, "--evaluate", "e3c-ner_clinical@en", "mantragsc-ner_medline@en", "b.conll"],
-     ": mantragsc-ner_medline@en, b.conll is not the name of one. A task in another language than French is named with its language, as e3c-ner_clinical@en: "
+     ": mantragsc-ner_medline@en, b.conll is not the name of one. A task in another language than the one of its corpus is named with this language, as e3c-ner_clinical@en: "
      "mantragsc-ner_medline is in fr, de, es, nl\n"),
     (["--task", "e3c-ner_clinical", "--model", MODEL, "--evaluate", "e3c-ner_clinical@en", "b.conll"], ": b.conll is not the name of one\n"),
 ], ids=lambda value: " ".join(value) if isinstance(value, list) else None)

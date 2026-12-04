@@ -1,36 +1,96 @@
 """Tests of the tasks in other languages than French: a task of a corpus that has several languages is a task in each of them, `e3c-ner_clinical@en`."""
 
 import os
+import sys
 
 import pytest
 
-from helpers import ALL_TASKS, IN_OTHER_LANGUAGES, TASKS, Task
+from helpers import ALL_TASKS, IN_OTHER_LANGUAGES, IN_THEIR_LANGUAGE, OF_OTHER_CORPORA, TASKS, Task, use_repository
 
+from drbenchmark import paths
+from drbenchmark.corpus import registry as corpora
 from drbenchmark.metrics import registry as scores
 from drbenchmark.task import registry
 
 
 def test_names_of_the_tasks_in_other_languages():
     names = registry.in_other_languages()
-    assert set(names) == {
+    assert {name for name in names if name.split("-")[0] in ("e3c", "mantragsc")} == {
         *(f"e3c-ner_{task}@{language}" for task in ("clinical", "temporal") for language in ("eu", "en", "it", "es")),
         *(f"mantragsc-ner_emea@{language}" for language in ("de", "en", "es", "nl")),
         *(f"mantragsc-ner_medline@{language}" for language in ("de", "es", "nl")),
         "mantragsc-ner_patents@de", "mantragsc-ner_patents@en",
     }
-    assert len(names) == 17 and not set(names) & set(TASKS) and [task.name for task in IN_OTHER_LANGUAGES] == names
-    # In the order of the tasks of the benchmark, and of the languages of a task
-    order = list(TASKS)
+    assert len(names) == len(set(names)) and not set(names) & set(TASKS) and [task.name for task in IN_OTHER_LANGUAGES] == names
+    # In the order of the tasks of the table, the ones of the benchmark first, and of the languages of a task
+    order = list(TASKS) + registry.of_other_corpora()
     assert [order.index(registry.of_the_benchmark(name)) for name in names] == sorted(order.index(registry.of_the_benchmark(name)) for name in names)
     assert names[:4] == [f"{registry.of_the_benchmark(names[0])}@{language}" for language in registry.OTHER_LANGUAGES[registry.of_the_benchmark(names[0])]]
     # The benchmark has its 34 tasks, in French
     assert len(TASKS) == 34 and all(registry.language_of(name) == "fr" and registry.of_the_benchmark(name) == name for name in TASKS)
 
 
+def test_tasks_of_the_corpora_of_other_languages():
+    """The catalogue has corpora in other languages than the benchmark: the table has their tasks by language, named as the ones of the benchmark."""
+    by_language = registry.by_language()
+    assert list(by_language) == ["fr", *sorted(registry.IN_LANGUAGES)] and by_language["fr"] is TASKS and "fr" not in registry.IN_LANGUAGES
+    names = registry.of_other_corpora()
+    assert names == [task for language in sorted(registry.IN_LANGUAGES) for task in registry.IN_LANGUAGES[language]] == [task.name for task in OF_OTHER_CORPORA]
+    assert "pharmaconer-ner" in names and len(set(names)) == len(names) and not set(names) & set(TASKS)
+    for language, tasks in registry.IN_LANGUAGES.items():
+        for name, script in tasks.items():
+            # The name of such a task says no language: it is in the one of its corpus, which the directory of its module and of its recipe says
+            assert registry.is_task(name) and "@" not in name and registry.started_for(name) is script and registry.in_the_table(name) == (language, script)
+            assert registry.language_of(name) == language == corpora.CORPORA[name.split("-")[0]].language != "fr", name
+            assert registry.of_the_benchmark(name) == name == registry.named(name, language) and registry.languages_of(name)[0] == language
+            assert registry.recipe_dir(name) == os.path.join(paths.RECIPES_DIR, language, name.split("-")[0])
+            assert registry.script_of(name) == os.path.join(paths.RECIPES_DIR, language, name.split("-")[0], "scripts", script.name) and os.path.isfile(registry.script_of(name))
+            assert registry.config_of(name) == os.path.join(paths.RECIPES_DIR, language, name.split("-")[0], "yaml", script.config) and os.path.isfile(registry.config_of(name))
+            assert registry.command(name, "some/model")[:5] == [sys.executable, registry.script_of(name), "--config", registry.config_of(name), "--model_name"]
+            # In another language of its corpus, it is named with this language, as a task of the benchmark
+            assert all(registry.named(name, other) == f"{name}@{other}" and registry.is_task(f"{name}@{other}") for other in registry.OTHER_LANGUAGES.get(name, {}))
+            assert not registry.is_task(f"{name}@{language}") and not registry.is_task(f"{name}@fr") or "fr" in registry.OTHER_LANGUAGES.get(name, {})
+    # Neither tasks of the benchmark, nor what `--tasks all` starts
+    assert registry.in_the_table("cas-pos") == ("fr", TASKS["cas-pos"]) and registry.in_the_table("nothing-ner") is None and registry.in_the_table("e3c-ner_clinical@en") is None
+    assert registry.language_of("nothing-ner") == "fr" and registry.language_of("nothing-ner@de") == "de" and registry.named("nothing-ner", "fr") == "nothing-ner"
+
+
+def test_table_of_the_tasks_refuses_what_is_not_in_its_place(monkeypatch):
+    """A task is in the table once, with the tasks of the language of its corpus, and is named without a language."""
+    script = registry.Script("ner.py", "ner.yaml")
+
+    class Spanish(corpora.Corpus):
+        language = "es"
+
+    def refused(of_the_corpora=None):
+        with pytest.raises(ValueError) as error:
+            registry.in_the_other_languages(of_the_corpora or {})
+        return str(error.value)
+
+    monkeypatch.setattr(registry, "TASKS", {"alone-cls": script})
+    monkeypatch.setattr(registry, "IN_LANGUAGES", {"es": {"historias-ner": script}, "de": {"briefe-ner": script}})
+    assert registry.in_the_other_languages({"historias": Spanish()}) == {} and list(registry.by_language()) == ["fr", "de", "es"]
+    assert registry.of_other_corpora() == ["briefe-ner", "historias-ner"] and registry.language_of("historias-ner") == "es" and registry.language_of("briefe-ner@nl") == "nl"
+    # The corpus of a task is in the language that the table has the task for
+    assert refused({"alone": Spanish()}) == "alone-cls: the table has it with the tasks of the corpora in fr, and the corpus Spanish is in es"
+    assert refused({"briefe": Spanish()}) == "briefe-ner: the table has it with the tasks of the corpora in de, and the corpus Spanish is in es"
+    assert refused({"historias": type("Historias", (corpora.Corpus,), {})()}) == "historias-ner: the table has it with the tasks of the corpora in es, and the corpus Historias is in fr"
+    # A name is the one of one task
+    monkeypatch.setitem(registry.IN_LANGUAGES, "it", {"historias-ner": script})
+    assert refused() == "historias-ner is in the table of the tasks twice: with the tasks of the corpora in es, and with the ones in it"
+    monkeypatch.setitem(registry.IN_LANGUAGES, "it", {"alone-cls": script})
+    assert refused() == "alone-cls is in the table of the tasks twice: with the tasks of the corpora in fr, and with the ones in it"
+    # The name of a task in another language of its corpus follows from its corpus: it is not written in the table
+    monkeypatch.setitem(registry.IN_LANGUAGES, "it", {"storie-ner@it": script})
+    assert refused() == ("storie-ner@it: a task of the table is named without a language, which is the one of its corpus. "
+                         "A task in another language of its corpus is not in the table")
+    # The tasks of the French corpora are the ones of the benchmark
+    monkeypatch.setattr(registry, "IN_LANGUAGES", {"fr": {"more-cls": script}})
+    assert refused() == "The tasks of the corpora in fr are the ones of the benchmark, in `TASKS`: the table of the other languages has none"
+
+
 def test_languages_of_the_tasks_follow_from_the_classes_of_the_corpora(monkeypatch):
     """A task is a task in each other language of its corpus that has the subset which it reads."""
-    from drbenchmark.corpus import registry as corpora
-
     class Several(corpora.Corpus):
         subsets = ("a", "b")
         others = {"en": ("a_en", None), "it": ("a_it", "b_it")}
@@ -65,14 +125,14 @@ def test_languages_of_the_tasks_follow_from_the_classes_of_the_corpora(monkeypat
     # A corpus that has several subsets and no other language says nothing of its tasks
     assert registry.in_the_other_languages({"several": type("Several", (corpora.Corpus,), {"subsets": ("a", "b")})()}) == {}
 
-    # The tasks of the table are in French: the task of a corpus that is in another language is refused, whatever its other languages
+    # The tasks of the benchmark are the ones of French corpora: the task of a corpus that is in another language is refused there, whatever its other languages
     class Spanish(corpora.Corpus):
         language = "es"
 
     for others in ({}, {"fr": ("french",)}):
         with pytest.raises(ValueError) as error:
             registry.in_the_other_languages({"alone": type("Spanish", (Spanish,), {"others": others})()})
-        assert str(error.value) == "alone-cls: the tasks of the table are the ones of the benchmark, which is in fr, and the corpus Spanish is in es"
+        assert str(error.value) == "alone-cls: the table has it with the tasks of the corpora in fr, and the corpus Spanish is in es"
 
 
 def test_name_of_a_task_says_its_language():
@@ -80,8 +140,13 @@ def test_name_of_a_task_says_its_language():
     assert (registry.of_the_benchmark("e3c-ner_clinical@en"), registry.language_of("e3c-ner_clinical@en")) == ("e3c-ner_clinical", "en")
     assert (registry.of_the_benchmark("cas-pos"), registry.language_of("cas-pos")) == ("cas-pos", "fr")
     for task in IN_OTHER_LANGUAGES:
-        assert registry.named(registry.of_the_benchmark(task.name), registry.language_of(task.name)) == task.name
-        assert registry.language_of(task.name) != "fr" and registry.of_the_benchmark(task.name) in TASKS
+        of_the_table = registry.of_the_benchmark(task.name)
+        assert registry.named(of_the_table, registry.language_of(task.name)) == task.name
+        # Another language than the one of its corpus, which is French for a task of the benchmark
+        assert registry.language_of(task.name) != registry.language_of(of_the_table) and registry.in_the_table(of_the_table) is not None
+        assert (registry.language_of(of_the_table) == "fr") == (of_the_table in TASKS)
+    assert registry.language_of("multicardioner-ner_drug") == "es" and registry.named("multicardioner-ner_drug", "it") == "multicardioner-ner_drug@it"
+    assert registry.named("multicardioner-ner_drug", "es") == "multicardioner-ner_drug" and not registry.is_task("multicardioner-ner_drug@es") and not registry.is_task("multicardioner-ner_disease@it")
 
     # A name is the one of a task when the corpus of the task has this language
     assert all(registry.is_task(task.name) for task in ALL_TASKS + IN_OTHER_LANGUAGES)
@@ -94,34 +159,87 @@ def test_name_of_a_task_says_its_language():
 
 def test_name_that_is_not_one_of_a_task_is_told_the_languages_of_the_task():
     """What the commands say after a name that is not the one of a task: the tasks of the benchmark, and the languages of a task that is asked in one that its corpus does not have."""
-    tasks = "Its tasks are: " + ", ".join(sorted(TASKS))
+    others = "; ".join(f"in {language}: {', '.join(sorted(of_the_language))}" for language, of_the_language in sorted(registry.IN_LANGUAGES.items()))
+    tasks = "Its tasks are: " + ", ".join(sorted(TASKS)) + ". The tasks of the corpora of other languages are, " + others
     assert registry.its_tasks() == registry.its_tasks(["nothing", "nothing@en", "cas-pos"]) == tasks and tasks.startswith("Its tasks are: cas-cls, cas-ner_neg, ")
-    assert registry.its_tasks(["e3c-ner_clinical@de", "nothing", "cas-pos@en", "e3c-ner_clinical@de", "e3c-ner_clinical@fr"]) == (
-        tasks + ". A task in another language than French is named with its language, as e3c-ner_clinical@en: e3c-ner_clinical is in fr, eu, en, it, es; cas-pos is in fr")
+    assert "quaero-ner_medline. The tasks of the corpora of other languages are, in " in tasks and "pharmaconer-ner" in tasks.partition("in es: ")[2].split("; ")[0].split(", ")
+    assert registry.its_tasks(["e3c-ner_clinical@de", "nothing", "cas-pos@en", "e3c-ner_clinical@de", "e3c-ner_clinical@fr", "pharmaconer-ner@fr"]) == (
+        tasks + ". A task in another language than the one of its corpus is named with this language, as e3c-ner_clinical@en: "
+        "e3c-ner_clinical is in fr, eu, en, it, es; cas-pos is in fr; pharmaconer-ner is in " + ", ".join(registry.languages_of("pharmaconer-ner")))
+    # Without a corpus of another language, the tasks are the ones of the benchmark
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setattr(registry, "IN_LANGUAGES", {})
+        assert registry.its_tasks(["nothing"]) == "Its tasks are: " + ", ".join(sorted(TASKS)) and registry.of_other_corpora() == []
     assert registry.languages_of("mantragsc-ner_patents") == ["fr", "de", "en"] and registry.languages_of("cas-pos") == ["fr"]
     # The languages alone, for a message that says something else of the names
     assert registry.about_languages(["nothing", "nothing@en", "cas-pos"]) == "" == registry.about_languages([])
     assert registry.about_languages(["mantragsc-ner_medline@en"]) == (
-        ". A task in another language than French is named with its language, as e3c-ner_clinical@en: mantragsc-ner_medline is in fr, de, es, nl")
-    for task in ALL_TASKS:
+        ". A task in another language than the one of its corpus is named with this language, as e3c-ner_clinical@en: mantragsc-ner_medline is in fr, de, es, nl")
+    for task in ALL_TASKS + OF_OTHER_CORPORA:
         assert [registry.named(task.name, language) for language in registry.languages_of(task.name)][1:] == [name for name in registry.in_other_languages() if registry.of_the_benchmark(name) == task.name]
 
 
 @pytest.mark.parametrize("task", IN_OTHER_LANGUAGES, ids=lambda task: task.name)
 def test_task_in_another_language_is_started_as_the_one_of_the_benchmark(task):
-    """The script, the YAML file and the launcher of the task of the benchmark, with the subset of the language."""
-    french = Task(registry.of_the_benchmark(task.name))
-    started, of_the_benchmark = registry.started_for(task.name), TASKS[french.name]
-    assert (started.name, started.config) == (of_the_benchmark.name, of_the_benchmark.config)
-    assert started.subset == task.subset == registry.OTHER_LANGUAGES[french.name][registry.language_of(task.name)] != french.subset
-    assert registry.script_of(task.name) == registry.script_of(french.name) and registry.config_of(task.name) == registry.config_of(french.name)
-    assert registry.recipe_dir(task.name) == registry.recipe_dir(french.name) and task.launcher == french.launcher
+    """The script, the YAML file and the launcher of the task of the table, with the subset of the language: the ones of the recipe that its corpus has in this language, or else its own."""
+    of_the_table = Task(registry.of_the_benchmark(task.name))
+    started, in_the_table = registry.started_for(task.name), registry.in_the_table(of_the_table.name)[1]
+    assert (started.name, started.config) == (in_the_table.name, in_the_table.config)
+    assert started.subset == task.subset == registry.OTHER_LANGUAGES[of_the_table.name][registry.language_of(task.name)] != of_the_table.subset
+    # The recipe of the corpus is the one of the task of the table
+    assert registry.recipe_dir(task.name) == registry.recipe_dir(of_the_table.name) == str(of_the_table.recipe_dir)
+    script, config = registry.script_of(task.name), registry.config_of(task.name)
+    if task in IN_THEIR_LANGUAGE:
+        # The corpus has a recipe in the directory of this language: its files are the ones that are started, with the prompts that are next to them
+        assert task.recipe_dir == of_the_table.recipe_dir.parents[1] / task.language / task.recipe != of_the_table.recipe_dir
+        assert (script, config) == (str(task.recipe_dir / "scripts" / started.name), str(task.recipe_dir / "yaml" / started.config))
+    else:
+        assert (script, config) == (registry.script_of(of_the_table.name), registry.config_of(of_the_table.name))
+        assert task.recipe_dir == of_the_table.recipe_dir and task.launcher == of_the_table.launcher
 
-    command, of_french = registry.command(task.name, "some/model", ["--seed", "0"]), registry.command(french.name, "some/model", ["--seed", "0"])
-    assert command == [task.subset if argument == french.subset else argument for argument in of_french]
-    assert command[command.index("--subset") + 1] == task.subset and command.count(task.subset) == 1
-    # The table of the tasks is the one of the benchmark: what is started for another language does not change it
-    assert TASKS[french.name].subset == french.subset and task.name not in TASKS
+    command = registry.command(task.name, "some/model", ["--seed", "0"])
+    assert command == [sys.executable, script, "--config", config, "--model_name", "some/model", "--subset", task.subset, "--seed", "0"]
+    assert command.count(task.subset) == 1 and registry.command(of_the_table.name, "some/model")[:5] == [sys.executable, registry.script_of(of_the_table.name), "--config", registry.config_of(of_the_table.name), "--model_name"]
+    # What is started for another language does not change the table of the tasks
+    assert registry.in_the_table(of_the_table.name)[1].subset == in_the_table.subset and registry.in_the_table(task.name) is None and task.name not in TASKS
+
+
+def test_task_in_another_language_has_the_files_of_the_recipe_of_its_language(tmp_path, monkeypatch):
+    """A corpus may have a recipe in the directory of another of its languages: a task in this language has its files, and the ones of the recipe of the corpus for what it does not have."""
+    use_repository(monkeypatch, tmp_path)
+    recipes = tmp_path / "recipes"
+
+    def written(*names):
+        recipes.joinpath(*names).parent.mkdir(parents=True, exist_ok=True)
+        recipes.joinpath(*names).write_text("")
+        return str(recipes.joinpath(*names))
+
+    script_of, config_of = registry.script_of, registry.config_of
+    of_the_corpus = (str(recipes / "fr" / "medexpqa" / "scripts" / "mcqa.py"), str(recipes / "fr" / "medexpqa" / "yaml" / "mcqa.yaml"))
+    # No recipe in Italian: the files of the task of the table, where the recipe of the corpus is, whether they are there or not
+    assert (script_of("medexpqa-mcqa@it"), config_of("medexpqa-mcqa@it")) == of_the_corpus == (script_of("medexpqa-mcqa"), config_of("medexpqa-mcqa"))
+    assert registry.recipe_dir("medexpqa-mcqa@it") == registry.recipe_dir("medexpqa-mcqa") == str(recipes / "fr" / "medexpqa")
+    # The recipe in Italian has a YAML file, with its prompts next to it: the script is still the one of the recipe of the corpus
+    config = written("it", "medexpqa", "yaml", "mcqa.yaml")
+    assert (script_of("medexpqa-mcqa@it"), config_of("medexpqa-mcqa@it")) == (of_the_corpus[0], config)
+    script = written("it", "medexpqa", "scripts", "mcqa.py")
+    assert registry.command("medexpqa-mcqa@it", "some/model") == [sys.executable, script, "--config", config, "--model_name", "some/model", "--subset", "it"]
+    # It is the recipe of this language alone: the task of the table and the same task in another language do not have its files
+    assert (script_of("medexpqa-mcqa"), config_of("medexpqa-mcqa")) == of_the_corpus == (script_of("medexpqa-mcqa@es"), config_of("medexpqa-mcqa@es"))
+    # What has the name of a file and is not one is not read there
+    (recipes / "es" / "medexpqa" / "yaml" / "mcqa.yaml").mkdir(parents=True)
+    assert config_of("medexpqa-mcqa@es") == of_the_corpus[1]
+    # The recipe of a Spanish corpus is in `recipes/es/`, and the one that it has in Italian in `recipes/it/`
+    spanish = str(recipes / "es" / "multicardioner" / "scripts" / "ner.py")
+    assert script_of("multicardioner-ner_drug") == spanish == script_of("multicardioner-ner_drug@it") and registry.recipe_dir("multicardioner-ner_drug@it") == str(recipes / "es" / "multicardioner")
+    italian = written("it", "multicardioner", "scripts", "ner.py")
+    assert script_of("multicardioner-ner_drug@it") == italian and script_of("multicardioner-ner_drug@en") == spanish == script_of("multicardioner-ner_drug")
+    # A file of the recipe of a corpus that is still where the recipes were is read there, for the task in another language too
+    earlier = written("multicardioner", "yaml", "ner_drug.yaml")
+    assert config_of("multicardioner-ner_drug@it") == earlier == config_of("multicardioner-ner_drug")
+    # What follows the name of a task is the directory of a language only when it is the code of one
+    assert [registry.language_directory(name) for name in ("x-ner@it", "x-ner", "x-ner@", "x-ner@IT", "x-ner@../..", "x-ner@fr/cas", "x-ner@deu")] == ["it", None, None, None, None, None, "deu"]
+    assert registry.file_of("medexpqa-mcqa@../../elsewhere", "yaml", "mcqa.yaml") == of_the_corpus[1]
 
 
 def test_task_in_another_language_is_tested_on_its_subset(tmp_path):

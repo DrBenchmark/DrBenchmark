@@ -101,8 +101,7 @@ def test_guide_names_what_exists():
     assert len(links) > 10 and all((GUIDE.parent / link.partition("#")[0]).exists() for link in links), links
 
     named = {
-        "drbenchmark/task/registry.py": ["TASKS = {", "Script("],
-        "drbenchmark/train/arguments.py": ["subset2task_detail = {"],
+        "drbenchmark/task/registry.py": ["TASKS = {", "Script(", "IN_LANGUAGES = {"],
         "drbenchmark/metrics/registry.py": ["def kind_of("],
         "drbenchmark/corpus/base.py": ["class Corpus:"],
         "drbenchmark/corpus/sources.py": ["class Hub:", "class Zenodo(Web):", "class HubFiles(Web):", "class GitHub(Web):"],

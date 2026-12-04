@@ -1,0 +1,9 @@
+epochs: 15
+model_name: "PlanTL-GOB-ES/bsc-bio-ehr-es"
+batch_size: 16
+weight_decay: 0.01
+learning_rate: 1.0e-4
+subset: null
+train_ratio: 1.0
+task: "wl-ner"
+dataset: "DrBenchmark/WL"

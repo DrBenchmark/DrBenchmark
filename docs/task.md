@@ -1,10 +1,10 @@
 # Tasks
 
-A task of the benchmark is a Python script and a YAML file in the recipe of its corpus, with a line in the table of the tasks. The recipes are in `recipes/fr/`, the directory of the language of the benchmark, which is in French.
+A task of the benchmark is a Python script and a YAML file in the recipe of its corpus, with a line in the table of the tasks. The recipes are in `recipes/fr/`, the directory of the language of the benchmark, which is in French. The corpora that the catalogue has in other languages have their recipes in the directory of their language, `recipes/es/`, and their tasks in the same table, after the ones of the benchmark: [languages.md](./languages.md).
 
 | What                                                   | Where                                                                                          |
 |:-------------------------------------------------------|:-----------------------------------------------------------------------------------------------|
-| The table of the tasks                                 | `TASKS`, in [drbenchmark/task/registry.py](../drbenchmark/task/registry.py)                    |
+| The table of the tasks                                 | `TASKS`, in [drbenchmark/task/registry.py](../drbenchmark/task/registry.py), and `IN_LANGUAGES` for the corpora of other languages |
 | The script of a task                                   | `recipes/fr/<recipe>/scripts/<task>.py`: `pos.py`, `cls.py`, `ner.py`, `regr.py`, `mcqa.py`    |
 | Its hyper-parameters, its name and its dataset         | `recipes/fr/<recipe>/yaml/<task>.yaml`                                                         |
 | Its launcher, a shortcut for a shell                   | `recipes/fr/<recipe>/scripts/run_<task>.sh`                                                    |

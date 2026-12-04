@@ -8,8 +8,8 @@ which `collect-and-average-scores` writes: the ones of the runs on the whole tra
   one column for each, `model [zero_shot]`.
 - One row per task that has a score for one of these models. The tasks of a dataset follow each
   other, in the order of the table of the benchmark (`build-excel-table-of-scores`), then the
-  tasks that this table does not have. A task in another language than French, `e3c-ner_clinical@en`,
-  is after the task of the benchmark, with its language: `NER Clinical (en)`.
+  tasks that this table does not have. A task in another language than the one of its corpus, `e3c-ner_clinical@en`,
+  is after the task of the table of the tasks, with its language: `NER Clinical (en)`.
 - The scores of a row are the main scores of its task: the ones that the table of the benchmark
   shows for its kind of task (`drbenchmark.metrics.registry`), or the one that a file gives to the
   task (`main_metric`, in its YAML file or in `config.yaml`), which `collect-and-average-scores`
@@ -33,7 +33,7 @@ import itertools
 
 from ...metrics import registry
 from ...model.store import ModelsFileError, model_of_short_name, models_to_evaluate, short_name
-from ...task.registry import IN, TASKS
+from ...task.registry import IN, by_language
 from ... import paths
 from .build_excel_table_of_scores import dataset2pretty, order, task2pretty
 from .collect_and_average_scores import main_metrics, of_an_evaluation
@@ -162,12 +162,14 @@ def ordered(tasks):
     """Tasks, each a dataset and what is done with it, in the order of the rows of the table.
 
     The datasets are in the order of the table of the benchmark, then the other ones of the
-    benchmark in the order of its tasks, then the ones that it does not have. The tasks of a
-    dataset follow each other, in the same order: a task in other languages than French,
-    `ner_clinical@en`, is after the task of the benchmark, in the order of the codes of its languages.
+    benchmark in the order of its tasks, then the ones of the corpora of the other languages,
+    in the order of the table of the tasks, then the ones that it does not have. The tasks of a
+    dataset follow each other, in the same order: a task in another language than the one of
+    its corpus, `ner_clinical@en`, is after the task of the table, in the order of the codes of
+    its languages.
     """
     known = list(dict.fromkeys((dataset, "cls" if task == SEVERAL_LABELS else task) for dataset, task, _ in order))
-    known += [task for task in (tuple(name.split("-", 1)) for name in TASKS) if task not in known]
+    known += [task for task in (tuple(name.split("-", 1)) for tasks in by_language().values() for name in tasks) if task not in known]
     datasets = list(dict.fromkeys(dataset for dataset, _ in known))
 
     def place(task):
@@ -195,7 +197,7 @@ def label_of_dataset(dataset):
 
 
 def label_of_task(dataset, task):
-    """The name of a task in the table: the one of the table of the benchmark, or else its own in capital letters. A task in another language than French is followed by its language: `NER Clinical (en)`."""
+    """The name of a task in the table: the one of the table of the benchmark, or else its own in capital letters. A task in another language than the one of its corpus is followed by its language: `NER Clinical (en)`."""
     task, _, language = task.partition(IN)
     several_labels = task == "cls" and (dataset, SEVERAL_LABELS) in [(row[0], row[1]) for row in order]
     return escaped(task2pretty.get(SEVERAL_LABELS if several_labels else task, task.upper()) + (f" ({language})" if language else ""))

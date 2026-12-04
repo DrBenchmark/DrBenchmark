@@ -1,0 +1,14 @@
+# The prompts of the task for a decoder, each under its name: `--prompt <name>` chooses one, and the first one is the
+# prompt of a run that names none. `user` is what the model is asked for an example: a template, which is given the
+# columns that the task gives to read, and the names of the classes, `labels`. `answer` is what begins the answer of a
+# model that continues a text. The texts are in German, as the corpus. See docs/decoders.md.
+default:
+  system: |-
+    Du bist ein Assistent, der Zusammenfassungen von Tierversuchen in deutscher Sprache liest.
+  user: |-
+    Zusammenfassung: {{ text }}
+
+    Welche Krankheiten betrifft der Tierversuch, den diese Zusammenfassung beschreibt? Gib die ICD-10-Codes an (Kapitel oder Krankheitsgruppen), einen oder mehrere aus dieser Liste: {{ labels | join(', ') }}.
+    Antworte nur mit den Codes, durch Kommas getrennt, ohne Erklärung.
+  answer: "Antwort:"
+  max_new_tokens: 96

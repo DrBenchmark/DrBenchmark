@@ -10,7 +10,7 @@ import warnings
 import numpy as np
 import pytest
 
-from helpers import ALL_TASKS, REPO, close, named, python_m
+from helpers import ALL_TASKS, OF_OTHER_CORPORA, REPO, close, named, python_m
 
 from drbenchmark.metrics import as_text, classification, registry
 from drbenchmark.task import multiple_choice as questions
@@ -440,8 +440,13 @@ def test_scores_that_may_choose_a_checkpoint():
     assert chosen["cas-pos"] == "overall_f1" and chosen["cas-cls"] == "weighted_f1" and chosen["frbmedqa-mcqa"] == "hamming_score" and chosen["clister-regr"] == "edrm"
     # A task of one's own has the score of its script, which is not known before it is loaded: neither is the one of a name that says no kind
     assert registry.checkpoint_of("mine-ner") is None and registry.checkpoint_of("mine-cls") is None and registry.checkpoint_of("corpus-something") is None
-    assert set(registry.CHECKPOINTS) <= {task.name for task in ALL_TASKS} and len(registry.CHECKPOINTS) == 34
+    assert set(registry.CHECKPOINTS) == {task.name for task in ALL_TASKS + OF_OTHER_CORPORA} and len([task for task in ALL_TASKS if task.name in registry.CHECKPOINTS]) == 34
     assert all(chosen[task.name] in registry.selections_of(task.name) for task in ALL_TASKS if task.name in registry.CHECKPOINTS)
+    # The tasks of the corpora of the other languages: the score of their kind, which their name says
+    of_the_others = {task: score for score, tasks in registry.OF_OTHER_CORPORA.items() for task in tasks}
+    assert set(of_the_others) == {task.name for task in OF_OTHER_CORPORA} and sum(len(tasks) for tasks in registry.OF_OTHER_CORPORA.values()) == len(of_the_others)
+    for task, score in of_the_others.items():
+        assert registry.checkpoint_of(task) == score == registry.kind_for(task).checkpoint and score in registry.selections_of(task), task
     # The weighted F1 of several labels is the weighted F1, under the name that their validation gives to it
     assert registry.same_score("weighted_f1", "f1_weighted") and registry.same_score("f1_weighted", "weighted_f1") and registry.same_score("accuracy", "accuracy")
     assert not registry.same_score("weighted_f1", "accuracy") and not registry.same_score("f1_weighted", "f1_macro") and not registry.same_score("f1_weighted", None)
@@ -456,7 +461,7 @@ def test_scores_that_may_choose_a_checkpoint():
         assert kind.kept_epoch in (None, registry.kept_epoch_with(kind.checkpoint))
 
 
-@pytest.mark.parametrize("task", ALL_TASKS, ids=task_ids)
+@pytest.mark.parametrize("task", ALL_TASKS + OF_OTHER_CORPORA, ids=task_ids)
 def test_score_of_the_checkpoint_of_a_task_is_the_one_of_its_script(task):
     """What reads the arguments of a run knows the score of each task of the benchmark without loading its script: the same one as the script."""
     from drbenchmark.task import multi_label_classification, regression

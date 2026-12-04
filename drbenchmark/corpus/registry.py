@@ -1,11 +1,13 @@
-"""The corpora of the benchmark: their subsets, and where each of them comes from.
+"""The corpora of the catalogue: their subsets, and where each of them comes from.
 
 Each corpus has a module of its own in `catalogue`, with its class: the corpora are the ones of
 the modules that the catalogue has, and there is no list to add a corpus to.
 
-The benchmark is in French: the subsets of its corpora are French ones. Some corpora have the same
-annotations in other languages, in other subsets of their dataset: the class of the corpus names
-them by language, and they are saved when they are asked for.
+The benchmark is in French: its corpora are the French ones of the catalogue, and their subsets
+are French ones. The catalogue also has corpora in other languages, which are not corpora of the
+benchmark. Some corpora have the same annotations in other languages than their own, in other
+subsets of their dataset: the class of the corpus names them by language, and they are saved
+when they are asked for.
 """
 
 from . import catalogue, sources
@@ -23,7 +25,7 @@ def name_of(dataset):
     """The name of the directory of the corpus of a dataset: `cas` for `DrBenchmark/CAS`, as for `CAS`.
 
     The dataset of another organisation keeps its organisation, `someone__cas` for `someone/CAS`:
-    it is not the corpus of the benchmark that has the same name.
+    it is not the corpus of the catalogue that has the same name.
     """
     parts = dataset.strip("/").split("/")
     if len(parts) > 1 and parts[0] == ORGANISATION:
@@ -32,7 +34,7 @@ def name_of(dataset):
 
 
 def find(dataset):
-    """The corpus of a dataset: one of the benchmark, or else a dataset of the HuggingFace Hub when its name is the one of a repository.
+    """The corpus of a dataset: one of the catalogue, or else a dataset of the HuggingFace Hub when its name is the one of a repository.
 
     None for a name that says nothing of where the corpus comes from: a corpus of one's own, which is imported.
     """
@@ -45,17 +47,18 @@ def find(dataset):
 
 
 def language_of(dataset, subset=None):
-    """The language of a subset of a corpus of the benchmark, as its manifest writes it: None for a corpus, or a subset, that is not known here."""
+    """The language of a subset of a corpus of the catalogue, as its manifest writes it: None for a corpus, or a subset, that is not known here."""
     corpus = CORPORA.get(name_of(dataset))
     return None if corpus is None else corpus.language_of(subset_of(dataset, subset))
 
 
-def is_of_the_benchmark(dataset):
+def is_of_the_catalogue(dataset):
+    """Whether a dataset is a corpus of the catalogue: one of the benchmark, or one in another language."""
     return name_of(dataset) in CORPORA
 
 
 def subset_of(dataset, subset=None):
-    """The subset of a corpus that is meant when none is given: the one of a corpus of the benchmark that has only one.
+    """The subset of a corpus that is meant when none is given: the one of a corpus of the catalogue that has only one.
 
     MORFITT and CLISTER have one subset, `source`: it is the one that the HuggingFace Hub gives without a name.
     """

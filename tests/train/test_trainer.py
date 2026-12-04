@@ -48,6 +48,15 @@ def test_card_of_a_kept_model_says_the_language_of_its_corpus(trainer):
     assert trainer.in_another_language("e3c-ner_clinical") == "" == trainer.in_another_language("mine-ner") and trainer.in_another_language(None) == ""
     # A task of one's own, and a language that the corpus of a task does not have: neither is a task of the benchmark in another language
     assert trainer.in_another_language("mine-ner@it") == "" == trainer.in_another_language("e3c-ner_clinical@de")
+    # The task of a corpus of another language says nothing more than a task of the benchmark, in the language of its corpus
+    assert trainer.in_another_language("pharmaconer-ner") == "" == trainer.in_another_language("pharmaconer-ner@es")
+    # In another language of such a corpus, the task is not said to be one of the benchmark
+    assert trainer.in_another_language("multicardioner-ner_drug@it") == " `multicardioner-ner_drug@it` is the task `multicardioner-ner_drug` of a corpus in `es` in another language of its corpus: `it`."
+    # What a task is a task of: the benchmark, which is in French, or its toolkit for a corpus in another language
+    benchmark = "[DrBenchmark](https://github.com/DrBenchmark/DrBenchmark),\na benchmark of French biomedical language understanding"
+    assert trainer.whose_task("cas-pos") == f"of {benchmark}" == trainer.whose_task("e3c-ner_clinical@en") == trainer.whose_task("mine-ner") == trainer.whose_task(None)
+    assert trainer.whose_task("pharmaconer-ner") == f"of the toolkit of {benchmark}, for a corpus in `es`" == trainer.whose_task("multicardioner-ner_drug@it")
+    assert trainer.whose_task("grascco-ner") == f"of the toolkit of {benchmark}, for a corpus in `de`"
 
 
 def test_run_of_a_corpus_without_a_validation_set_keeps_its_last_model(trainer, tmp_path):

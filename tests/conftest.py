@@ -168,7 +168,7 @@ def build_tiny_drbert(path):
     CamembertModel(config).save_pretrained(path)
 
 
-def byte_level_tokenizer(add_prefix_space=False, after_a_split=False):
+def byte_level_tokenizer(add_prefix_space=False, after_a_split=False, of_roberta=False):
     """A byte-level BPE tokenizer, as the one of GPT-2: the ones of ModernBERT and of EuroBERT are such tokenizers.
 
     The space before a word is written in the first sub-token of this word. Each word of the
@@ -177,7 +177,7 @@ def byte_level_tokenizer(add_prefix_space=False, after_a_split=False):
     byte level, as the tokenizer of EuroBERT has one.
     """
     from tokenizers import Regex, Tokenizer, decoders, models, pre_tokenizers, processors
-    from transformers import PreTrainedTokenizerFast
+    from transformers import PreTrainedTokenizerFast, RobertaTokenizerFast
 
     tokens = ["[PAD]", "[UNK]", "[CLS]", "[SEP]", "[MASK]"] + sorted(pre_tokenizers.ByteLevel.alphabet())
     merges = []
@@ -205,8 +205,9 @@ def byte_level_tokenizer(add_prefix_space=False, after_a_split=False):
         pair="[CLS] $A [SEP] $B [SEP]",
         special_tokens=[("[CLS]", vocab["[CLS]"]), ("[SEP]", vocab["[SEP]"])],
     )
-    # Recent versions of transformers give the pre-tokenizer the prefix space that the tokenizer is created with
-    return PreTrainedTokenizerFast(
+    # Recent versions of transformers give the pre-tokenizer the prefix space that the tokenizer is created with. The class of
+    # RoBERTa is the one of many models of other languages: it refuses words that are already split when it adds no space
+    return (RobertaTokenizerFast if of_roberta else PreTrainedTokenizerFast)(
         tokenizer_object=tokenizer,
         unk_token="[UNK]",
         pad_token="[PAD]",

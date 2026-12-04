@@ -1,0 +1,19 @@
+# The prompts of the task for a decoder, each under its name: `--prompt <name>` chooses one, and the first one is the
+# prompt of a run that names none. `user` is what the model is asked for an example: a template, which is given the
+# columns that the task gives to read. `answer` is what begins the answer of a model that continues a text. The texts
+# are in Italian, as the questions. See docs/decoders.md.
+default:
+  system: |-
+    Sei un assistente medico che risponde a domande a scelta multipla di esami di medicina.
+  user: |-
+    {{ question }}
+    A. {{ answer_a }}
+    B. {{ answer_b }}
+    C. {{ answer_c }}
+    D. {{ answer_d }}
+    {% if answer_e %}
+    E. {{ answer_e }}
+    {% endif %}
+
+    Una sola risposta è corretta. Rispondi unicamente con la lettera della risposta corretta, senza spiegazioni.
+  answer: "Risposta:"

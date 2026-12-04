@@ -12,7 +12,8 @@ A prediction is the labels of the words of the sentence, in their order, as the 
 
 The labels are read line by line, and the words of the answer are matched with the ones of the
 sentence, in their order, whatever their case and their accents: a word of the sentence has the
-label that the answer gives to it. A word that the answer does not have, or whose label is none of
+label that the answer gives to it. A label is read whatever its case, and without its accents
+when no other label of the task is then the same: `DIAGNOSI_E_COMORBIDITA` for `DIAGNOSI_E_COMORBIDITÀ`. A word that the answer does not have, or whose label is none of
 the task, is outside of everything (`O`): a line that has two words of the sentence gives no label
 to either, and does not shift the labels of the next ones. An answer that labels no word of the
 sentence is not read.
@@ -61,6 +62,11 @@ def max_new_tokens(task, prompt, example):
 def lines_of(answer, labels):
     """The words that an answer labels, in its order: [(word, label)]. A line whose last word is no label of the task is not one of them."""
     names = {label.casefold(): label for label in labels}
+    # A label that is written without its accents is this label, when no other label of the task is then the same
+    without_accents = {}
+    for label in labels:
+        without_accents.setdefault(plain(label), []).append(label)
+    without_accents = {name: of_the_name[0] for name, of_the_name in without_accents.items() if len(of_the_name) == 1}
     found = []
     for line in answer.splitlines():
         for separator in BETWEEN:
@@ -69,9 +75,10 @@ def lines_of(answer, labels):
         if len(fields) == 1 and "/" in fields[0]:
             # `douleur/B-DISO`
             fields = fields[0].rsplit("/", 1)
-        if len(fields) >= 2 and fields[-1].casefold() in names:
+        label = (names.get(fields[-1].casefold()) or without_accents.get(plain(fields[-1]))) if len(fields) >= 2 else None
+        if label is not None:
             # `douleur : B-DISO` is the word `douleur`
-            found.append((" ".join(fields[:-1]).rstrip(":").rstrip() or fields[0], names[fields[-1].casefold()]))
+            found.append((" ".join(fields[:-1]).rstrip(":").rstrip() or fields[0], label))
     return found
 
 

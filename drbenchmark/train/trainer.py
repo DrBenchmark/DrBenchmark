@@ -531,12 +531,20 @@ def language_of_the_card(run):
 
 
 def in_another_language(task):
-    """What the card of a kept model says of a task of the benchmark in another language than French, after what it says of the task: a sentence, or nothing for another task."""
-    of_the_benchmark, language = task_registry.of_the_benchmark(task or ""), task_registry.language_of(task or "")
+    """What the card of a kept model says of a task in another language than the one of its corpus, after what it says of the task: a sentence, or nothing for another task."""
+    of_the_table, language = task_registry.of_the_benchmark(task or ""), task_registry.language_of(task or "")
     # A task of one's own is named as its author likes: nothing is said of what follows `@` in its name
-    if language == task_registry.FRENCH or not task_registry.is_task(task or ""):
+    if task == of_the_table or not task_registry.is_task(task or ""):
         return ""
-    return f" `{task}` is the task `{of_the_benchmark}` of the benchmark in another language of its corpus: `{language}`."
+    whose = "of the benchmark" if task_registry.language_of(of_the_table) == task_registry.FRENCH else f"of a corpus in `{task_registry.language_of(of_the_table)}`"
+    return f" `{task}` is the task `{of_the_table}` {whose} in another language of its corpus: `{language}`."
+
+
+def whose_task(task):
+    """What the card of a kept model says a task is a task of: the benchmark, which is in French, or the toolkit of the benchmark for a corpus in another language."""
+    repository = "[DrBenchmark](https://github.com/DrBenchmark/DrBenchmark),\na benchmark of French biomedical language understanding"
+    language = task_registry.language_of(task_registry.of_the_benchmark(task or ""))
+    return f"of {repository}" if language == task_registry.FRENCH else f"of the toolkit of {repository}, for a corpus in `{language}`"
 
 
 def describe_model(run, trainer, metrics, directory):
@@ -612,8 +620,7 @@ def describe_model(run, trainer, metrics, directory):
 
 # {shown_model} fine-tuned on {args.task}
 
-This model is `{shown_model}` fine-tuned on the task `{args.task}` of [DrBenchmark](https://github.com/DrBenchmark/DrBenchmark),
-a benchmark of French biomedical language understanding: {task.kind}, on the dataset `{args.dataset}`{f" (subset `{args.subset}`)" if args.subset else ""}.{in_another_language(args.task)}
+This model is `{shown_model}` fine-tuned on the task `{args.task}` {whose_task(args.task)}: {task.kind}, on the dataset `{args.dataset}`{f" (subset `{args.subset}`)" if args.subset else ""}.{in_another_language(args.task)}
 
 {chosen}
 {a_try}

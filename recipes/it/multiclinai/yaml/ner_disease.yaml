@@ -1,0 +1,9 @@
+epochs: 5
+model_name: "IVN-RIN/bioBIT"
+batch_size: 16
+weight_decay: 0.01
+learning_rate: 1.0e-4
+subset: "disease_it"
+train_ratio: 1.0
+task: "multiclinai-ner_disease@it"
+dataset: "DrBenchmark/MultiClinAI"

@@ -128,8 +128,8 @@ LOWER_IS_BETTER = frozenset({"rmse"})
 # The loss of the validation set, which every training computes: its lowest value is the best one too
 LOSS = "loss"
 
-# The score of the validation set that chooses the checkpoint of each task of the benchmark, when its run names none: the one
-# of its kind, or the one that its script names. What reads the arguments of a run knows it without loading the script of the
+# The score of the validation set that chooses the checkpoint of each task of the table of the tasks, when its run names none: the
+# one of its kind, or the one that its script names. What reads the arguments of a run knows it without loading the script of the
 # task: a run that is given this score is the run of the task. A task of one's own is not here, even once it is added to the
 # table of the tasks: its script may name another score than the one of its kind, which is only known once it is loaded
 CHECKPOINTS = {
@@ -141,10 +141,24 @@ CHECKPOINTS = {
     **dict.fromkeys(("frenchmedmcqa-mcqa", "mediqal-mcqa_mcqm") + ONE_ANSWER, MULTIPLE_CHOICE.checkpoint),
     **dict.fromkeys(("clister-regr", "deft2020-regr"), SIMILARITY.checkpoint),
 }
+# The tasks of the corpora of the other languages, which the table of the tasks has after the ones of the benchmark: their
+# scripts name no score, and the one of their kind chooses their checkpoint
+OF_OTHER_CORPORA = {
+    TOKEN_CLASSIFICATION.checkpoint: (
+        "pharmaconer-ner", "cantemist-ner", "distemist-ner", "medprocner-ner", "meddocan-ner", "meddoprof-ner", "meddoprof-ner_class",
+        "meddoplace-ner", "ctebmsp-ner_umls", "ctebmsp-ner_cues", "symptemist-ner", "livingner-ner", "multicardioner-ner_disease",
+        "multicardioner-ner_drug", "wl-ner", "multiclinai-ner_disease", "multiclinai-ner_symptom", "multiclinai-ner_procedure", "psynit-ner",
+        "grascco-ner", "gptnermed-ner"),
+    MULTI_LABEL_CLASSIFICATION.checkpoint: (
+        "codiesp-cls_diagnoses", "codiesp-cls_procedures", "clefehealth2019-cls"),
+    MULTIPLE_CHOICE.checkpoint: (
+        "headqa-mcqa", "headqav2-mcqa", "medqait-mcqa", "medmcqait-mcqa", "medqadutch-mcqa"),
+}
+CHECKPOINTS.update({task: score for score, tasks in OF_OTHER_CORPORA.items() for task in tasks})
 
 
 def of_the_benchmark(task):
-    """The task of the benchmark that a task is, whatever its language: what is said of `e3c-ner_clinical` is said of `e3c-ner_clinical@en`. See `task.registry`."""
+    """The task of the table of the tasks that a task is, whatever its language: what is said of `e3c-ner_clinical` is said of `e3c-ner_clinical@en`. See `task.registry`."""
     return task.partition("@")[0]
 
 
@@ -158,8 +172,9 @@ def kind_of(task):
 
 
 def kind_for(task):
-    """The kind of a task by what its runs train on: the one of `kind_of`, and the one of several labels for the tasks of the benchmark that have some."""
-    return MULTI_LABEL_CLASSIFICATION if of_the_benchmark(task) in SEVERAL_LABELS else kind_of(task)
+    """The kind of a task by what its runs train on: the one of `kind_of`, and the one of several labels for the tasks of the table that have some."""
+    several = SEVERAL_LABELS + OF_OTHER_CORPORA.get(MULTI_LABEL_CLASSIFICATION.checkpoint, ())
+    return MULTI_LABEL_CLASSIFICATION if of_the_benchmark(task) in several else kind_of(task)
 
 
 def kept_epoch_of(task):

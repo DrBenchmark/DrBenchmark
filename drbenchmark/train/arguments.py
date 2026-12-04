@@ -18,20 +18,43 @@ from ..metrics import registry as scores_registry
 from ..model import encoders, methods
 from ..model.decoders import prompts
 from ..model.store import DECODER, TRUSTED_CODE, ModelsFileError, architecture_in_the_file, resolve
-from ..task.registry import IN, OTHER_LANGUAGES, config_of, is_task
+from ..task.registry import IN, OTHER_LANGUAGES, config_of, is_task, named_by
 from .run import ALREADY_COMPUTED, EARLIER_NAMES, ORDER_AND_DROPOUT, get_run_path, report_status
 from .runs import shown_scores
 
 
+# What the subsets of three corpora of the benchmark add to the name that the YAML file of a recipe gives to its task, whatever
+# the recipe: `quaero-ner` is `quaero-ner_emea` for the subset `emea`. The table of the tasks says it for its own tasks, see
+# `task_of`: this is what a recipe of one's own that reads one of these subsets is still named with
 subset2task_detail = {
-    'emea': 'emea', 'medline': 'medline',  # pxcorpus
+    'emea': 'emea', 'medline': 'medline',  # quaero
     'fr_emea': 'emea', 'fr_medline': 'medline', 'fr_patents': 'patents',  # mantragsc
     'French_clinical': 'clinical', 'French_temporal': 'temporal'  # e3c
 }
-# The same tasks in the other languages of their corpus, which are named with their language: `clinical@en` for `English_clinical`,
-# and the language alone for a task whose name has nothing after its kind
+# The same subsets in the other languages of E3C and of Mantra-GSC, whose tasks are named with their language: `clinical@en` for
+# `English_clinical`. The subsets of the corpora that the catalogue got since then are not here: two corpora may give one name to
+# subsets that are not the same thing
 subset2task_detail.update({
-    subset: f"{task.partition('_')[2]}{IN}{language}" for task, languages in OTHER_LANGUAGES.items() for language, subset in languages.items()})
+    subset: f"{task.partition('_')[2]}{IN}{language}" for task, languages in OTHER_LANGUAGES.items() if task.split('-')[0] in ('e3c', 'mantragsc')
+    for language, subset in languages.items()})
+
+
+def task_of(named, subset):
+    """The name of the task of a run, from the one that its YAML file gives and the subset that its script reads.
+
+    The YAML file of a recipe whose script reads several subsets names what its tasks share,
+    `e3c-ner`, and the subset says the rest: `e3c-ner_clinical` for `French_clinical`, and
+    `e3c-ner_clinical@en` for `English_clinical`. The table of the tasks says which task reads a
+    subset of its corpus. A recipe of one's own that is not in the table is named as it was:
+    with what the subsets of three corpora of the benchmark add, and as its YAML file names it
+    for any other subset.
+    """
+    of_the_table = named_by(named, subset)
+    if of_the_table is not None:
+        return of_the_table
+    if subset in subset2task_detail:
+        return named + '_' + subset2task_detail[subset]
+    return named
 
 
 class Refused(ValueError):
@@ -560,9 +583,7 @@ def read_arguments(argv=None, origins=None):
     if args['max_train_samples'] is not None and args['train_ratio'] != 1.0:
         raise Refused('Cannot use `max_train_samples` and `train_ratio` at the same time. Please check local and global config files.')
 
-    if args['subset'] in subset2task_detail:
-        detail = subset2task_detail[args['subset']]
-        args['task'] += detail if detail.startswith(IN) else '_' + detail
+    args['task'] = task_of(args['task'], args['subset'])
 
     # The directories of the run: the ones of the repository, unless they are given. A path of the
     # command line is read from the current directory, and a path of a file from the directory of this file.

@@ -205,10 +205,10 @@ def test_words_are_tokenized_one_by_one_for_flaubert(token_classification, tiny_
     assert set(inputs) == {"input_ids", "token_type_ids", "attention_mask"}
 
 
-@pytest.mark.parametrize("after_a_split", [False, True], ids=["as ModernBERT", "as EuroBERT"])
-def test_words_are_split_as_in_their_sentence_by_a_byte_level_tokenizer(after_a_split, token_classification):
+@pytest.mark.parametrize("after_a_split, of_roberta", [(False, False), (True, False), (False, True)], ids=["as ModernBERT", "as EuroBERT", "as RoBERTa"])
+def test_words_are_split_as_in_their_sentence_by_a_byte_level_tokenizer(after_a_split, of_roberta, token_classification):
     """For such a tokenizer, `patient` after a space is the token `Ġpatient`, and `patient` alone is another thing: the words are given with their spaces."""
-    tokenizer = conftest.byte_level_tokenizer(after_a_split=after_a_split)
+    tokenizer = conftest.byte_level_tokenizer(after_a_split=after_a_split, of_roberta=of_roberta)
     words = ["le", "patient", "présente", "une", "douleur", "thoracique", "."]
     assert token_classification.reads_the_space_before_a_word(tokenizer)
 
@@ -219,9 +219,16 @@ def test_words_are_split_as_in_their_sentence_by_a_byte_level_tokenizer(after_a_
     assert tokenizer.convert_ids_to_tokens(inputs["input_ids"][0]) == [
         "[CLS]", "l", "e", "Ġpatient", "ĠprÃ©sente", "Ġune", "Ġdouleur", "Ġthoracique", "Ġ", ".", "[SEP]"]
     assert word_ids == [[None, 0, 0, 1, 2, 3, 4, 5, 6, 6, None], [None, 0, 0, 0, 0, None]]
-    # Given as they are, the words would be split into their letters: what the model seldom read
-    alone = tokenizer([words], is_split_into_words=True)["input_ids"][0]
-    assert len(alone) == 2 + sum(len(word.encode("utf-8")) for word in words) and alone != inputs["input_ids"][0]
+    if of_roberta:
+        # The class of RoBERTa refuses words that are already split, since it adds no space before them: it is given them with their spaces,
+        # and is as it was afterwards
+        with pytest.raises(AssertionError, match="add_prefix_space=True to use it with pretokenized inputs"):
+            tokenizer([words], is_split_into_words=True)
+        assert tokenizer.add_prefix_space is False and type(tokenizer).__name__ == "RobertaTokenizerFast"
+    else:
+        # Given as they are, the words would be split into their letters: what the model seldom read
+        alone = tokenizer([words], is_split_into_words=True)["input_ids"][0]
+        assert len(alone) == 2 + sum(len(word.encode("utf-8")) for word in words) and alone != inputs["input_ids"][0]
 
     # What the command that predicts gives to the model is built in the same way, and a sentence that is too long loses its last words
     task = task_of("cas-pos")
@@ -249,6 +256,25 @@ def test_words_are_given_as_they_are_to_the_other_tokenizers(token_classificatio
         assert dict(inputs) == dict(given_as_they_are) and word_ids == [given_as_they_are.word_ids(batch_index=0)]
     # The one that adds the space itself writes it before the first word too
     assert with_its_space.convert_ids_to_tokens(with_its_space([words], is_split_into_words=True)["input_ids"][0])[1:3] == ["Ġle", "Ġpatient"]
+
+    class Given:
+        """A tokenizer that keeps what it is given: one that says nothing of itself, or the byte-level one of a library that has no word for the space that it adds."""
+
+        def __init__(self, backend_tokenizer=None):
+            self.backend_tokenizer, self.given = backend_tokenizer, None
+
+        def __call__(self, sentences, **options):
+            self.given = (sentences, options)
+            return "what it makes of them"
+
+    # The words are given as they are, and not with spaces that the tokenizer would have to remove
+    other = Given()
+    assert token_classification.split_into_words(other, [words[:2], []], max_length=8) == "what it makes of them"
+    assert other.given == ([["le", "patient"], []], {"is_split_into_words": True, "max_length": 8})
+    # A byte-level tokenizer is given the spaces, and nothing is said to one that has no `add_prefix_space`: it is as it was afterwards
+    bare = Given(conftest.byte_level_tokenizer().backend_tokenizer)
+    assert token_classification.split_into_words(bare, [words[:3]]) == "what it makes of them"
+    assert bare.given == ([["le", " patient", " présente"]], {"is_split_into_words": True}) and not hasattr(bare, "add_prefix_space")
     # A tokenizer without a state that can be read is one that is given the words as they are
     assert not token_classification.reads_the_space_before_a_word(object())
 

@@ -1,4 +1,4 @@
-"""Train and evaluate models on tasks of the benchmark.
+"""Train and evaluate models on tasks: the ones of the benchmark, and the ones of the corpora of other languages.
 
     python -m drbenchmark.train.cli --tasks cas-pos --models DrBERT-FS
     python -m drbenchmark.train.cli --tasks all --nb-run 4
@@ -7,8 +7,8 @@
     python -m drbenchmark.train.cli --tasks all --nb-run 4 --slurm jean-zay --submit
 
 A run is a task, a model and a seed. The script of the task is started for each run, with
-the Python that runs this command: `recipes/fr/<recipe>/scripts/<script>`. A run whose results
-exist is not computed again.
+the Python that runs this command: `recipes/<language>/<recipe>/scripts/<script>`, in `recipes/fr/`
+for a task of the benchmark. A run whose results exist is not computed again.
 
 `--test` names tasks whose test set the model of each run is also evaluated on, once it is
 trained: the ones of the kind of the task of the run, whose corpus is another one.
@@ -45,7 +45,7 @@ from ..metrics import registry as scores_registry
 from ..model import methods
 from ..model.decoders import prompts
 from ..model.store import DECODER, ModelsFileError, in_repository, model_of_short_name, models_to_evaluate
-from ..task.registry import TASKS, command, config_of, in_other_languages, is_task, its_tasks
+from ..task.registry import TASKS, command, config_of, in_other_languages, is_task, its_tasks, of_other_corpora
 from .run import ALREADY_COMPUTED, STATUS_FILE, get_run_path
 from .runs import shown_scores
 
@@ -59,8 +59,10 @@ def arguments():
     parser = argparse.ArgumentParser(
         description='Run selected DrBenchmark\'s task on selected models.')
     parser.add_argument("--tasks", type=str, nargs='+', required=True, metavar="TASK",
-                        help="Tasks to evaluate, or 'all' for the ones of the benchmark. Choose from %(choices)s: a task of a corpus that has "
-                             "other languages is also a task in each of them, e3c-ner_clinical@en.", choices=list(TASKS.keys()) + in_other_languages() + ['all'])
+                        help="Tasks to evaluate, or 'all' for the ones of the benchmark, which is in French. Choose from %(choices)s: the tasks of "
+                             "the benchmark, then the ones of the corpora of the other languages, as pharmaconer-ner, which `all` does not start. A task of "
+                             "a corpus that has other languages is also a task in each of them, e3c-ner_clinical@en.",
+                        choices=list(TASKS.keys()) + of_other_corpora() + in_other_languages() + ['all'])
     parser.add_argument("--models", type=str, nargs='+', required=False,
                         help="Models to evaluate: their short names of models.yaml, their names on the HuggingFace Hub or the paths "
                              "of their directories (default: the models of models.yaml)", default=None)

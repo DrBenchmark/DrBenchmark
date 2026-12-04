@@ -42,10 +42,11 @@ A model reads the question and its answers, in one text.
 @article{ALONSO2024102938,
   title = {MedExpQA: Multilingual benchmarking of Large Language Models for Medical Question Answering},
   journal = {Artificial Intelligence in Medicine},
+  volume = {155},
   pages = {102938},
   year = {2024},
   issn = {0933-3657},
-  doi = {https://doi.org/10.1016/j.artmed.2024.102938},
+  doi = {10.1016/j.artmed.2024.102938},
   url = {https://www.sciencedirect.com/science/article/pii/S0933365724001805},
   author = {Iñigo Alonso and Maite Oronoz and Rodrigo Agerri},
 }

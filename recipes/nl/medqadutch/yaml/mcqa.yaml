@@ -1,0 +1,9 @@
+epochs: 20
+model_name: "CLTL/MedRoBERTa.nl"
+batch_size: 16
+weight_decay: 0.01
+learning_rate: 2.0e-5
+subset: null
+train_ratio: 1.0
+task: "medqadutch-mcqa"
+dataset: "DrBenchmark/MedQADutch"

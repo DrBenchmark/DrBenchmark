@@ -5,7 +5,7 @@ A corpus is a dataset with the splits of a task, `train` and `test`, and `valida
 ```bash
 python -m drbenchmark.corpus.cli list                    # the corpora, their subsets, their language and whether they are saved
 python -m drbenchmark.corpus.cli catalogue               # what each corpus is, its languages, how it is obtained and where it comes from
-python -m drbenchmark.corpus.cli download                # save the corpora of the benchmark that are downloaded
+python -m drbenchmark.corpus.cli download                # save the corpora of the benchmark that are downloaded: the French ones
 python -m drbenchmark.corpus.cli download QUAERO CAS     # or some of them
 python -m drbenchmark.corpus.cli download E3C --languages en it   # the English and Italian subsets of a corpus that has other languages
 python -m drbenchmark.corpus.cli info QUAERO medline     # the manifest of a saved corpus
@@ -55,13 +55,13 @@ A subset of a corpus is saved in `corpora/<corpus>/<subset>/`:
 
 With `offline: True` in `config.yaml`, the default value, nothing is downloaded: a corpus has to be saved already. A run is the same one with and without the network: it reads the same directory, and has the same name.
 
-**A corpus that is read where its authors distribute it** is not in the organisation of the benchmark on the Hub: its files are in the repository of its authors, or in an archive. The class of the corpus, in the [catalogue](#the-catalogue), has the address of each file and the SHA-256 that the file has to have: the corpus is always made of the same files, and a file that changed since is refused. The same class makes the three splits of these files. On a machine without the network, the corpus is carried in its directory of `corpora/`, or made of its files with `prepare <corpus> --from <directory>`: the directory has the files under the names that the class gives them, with the archives unpacked.
+**A corpus that is read where its authors distribute it** is not in the organisation of the benchmark on the Hub: its files are in the repository of its authors, or in an archive. The class of the corpus, in the [catalogue](#the-catalogue), has the address of each file and the SHA-256 that the file has to have: the corpus is always made of the same files, and a file that changed since is refused. The same class makes the three splits of these files. On a machine without the network, the corpus is carried in its directory of `corpora/`, or made of its files with `prepare <corpus> --from <directory>`: the directory has the files under the names that the class gives them, with the archives unpacked. `prepare <corpus> --from <directory> --languages it nl` makes the subsets that the corpus has in other languages, as `download --languages` saves them.
 
-`download` also saves a dataset of the Hub that is not a corpus of the benchmark, by the name of its repository: `download Someone/Dataset --subset fr`. `--revision` saves another revision of one corpus of the Hub than the last one: a branch, a tag or a commit of its repository. The manifest says which commit was saved. `--force` downloads again a corpus that is saved: its French subsets, or the ones of the languages of `--languages`. The command says which saved subsets of [other languages](#other-languages) it leaves.
+`download` also saves a dataset of the Hub that is not a corpus of the catalogue, by the name of its repository: `download Someone/Dataset --subset fr`. `--revision` saves another revision of one corpus of the Hub than the last one: a branch, a tag or a commit of its repository. The manifest says which commit was saved. `--force` downloads again a corpus that is saved: the subsets of its own language, French for a corpus of the benchmark, or the ones of the languages of `--languages`. The command says which saved subsets of [other languages](#other-languages) it leaves.
 
 ## The catalogue
 
-What the toolkit knows of a corpus is in one place: its module of [drbenchmark/corpus/catalogue/](../drbenchmark/corpus/catalogue/), which has the name of the corpus in lower case and defines its class. The module is in the directory of the language of the corpus, by its ISO 639 code: [fr/](../drbenchmark/corpus/catalogue/fr/) has the corpora in French, the ones of the benchmark, and `fr/fracco.py` is the module of FRACCO. The corpora are the ones of the modules: a corpus is added by its module, and there is no list to add it to.
+What the toolkit knows of a corpus is in one place: its module of [drbenchmark/corpus/catalogue/](../drbenchmark/corpus/catalogue/), which has the name of the corpus in lower case and defines its class. The module is in the directory of the language of the corpus, by its ISO 639 code: [fr/](../drbenchmark/corpus/catalogue/fr/) has the corpora in French, the ones of the benchmark, and `fr/fracco.py` is the module of FRACCO; [es/](../drbenchmark/corpus/catalogue/es/) has the Spanish ones, which [languages.md](./languages.md) lists with the ones of the other languages. The corpora are the ones of the modules: a corpus is added by its module, and there is no list to add it to.
 
 ```python
 class FRACCO(Corpus):
@@ -116,26 +116,29 @@ python -m drbenchmark.corpus.cli list --languages en                # the Englis
 
 ## Other languages
 
-The benchmark is in French: the subsets of its corpora are the French ones, and they are what `download` saves. Two of its corpora have the same annotations in other languages, in other subsets of their dataset of the Hub:
+The benchmark is in French: the subsets of its corpora are the French ones, and they are what `download` saves. The catalogue also has corpora in other languages, which are not corpora of the benchmark: [languages.md](./languages.md) lists them. Such a corpus is saved when it is named, `download PharmaCoNER`, in its own language.
+
+Three corpora of the benchmark have other languages. E3C and MantraGSC have the same annotations in them, in other subsets of their dataset of the Hub, and MedExpQA has its questions in them, in other files of the repository of its authors:
 
 | Corpus    | Languages                                             | Tasks                                                                                                         |
 |:----------|:------------------------------------------------------|:--------------------------------------------------------------------------------------------------------------|
 | E3C       | Basque `eu`, English `en`, Italian `it`, Spanish `es` | `e3c-ner_clinical`, `e3c-ner_temporal`                                                                        |
 | MantraGSC | German `de`, English `en`, Spanish `es`, Dutch `nl`   | `mantragsc-ner_emea`, `mantragsc-ner_medline` (no English subset), `mantragsc-ner_patents` (German and English) |
+| MedExpQA  | English `en`, Spanish `es`, Italian `it`              | `medexpqa-mcqa`                                                                                               |
 
 ```bash
 python -m drbenchmark.corpus.cli download E3C --languages en it   # the English and Italian subsets of E3C
 python -m drbenchmark.corpus.cli download E3C --languages fr en   # French is a language as the other ones: the subsets of the benchmark
-python -m drbenchmark.corpus.cli download --languages es          # the Spanish subsets of every corpus that has some
+python -m drbenchmark.corpus.cli download --languages es          # the Spanish subsets of every corpus that has some, and the Spanish corpora
 ```
 
 `--languages` names languages by their ISO 639 codes. A corpus that is named has to have each of them, and without a corpus the ones that have none of them are left. The subsets are saved as the French ones are, in `corpora/e3c/English_clinical/`, with their language in their manifests: `list` shows the ones that are saved after the French subsets of their corpus, and ends with the languages that can be saved.
 
 The class of a corpus says the subsets that it has in other languages, in the order of its own, with `None` for the one that a language does not have: `"en": ("en_emea", None, "en_patents")` for the English subsets of MantraGSC, which has no titles of Medline in English. The tasks in other languages follow from it, for a task whose line of the table of the tasks gives its subset, as the ones of E3C and of MantraGSC, and for the task of a corpus that has one subset. The YAML file of a task, which gives its subset too, is not read for this: a task whose corpus has several subsets and other languages is refused until its line of the table gives its subset.
 
-A task reads such a subset under the name of the task of the benchmark, followed by the language: `e3c-ner_clinical@en`. It is trained and tested as any task, and a model that was trained in French is tested in another language with `--test e3c-ner_clinical@en`: see [train.md](./train.md). With the network, the first run of such a task saves its subset, as for any corpus.
+A task reads such a subset under the name of the task of the table of the tasks, followed by the language: `e3c-ner_clinical@en`. So does the task of a corpus of another language that has several: its name alone is the task in the language of the corpus. It is trained and tested as any task, and a model that was trained in French is tested in another language with `--test e3c-ner_clinical@en`: see [train.md](./train.md). With the network, the first run of such a task saves its subset, as for any corpus.
 
-For a dataset of the Hub that is not a corpus of the benchmark, `--languages` is the one language that it is in: `download Someone/Dataset --subset en --languages en`. `import --language` says the one of a corpus of your own.
+For a dataset of the Hub that is not a corpus of the catalogue, `--languages` is the one language that it is in: `download Someone/Dataset --subset en --languages en`. `import --language` says the one of a corpus of your own.
 
 ## A corpus of your own
 

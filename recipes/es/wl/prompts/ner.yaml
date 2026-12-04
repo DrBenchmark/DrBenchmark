@@ -1,0 +1,18 @@
+# The prompts of the task for a decoder, each under its name: `--prompt <name>` chooses one, and the first one is the
+# prompt of a run that names none. `user` is what the model is asked for an example: a template, which is given the
+# columns that the task gives to read, here the words of a sentence, `tokens`, and the names of the labels, `labels`.
+# The model answers with one word on each line, followed by its label. `answer` is what begins the answer of a model
+# that continues a text. The texts are in Spanish, as the corpus. See docs/decoders.md.
+default:
+  system: |-
+    Eres un asistente especializado en la anotación de textos médicos en español.
+  user: |-
+    Estas son las palabras de una frase, una por línea:
+    {% for word in tokens %}
+    {{ word }}
+    {% endfor %}
+
+    Localiza, en esta frase extraída de una derivación a una consulta de especialidad, las entidades clínicas: enfermedades (Disease), medicamentos (Medication), abreviaturas (Abbreviation), partes del cuerpo (Body_Part), familiares (Family_Member), signos y síntomas (Sign_or_Symptom), resultados de pruebas (Laboratory_or_Test_Result), hallazgos clínicos (Clinical_Finding), procedimientos diagnósticos (Diagnostic_Procedure), procedimientos de laboratorio (Laboratory_Procedure) y procedimientos terapéuticos (Therapeutic_Procedure), y asigna una etiqueta a cada palabra de la frase, en formato IOB2: `B-` seguido del tipo de la entidad para la primera palabra de una entidad, `I-` seguido de ese tipo para sus palabras siguientes, y `O` para una palabra que no está en ninguna entidad.
+    Las etiquetas posibles son: {{ labels | join(', ') }}.
+    Responde copiando cada palabra en una línea, seguida de un espacio y de su etiqueta, sin nada más.
+  answer: "Respuesta:"

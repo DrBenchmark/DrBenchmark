@@ -95,12 +95,62 @@ def test_task_in_another_language_has_the_values_of_the_task_of_the_benchmark(ta
 
 def test_task_whose_name_has_nothing_after_its_kind_is_named_with_its_language(parse, monkeypatch):
     """`diamed-cls` in a subset that would be its English one is `diamed-cls@en`: the language follows the name of the task."""
-    monkeypatch.setitem(script_arguments.subset2task_detail, "en", "@en")
+    from drbenchmark.task import registry as tasks
+
+    # The corpus of the task would say this subset for English: the table of the tasks follows from the classes of the corpora
+    monkeypatch.setitem(tasks.OTHER_LANGUAGES, "diamed-cls", {"en": "en"})
     args = parse("diamed-cls", "--subset", "en", "--seed", "0")
     assert (args.task, args.subset, os.path.basename(args.run_dir)) == ("diamed-cls@en", "en", "diamed-cls@en")
     # What follows the kind of a task is what its subset adds, after `_`
     assert script_arguments.subset2task_detail["English_clinical"] == "clinical@en" and script_arguments.subset2task_detail["French_clinical"] == "clinical"
     assert parse("e3c-ner_clinical@en", "--seed", "0").task == "e3c-ner_clinical@en" and parse("diamed-cls", "--seed", "0").task == "diamed-cls"
+
+
+def test_name_of_the_task_of_a_run_is_the_one_of_the_table(monkeypatch):
+    """The YAML file of a recipe names its task, or what its tasks share: the table of the tasks says the task that reads a subset."""
+    from drbenchmark.task import registry as tasks
+
+    task_of, named_by = script_arguments.task_of, tasks.named_by
+    # What the tasks of a script share, and the subset says the rest: in the language of the corpus, and in its other ones
+    assert task_of("e3c-ner", "French_clinical") == "e3c-ner_clinical" == named_by("e3c-ner", "French_clinical")
+    assert task_of("e3c-ner", "Italian_temporal") == "e3c-ner_temporal@it" and task_of("mantragsc-ner", "de_patents") == "mantragsc-ner_patents@de"
+    assert task_of("quaero-ner", "medline") == "quaero-ner_medline" and task_of("mantragsc-ner", "fr_emea") == "mantragsc-ner_emea"
+    # The name of a task, whose YAML file gives its subset: the table says nothing of it
+    assert task_of("cas-ner_neg", "ner_neg") == "cas-ner_neg" and tasks.subset_of("cas-ner_neg") is tasks.NOT_SAID and named_by("cas-ner_neg", "anything") == "cas-ner_neg"
+    assert task_of("medexpqa-mcqa", None) == "medexpqa-mcqa" and task_of("morfitt-cls", None) == "morfitt-cls" and task_of("clister-regr", "source") == "clister-regr"
+    assert tasks.subset_of("e3c-ner_clinical") == "French_clinical" and tasks.subset_of("e3c-ner_clinical@en") == "English_clinical" and tasks.subset_of("clister-regr") == "source"
+    # The task of a corpus of another language is named as one of the benchmark
+    assert task_of("pharmaconer-ner", None) == "pharmaconer-ner" and tasks.subset_of("pharmaconer-ner") is None
+    # The name of a task in another language of its corpus is this task for its subset, and so is the name of the task of the table
+    assert task_of("e3c-ner_clinical@en", "English_clinical") == "e3c-ner_clinical@en" == task_of("e3c-ner_clinical", "English_clinical")
+    monkeypatch.setitem(tasks.OTHER_LANGUAGES, "medexpqa-mcqa", {"es": "es", "it": "it"})
+    assert task_of("medexpqa-mcqa", "it") == "medexpqa-mcqa@it" == task_of("medexpqa-mcqa@it", "it") and task_of("medexpqa-mcqa", None) == "medexpqa-mcqa"
+    # A subset that two corpora name is the one of the corpus of the recipe: the Spanish questions add nothing to the name of another task
+    monkeypatch.setitem(tasks.IN_LANGUAGES, "es", {**tasks.IN_LANGUAGES.get("es", {}), "preguntas-mcqa": tasks.Script("mcqa.py", "mcqa.yaml", "es")})
+    assert task_of("preguntas-mcqa", "es") == "preguntas-mcqa" and task_of("medexpqa-mcqa", "es") == "medexpqa-mcqa@es" and task_of("diamed-cls", "es") == "diamed-cls"
+    # A task whose name begins as the one of another task is not this task with something more: what is added to a name follows `_` or `@`
+    monkeypatch.setitem(tasks.IN_LANGUAGES, "es", {**tasks.IN_LANGUAGES["es"], "preguntas-mcqabierta": tasks.Script("mcqa.py", "mcqabierta.yaml", "abierta")})
+    assert task_of("preguntas-mcqa", "abierta") == "preguntas-mcqa" and task_of("preguntas-mcqabierta", "abierta") == "preguntas-mcqabierta"
+    # Tasks that read the same subset, named as another one with something more: the name of the YAML file is the one of its own task, wherever the table has it
+    monkeypatch.setitem(tasks.IN_LANGUAGES, "es", {"preguntas-mcqa_antes": tasks.Script("antes.py", "antes.yaml", "es"), **tasks.IN_LANGUAGES["es"],
+                                                   "preguntas-mcqa_otra": tasks.Script("otra.py", "otra.yaml", "es")})
+    assert named_by("preguntas-mcqa", "es") == "preguntas-mcqa" and named_by("preguntas-mcqa_otra", "es") == "preguntas-mcqa_otra" == named_by("preguntas-mcqa_otra", "anything")
+    # A subset that two of them read, and not the task of this name: the table does not say which one the YAML file names
+    monkeypatch.setitem(tasks.IN_LANGUAGES, "es", {**tasks.IN_LANGUAGES["es"], "preguntas-mcqa_uno": tasks.Script("uno.py", "uno.yaml", "dos"), "preguntas-mcqa_dos": tasks.Script("dos.py", "dos.yaml", "dos")})
+    assert named_by("preguntas-mcqa", "dos") is None and task_of("preguntas-mcqa", "dos") == "preguntas-mcqa" and named_by("preguntas-mcqa", "es") == "preguntas-mcqa"
+
+    # A task whose YAML file alone says its subset is this task, whatever the subset: a task that is named after it does not take its runs
+    monkeypatch.setitem(tasks.IN_LANGUAGES, "es", {**tasks.IN_LANGUAGES["es"], "preguntas-ner": tasks.Script("ner.py", "ner.yaml"), "preguntas-ner_class": tasks.Script("ner.py", "ner_class.yaml", "a")})
+    assert tasks.subset_of("preguntas-ner") is tasks.NOT_SAID and named_by("preguntas-ner", "a") == "preguntas-ner" == task_of("preguntas-ner", "a") and named_by("preguntas-ner_class", "a") == "preguntas-ner_class"
+
+    # A recipe of one's own, which the table does not have, is named as it was: with what the subsets of three corpora of the benchmark add
+    assert named_by("mine-ner", "emea") is None and task_of("mine-ner", "emea") == "mine-ner_emea" and task_of("mine-ner", "fr_patents") == "mine-ner_patents"
+    assert task_of("mine-ner", "English_clinical") == "mine-ner_clinical@en" and task_of("mine-ner", "nl_medline") == "mine-ner_medline@nl"
+    assert task_of("mine-ner", None) == "mine-ner" == task_of("mine-ner", "anything") and task_of("mine-ner", "es") == "mine-ner" and task_of("mine-mcqa", "it") == "mine-mcqa"
+    # What they add is what it was before the catalogue had other corpora: the subsets of E3C and of Mantra-GSC
+    assert set(script_arguments.subset2task_detail) == {"emea", "medline", "fr_emea", "fr_medline", "fr_patents", "French_clinical", "French_temporal"} | {
+        subset for task, languages in tasks.OTHER_LANGUAGES.items() if task.split("-")[0] in ("e3c", "mantragsc") for subset in languages.values()}
+    assert len(script_arguments.subset2task_detail) == 7 + 17
 
 
 def test_yaml_file_gives_the_default_values(parse):
@@ -2208,7 +2258,7 @@ def test_run_is_given_the_tasks_that_its_model_is_tested_on(parse, models_file, 
     assert script_arguments.typed_options() == ["--epochs 2", "--test essai-pos cas-pos"]
 
     for task, options, model, said in (
-        ("cas-pos", ("--test", "essai-pos", "nothing"), MODEL, "`test`: nothing: not a task of the benchmark. Its tasks are: " + ", ".join(sorted(tasks.TASKS))),
+        ("cas-pos", ("--test", "essai-pos", "nothing"), MODEL, "`test`: nothing: not a task of the benchmark. " + tasks.its_tasks()),
         ("cas-pos", ("--test", "essai-pos", "cas-cls"), MODEL,
          "`test`: cas-cls is not a task of the kind of cas-pos. The model of a run is evaluated on the test set of a task of its kind."),
         ("cas-pos", ("--test", "clister-regr", "essai-pos", "frenchmedmcqa-mcqa"), MODEL,

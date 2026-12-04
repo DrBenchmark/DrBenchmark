@@ -1,0 +1,18 @@
+# The prompts of the task for a decoder, each under its name: `--prompt <name>` chooses one, and the first one is the
+# prompt of a run that names none. `user` is what the model is asked for an example: a template, which is given the
+# columns that the task gives to read, here the words of a sentence, `tokens`, and the names of the labels, `labels`.
+# The model answers with one word on each line, followed by its label. `answer` is what begins the answer of a model
+# that continues a text. The texts are in Dutch, as the corpus. See docs/decoders.md.
+default:
+  system: |-
+    Je bent een assistent die gespecialiseerd is in het annoteren van medische teksten in het Nederlands.
+  user: |-
+    Dit zijn de woorden van een zin, één per regel:
+    {% for word in tokens %}
+    {{ word }}
+    {% endfor %}
+
+    Zoek in deze zin uit een klinische casus de vermeldingen van symptomen, tekenen en klinische bevindingen (SYMPTOM), en geef elk woord een label in het IOB2-formaat: `B-` gevolgd door het type van de entiteit voor het eerste woord van een entiteit, `I-` gevolgd door dit type voor de volgende woorden, en `O` voor een woord dat tot geen enkele entiteit behoort.
+    De mogelijke labels zijn: {{ labels | join(', ') }}.
+    Antwoord door elk woord op een eigen regel over te nemen, gevolgd door een spatie en zijn label, en verder niets.
+  answer: "Antwoord:"
