@@ -62,8 +62,8 @@ def test_corpus_of_the_web_has_its_files_and_its_converter(corpus):
             assert re.fullmatch(r"[0-9a-f]{64}", digest), name
             # A commit of a repository of the HuggingFace Hub, or a record of Zenodo: neither a branch nor the last version
             assert url == address_of(corpus.source, name), url
-    # Its class is the one of its module of the catalogue, and makes the corpus of these files
-    assert type(corpus).__module__ == f"drbenchmark.corpus.catalogue.{corpus.converter}" and type(corpus).convert is not registry.Corpus.convert
+    # Its class is the one of its module of the catalogue, in the directory of its language, and makes the corpus of these files
+    assert type(corpus).__module__ == f"drbenchmark.corpus.catalogue.{corpus.language}.{corpus.converter}" and type(corpus).convert is not registry.Corpus.convert
     # The corpus has a recipe, and its tasks read its subsets
     assert {task.subset for task in ALL_TASKS if task.recipe == corpus.converter} == set(corpus.subsets)
 
@@ -234,7 +234,7 @@ def parhaf_file(directory, patients):
 def test_parhaf_is_split_by_patient_in_each_specialty(tmp_path):
     import collections
 
-    from drbenchmark.corpus.catalogue import parhaf
+    from drbenchmark.corpus.catalogue.fr import parhaf
 
     patients = [("PNEUMOLOGIE", number, ["CRH"]) for number in range(10)] + [("UROLOGIE", number, ["CRC", "CRO", "CRH"]) for number in range(10)]
     directory = parhaf_file(tmp_path / "parhaf", patients)
@@ -267,7 +267,7 @@ def test_parhaf_is_split_by_patient_in_each_specialty(tmp_path):
 
 
 def test_text_of_a_report_without_its_title():
-    from drbenchmark.corpus.catalogue import parhaf
+    from drbenchmark.corpus.catalogue.fr import parhaf
 
     assert parhaf.without_header("Compte rendu\n\nMonsieur X.\n", "Compte rendu") == "Monsieur X."
     # A text that does not begin with its title, and a report without a title, are kept as they are
@@ -491,7 +491,7 @@ def test_frbmedqa_has_the_names_of_its_entities_and_each_example_once(tmp_path):
 
 def test_frbmedqa_reads_the_number_of_an_entity_before_the_digits_of_the_text(tmp_path):
     """`@entity33` is the entity 3 and the digit 3 in an example that has six entities: the files do not always have a space after a number."""
-    from drbenchmark.corpus.catalogue import frbmedqa
+    from drbenchmark.corpus.catalogue.fr import frbmedqa
 
     six = ["Protéines", "Cellules", "Auto-immunité", "Vitamine D", "Glycosylation", "Sang"]
     # The digits that follow the number of an entity are the ones of the text, which keeps them

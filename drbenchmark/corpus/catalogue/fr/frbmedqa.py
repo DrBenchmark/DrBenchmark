@@ -29,8 +29,8 @@ import json
 import os
 import re
 
-from ..base import Corpus
-from ..sources import HubFiles
+from ...base import Corpus
+from ...sources import HubFiles
 
 # The file of each split, in the order that the examples are kept in: the validation set is the one that the corpus calls `val`
 FILES = {split: os.path.join("FrBMedQA", "Setting_a", f"{name}.json") for split, name in (("train", "train"), ("validation", "val"), ("test", "test"))}

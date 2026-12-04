@@ -16,9 +16,9 @@ and `data/fr/test.fr.casimedicos.rag.jsonl`: one question per line, as a JSON ob
 
 import os
 
-from .. import formats
-from ..base import Corpus
-from ..sources import HubFiles
+from ... import formats
+from ...base import Corpus
+from ...sources import HubFiles
 
 # The file of each split: the validation set is the one that the corpus calls `dev`
 FILES = {split: os.path.join("data", "fr", f"{name}.fr.casimedicos.rag.jsonl") for split, name in (("train", "train"), ("validation", "dev"), ("test", "test"))}

@@ -21,9 +21,9 @@ Its directory has `data/train-00000-of-00001.parquet`.
 import os
 import tempfile
 
-from .. import splits
-from ..base import Corpus
-from ..sources import HubFiles
+from ... import splits
+from ...base import Corpus
+from ...sources import HubFiles
 
 FILE = os.path.join("data", "train-00000-of-00001.parquet")
 SPLITS = ("train", "validation", "test")

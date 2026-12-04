@@ -8,8 +8,8 @@ The corpus is in the organisation of the benchmark on the HuggingFace Hub, `DrBe
 with the splits that the runs read.
 """
 
-from ..base import Corpus
-from ..sources import Hub
+from ...base import Corpus
+from ...sources import Hub
 
 
 class CLISTER(Corpus):

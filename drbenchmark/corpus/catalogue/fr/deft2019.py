@@ -30,7 +30,7 @@ import random
 from pathlib import Path
 from typing import Dict, List
 
-from ..base import Corpus
+from ...base import Corpus
 
 _CITATION = """\
 @inproceedings{grabar-etal-2018-cas,

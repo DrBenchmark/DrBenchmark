@@ -17,9 +17,9 @@ per line, as a JSON object.
 
 import os
 
-from .. import formats
-from ..base import Corpus
-from ..sources import HubFiles
+from ... import formats
+from ...base import Corpus
+from ...sources import HubFiles
 
 SUBSETS = ("mcqu", "mcqm")
 SPLITS = ("train", "validation", "test")

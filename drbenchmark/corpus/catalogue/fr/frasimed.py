@@ -25,9 +25,9 @@ annotation file for each document.
 
 import os
 
-from .. import brat, splits
-from ..base import Corpus
-from ..sources import Zenodo
+from ... import brat, splits
+from ...base import Corpus
+from ...sources import Zenodo
 
 # The directory of the documents of each subset, in the archive
 DOCUMENTS = {"distemist": "DISTEMIST-FRASIMED"}

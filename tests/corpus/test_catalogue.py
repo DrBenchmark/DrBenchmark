@@ -1,4 +1,4 @@
-"""Tests of the catalogue of the corpora: the class of each corpus, in the module that has its name.
+"""Tests of the catalogue of the corpora: the class of each corpus, in the module that has its name, in the directory of its language.
 
 Nothing is downloaded: a class is read, and the address of a file is a text.
 """
@@ -10,23 +10,30 @@ import types
 
 import pytest
 
-from helpers import PACKAGE, REPO, environ_of
+from helpers import PACKAGE, REPO, copy_package, environ_of, python_m
 
 from drbenchmark.corpus import base, catalogue, registry, sources
 
-# The modules of the catalogue: the files of its directory, but the one of the package
-MODULES = sorted(path.stem for path in (PACKAGE / "corpus" / "catalogue").glob("*.py") if path.stem != "__init__")
+CATALOGUE = PACKAGE / "corpus" / "catalogue"
+# The modules of the catalogue, each with the directory of its language: (language, name)
+MODULES = sorted((path.parent.name, path.stem) for path in CATALOGUE.glob("*/*.py") if path.stem != "__init__")
 
 
 def test_catalogue_has_the_class_of_each_corpus_in_its_module():
-    """A corpus is added by its module: the corpora are the ones of the modules, in the order of their names."""
-    assert list(registry.CORPORA) == MODULES and len(MODULES) == 19
-    for name, corpus in registry.CORPORA.items():
+    """A corpus is added by its module, in the directory of its language: the corpora are the ones of the modules, in the order of their names."""
+    assert list(registry.CORPORA) == sorted(name for _, name in MODULES) and len(MODULES) == 19
+    # The corpora of today are the ones of the benchmark, which is in French: the catalogue has their directory, and nothing next to it
+    assert {language for language, _ in MODULES} == {"fr"} and sorted(path.name for path in CATALOGUE.iterdir() if path.is_dir() and path.name != "__pycache__") == ["fr"]
+    assert sorted(path.name for path in CATALOGUE.glob("*.py")) == ["__init__.py"] and (CATALOGUE / "fr" / "__init__.py").is_file()
+    for language, name in MODULES:
+        corpus = registry.CORPORA[name]
         described = type(corpus)
-        assert described is catalogue.class_of(name) and described.__module__ == f"drbenchmark.corpus.catalogue.{name}", name
+        assert described is catalogue.class_of(language, name) and described.__module__ == f"drbenchmark.corpus.catalogue.{language}.{name}", name
         assert issubclass(described, registry.Corpus) and described is not registry.Corpus
         # The name of the corpus is the one of its class, and the one of its module whatever its case
         assert corpus.name == described.__name__ and corpus.key == corpus.name.lower() == name
+        # Its language is the one of its directory: its class does not say it
+        assert corpus.language == language and "language" not in vars(described), name
         # Its module describes it, from its first line: the name of the corpus as its authors write it, then what it is
         written, _, what_it_is = sys.modules[described.__module__].__doc__.splitlines()[0].partition(": ")
         assert written.replace("-", "").lower() == name and what_it_is.endswith(".") and len(what_it_is) > 20, name
@@ -41,16 +48,16 @@ def test_catalogue_is_read_without_any_library():
         "for library in dependencies.LIBRARIES:\n"
         "    sys.modules[library] = None\n"
         "from drbenchmark.corpus import registry\n"
-        "print(len(registry.CORPORA), sum(name.startswith('drbenchmark.corpus.catalogue.') for name in sys.modules))\n"
+        "print(len(registry.CORPORA), sum(name.startswith('drbenchmark.corpus.catalogue.') and name.count('.') == 4 for name in sys.modules))\n"
     )
     done = subprocess.run([sys.executable, "-c", program], cwd=REPO, env=environ_of(REPO), capture_output=True, text=True, timeout=300)
     assert (done.returncode, done.stdout, done.stderr) == (0, f"{len(MODULES)} {len(MODULES)}\n", "")
 
 
-def module_with(name, **values):
-    """A module of the catalogue that has values: the classes that are given are defined in it."""
-    module = types.ModuleType(f"drbenchmark.corpus.catalogue.{name}")
-    module.__file__ = f"catalogue/{name}.py"
+def module_with(language, name, **values):
+    """A module of the catalogue, in the directory of a language, that has values: the classes that are given are defined in it."""
+    module = types.ModuleType(f"drbenchmark.corpus.catalogue.{language}.{name}")
+    module.__file__ = f"catalogue/{language}/{name}.py"
     for key, value in values.items():
         if isinstance(value, type) and value.__module__ == __name__:
             value.__module__ = module.__name__
@@ -74,27 +81,155 @@ def test_class_of_a_module_is_the_one_that_has_its_name(monkeypatch):
     class Borrowed(registry.Corpus):
         """A corpus that has the name of a module, and is the one of another module, which this one imports it from."""
 
-    Borrowed.__module__ = "drbenchmark.corpus.catalogue.elsewhere"
+    class Again(registry.Corpus):
+        """A corpus that has the name of a corpus of another language."""
+
+        name = "Mine"
+
+    Borrowed.__module__ = "drbenchmark.corpus.catalogue.fr.elsewhere"
     modules = {
-        "mine": module_with("mine", Mine=Mine, CORPUS=Mine, Shared=Shared, Imported=registry.Corpus, text="mine"),
-        "my-corpus": module_with("my-corpus", Renamed=Renamed),
-        "empty": module_with("empty", Other=Other, Imported=Mine),
-        "borrowed": module_with("borrowed", Borrowed=Borrowed),
+        "fr.mine": module_with("fr", "mine", Mine=Mine, CORPUS=Mine, Shared=Shared, Imported=registry.Corpus, text="mine"),
+        "es.my-corpus": module_with("es", "my-corpus", Renamed=Renamed),
+        "fr.empty": module_with("fr", "empty", Other=Other, Imported=Mine),
+        "fr.borrowed": module_with("fr", "borrowed", Borrowed=Borrowed),
+        "es.mine": module_with("es", "mine", Again=Again),
     }
-    monkeypatch.setattr(catalogue.importlib, "import_module", lambda name: modules[name.rpartition(".")[2]])
-    assert catalogue.class_of("mine") is Mine
-    # The name that a class gives is the one of the corpus
-    assert catalogue.class_of("my-corpus") is Renamed and (Renamed().name, Renamed().key) == ("My-Corpus", "my-corpus")
+    monkeypatch.setattr(catalogue.importlib, "import_module", lambda name: modules[name.removeprefix("drbenchmark.corpus.catalogue.")])
+    assert catalogue.class_of("fr", "mine") is Mine
+    # The name that a class gives is the one of the corpus, and the directory of its module says its language
+    assert catalogue.class_of("es", "my-corpus") is Renamed and (Renamed().name, Renamed().key, Renamed().language, Mine().language) == ("My-Corpus", "my-corpus", "es", "fr")
     for name in ("empty", "borrowed"):
         with pytest.raises(ImportError) as error:
-            catalogue.class_of(name)
-        assert str(error.value) == f"catalogue/{name}.py defines the class of one corpus, a `Corpus` whose name is {name} whatever its case: it has 0 of them"
+            catalogue.class_of("fr", name)
+        assert str(error.value) == f"catalogue/fr/{name}.py defines the class of one corpus, a `Corpus` whose name is {name} whatever its case: it has 0 of them"
 
-    # The corpora are the ones of the modules, in the order of their names: a module whose name begins with an underscore is not one of a corpus
-    listed = [types.SimpleNamespace(name=name) for name in ("my-corpus", "_shared", "mine")]
-    monkeypatch.setattr(catalogue.pkgutil, "iter_modules", lambda path: listed)
-    corpora = catalogue.corpora()
-    assert list(corpora) == ["mine", "my-corpus"] and [type(corpus) for corpus in corpora.values()] == [Mine, Renamed]
+
+def read_by(repository, more=""):
+    """What a Python that has the package of a repository reads of its catalogue: a line for each corpus, or the last line of what it fails with."""
+    program = "from drbenchmark.corpus import registry\nfor name, corpus in registry.CORPORA.items():\n    print(name, corpus.language, type(corpus).__module__)\n"
+    done = subprocess.run([sys.executable, "-c", program + more], cwd=repository, env=environ_of(repository), capture_output=True, text=True, timeout=300)
+    return done.stdout.splitlines() if done.returncode == 0 else done.stderr.strip().splitlines()[-1]
+
+
+def test_catalogue_reads_the_directory_of_each_language(tmp_path):
+    """The corpora of a language are the modules of its directory: on the files of a copy of the package, as Python lists them."""
+    repository = tmp_path / "repository"
+    repository.mkdir()
+    copy_package(repository)
+
+    def written(name, text=""):
+        path = repository / "drbenchmark" / "corpus" / "catalogue" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    french = [f"{name} fr drbenchmark.corpus.catalogue.fr.{name}" for _, name in MODULES]
+    assert read_by(repository) == french
+
+    # A corpus in Spanish is a module of `es/`, which is a package. Its class is made of one that several corpora share, in a directory
+    # that is not the one of a language
+    written("es/__init__.py", '"""The corpora in Spanish."""\n')
+    written("_shared/__init__.py")
+    written("_shared/bases.py", "from ...base import Corpus\n\n\nclass Annotated(Corpus):\n    licence = 'cc-by-4.0'\n")
+    written("es/historias.py", '"""Historias: clinical histories in Spanish, for this test."""\n\nfrom .._shared.bases import Annotated\n\n\n'
+                               'class Historias(Annotated):\n    subsets = ("default",)\n    others = {"fr": ("french",)}\n')
+    # What is not a corpus: a module whose name begins with an underscore, what is left of a directory that has no module any more, what
+    # a tool hides, and what is not a module
+    written("_notes.py", "raise RuntimeError('This module is not read')\n")
+    written("es/_helpers.py", "raise RuntimeError('This module is not read')\n")
+    written("it/__pycache__/corpus.cpython-311.pyc")
+    written(".hidden/corpus.py", "raise RuntimeError('This module is not read')\n")
+    written("notes/README.md", "Not a module\n")
+    with_spanish = sorted(french + ["historias es drbenchmark.corpus.catalogue.es.historias"])
+    # The corpora are in the order of their names, whatever their languages: Python lists the directory of Spanish before the one of French
+    assert with_spanish.index("historias es drbenchmark.corpus.catalogue.es.historias") not in (0, len(french))
+    more = ("corpus = registry.CORPORA['historias']\n\n\nclass Mine(type(corpus)):\n    pass\n\n\n"
+            "print(corpus.licence, corpus.languages(), registry.language_of('Historias', 'french'), Mine().language, len(registry.CORPORA))\n")
+    # A class that is written somewhere else and made of the one of a corpus of the catalogue is in the language of this corpus
+    assert read_by(repository, more) == [*with_spanish, f"cc-by-4.0 ('es', 'fr') fr es {len(french) + 1}"]
+    shown = python_m("drbenchmark.corpus.cli", "catalogue", "--languages", "es", repository=repository)
+    assert (shown.returncode, shown.stderr) == (0, "")
+    # The command shows it with the corpora in French that have subsets in Spanish
+    assert [" ".join(line.split()) for line in shown.stdout.splitlines()[1:]] == [
+        "E3C fr, eu, en, it, es open - HuggingFace Hub, DrBenchmark/E3C clinical narratives in five languages, annotated with clinical entities and with temporal information.",
+        "Historias es, fr request cc-by-4.0 its files (prepare) clinical histories in Spanish, for this test.",
+        "MANTRAGSC fr, de, en, es, nl open - HuggingFace Hub, DrBenchmark/MANTRAGSC biomedical texts of three sources in five languages, annotated with entities.",
+    ]
+
+    # What would leave corpora out without a word is refused, with what is wrong
+    two = "cas is the name of two corpora of the catalogue, in es and in fr: a corpus has one module, in the directory of the language of its subsets"
+    for name, text, error in (
+        # A directory of modules that is not a package: Python does not list it
+        ("de/befunde.py", "", "de/ has no __init__.py: the directory of a language is a package, as fr/, and the corpora of its modules would not be read"),
+        # A directory whose name is not the code of a language, whether it is a package or not
+        ("pt_br/__init__.py", "", "pt_br/ is not the directory of a language: a directory of the catalogue has the ISO 639 code of a language as its name, "
+                                  "in lower case, as fr, en or it, or a name that begins with an underscore when it has what several corpora share"),
+        ("shared/bases.py", "", "shared/ is not the directory of a language: a directory of the catalogue has the ISO 639 code of a language as its name, "
+                                "in lower case, as fr, en or it, or a name that begins with an underscore when it has what several corpora share"),
+        # A module that is in no directory
+        ("alone.py", "", "alone.py is in no directory of the catalogue: the module of a corpus is in the directory of the language of the corpus, "
+                         "as fr/alone.py for a corpus in French"),
+        # A corpus has one module: two languages do not have a corpus of the same name
+        ("es/cas.py", "from ...base import Corpus\n\n\nclass CAS(Corpus):\n    pass\n", two),
+    ):
+        wrong = written(name, text)
+        assert read_by(repository) == f"ImportError: {error}", name
+        wrong.unlink()
+    # The directories of these modules are still there, and have no module: they are not the ones of the catalogue
+    assert all((repository / "drbenchmark" / "corpus" / "catalogue" / name).is_dir() for name in ("de", "pt_br", "shared")) and read_by(repository) == with_spanish
+
+
+def test_corpus_of_the_catalogue_is_in_the_language_of_its_directory():
+    """The class of a corpus of the catalogue does not say its language: the directory of its module does."""
+    assert base.directory_of("drbenchmark.corpus.catalogue.fr.fracco") == "fr" and base.directory_of("drbenchmark.corpus.catalogue.es.pharmaconer") == "es"
+    # What several corpora share is in a directory whose name begins with an underscore: the directory of no language
+    for module in ("drbenchmark.corpus.catalogue", "drbenchmark.corpus.catalogue._shared", "drbenchmark.corpus.catalogue.fr", "drbenchmark.corpus.base",
+                   "drbenchmark.corpus.catalogue._shared.bases", "drbenchmark.corpus.catalogue._.bases",
+                   "drbenchmark.corpus.catalogues.fr.fracco", "elsewhere.drbenchmark.corpus.catalogue.fr.fracco", __name__, ""):
+        assert base.directory_of(module) is None, module
+    assert [base.is_language_code(code) for code in ("fr", "nds", "f", "FR", "pt_br", "fr ", "latin", "", None, 12)] == [True, True, *[False] * 8]
+
+    def in_directory(directory, parent=registry.Corpus, **said):
+        return type("Somewhere", (parent,), {"__module__": f"drbenchmark.corpus.catalogue.{directory}.somewhere", **said})
+
+    def elsewhere(*parents, **said):
+        return type("Elsewhere", parents, said)
+
+    assert (in_directory("es")().language, in_directory("fr")().language, in_directory("it", others={"fr": ("french",)})().languages()) == ("es", "fr", ("it", "fr"))
+    # A class that says the language of its directory says nothing more, and one that says another language is refused: itself, or a class that it is made of
+    assert in_directory("es", language="es")().language == "es"
+    for wrong in (in_directory("es", language="fr"), in_directory("es", parent=elsewhere(registry.Corpus, language="fr")),
+                  in_directory("es", parent=in_directory("_shared", language="fr")), in_directory("es", parent=elsewhere(elsewhere(registry.Corpus, language="fr")))):
+        with pytest.raises(ValueError) as error:
+            wrong()
+        assert str(error.value) == "Somewhere: its module is in the directory of the corpora in es, and its class says that it is in fr"
+    # A class of the catalogue that it is made of says the language of its own corpus, with or without `language`: a corpus may be made of the one of another language
+    assert [in_directory("it", parent=in_directory("fr", **said))().language for said in ({}, {"language": "fr"})] == ["it", "it"]
+    # And so does what that one is made of: a class that the corpora in French share, and that says their language
+    french = in_directory("fr", parent=in_directory("_shared", language="fr"))
+    assert (french().language, in_directory("it", parent=french)().language, in_directory("it", parent=french, language="it")().language) == ("fr", "it", "it")
+    # What is between the class of a corpus and the one of another corpus is what the first one is made of
+    with pytest.raises(ValueError, match="^Somewhere: its module is in the directory of the corpora in it, and its class says that it is in fr$"):
+        in_directory("it", parent=elsewhere(elsewhere(registry.Corpus, language="fr"), french))()
+    # The name of a directory is the code of a language, and the language of a corpus is not one of its other languages
+    with pytest.raises(ValueError, match="Somewhere: a language is given by its ISO 639 code, in lower case, as fr, en or it: spanish"):
+        in_directory("spanish")()
+    with pytest.raises(ValueError, match="Somewhere: `others` has the subsets of each other language than es"):
+        in_directory("es", others={"es": ("again",)})()
+
+    # A class that is not in the catalogue says its language, and is in French when no class that it is made of says one: a class of what several corpora share too
+    assert (elsewhere(registry.Corpus, language="de")().language, elsewhere(registry.Corpus)().language) == ("de", "fr")
+    assert (in_directory("_shared", language="de")().language, in_directory("_shared")().language) == ("de", "fr")
+    # It is in the language of the nearest class that says one: itself, a class of the catalogue by its directory, another class by `language`
+    spanish = in_directory("es")
+    assert (elsewhere(spanish)().language, elsewhere(elsewhere(spanish))().language, elsewhere(spanish, language="de")().language) == ("es", "es", "de")
+    assert (elsewhere(elsewhere(spanish, language="de"))().language, elsewhere(elsewhere(registry.Corpus, language="de"), spanish)().language) == ("de", "de")
+    assert elsewhere(in_directory("it", parent=spanish))().language == "it"
+    # And what the class of the catalogue may not say, it may not say for a class that is made of it: the error names the class of the catalogue
+    for wrong in (elsewhere(in_directory("es", language="fr")), elsewhere(spanish, elsewhere(registry.Corpus, language="fr"))):
+        with pytest.raises(ValueError) as error:
+            wrong()
+        assert str(error.value) == "Somewhere: its module is in the directory of the corpora in es, and its class says that it is in fr"
 
 
 def test_corpus_is_what_its_class_says():

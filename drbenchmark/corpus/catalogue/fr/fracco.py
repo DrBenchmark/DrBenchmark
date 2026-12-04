@@ -26,9 +26,9 @@ annotation file for each document.
 
 import os
 
-from .. import brat, splits
-from ..base import Corpus
-from ..sources import Zenodo
+from ... import brat, splits
+from ...base import Corpus
+from ...sources import Zenodo
 
 DOCUMENTS = os.path.join("FRACCO", "ann_txt_files")
 # The entities of the task, in the order of the classes of the words

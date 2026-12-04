@@ -9,8 +9,8 @@ The corpus is in the organisation of the benchmark on the HuggingFace Hub,
 `DrBenchmark/FrenchMedMCQA`, with the splits that the runs read.
 """
 
-from ..base import Corpus
-from ..sources import Hub
+from ...base import Corpus
+from ...sources import Hub
 
 
 class FrenchMedMCQA(Corpus):

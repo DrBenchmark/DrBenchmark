@@ -1314,7 +1314,7 @@ def test_catalogue_describes_a_corpus_whole(corpus_command, repository, hub, web
     assert [line.strip() for line in e3c[6:11]] == ["subsets  fr: French_clinical, French_temporal", "eu: Basque_clinical, Basque_temporal", "en: English_clinical, English_temporal",
                                                     "it: Italian_clinical, Italian_temporal", "es: Spanish_clinical, Spanish_temporal"]
     assert [line.split(None, 1) for line in e3c[1:6]] == [
-        ["module", "drbenchmark.corpus.catalogue.e3c"], ["page", "https://github.com/hltfbk/E3C-Corpus"], ["access", "open"],
+        ["module", "drbenchmark.corpus.catalogue.fr.e3c"], ["page", "https://github.com/hltfbk/E3C-Corpus"], ["access", "open"],
         ["licence", "the one that the HuggingFace Hub gives"], ["source", "HuggingFace Hub, DrBenchmark/E3C"]]
     assert e3c[-1].split(None, 1) == ["saved", f"Italian_clinical ({today}), Italian_temporal ({today})"] and len(e3c) == 12
     # A corpus whose files are asked for, and the files of the subsets of a corpus that has several

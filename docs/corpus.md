@@ -61,7 +61,7 @@ With `offline: True` in `config.yaml`, the default value, nothing is downloaded:
 
 ## The catalogue
 
-What the toolkit knows of a corpus is in one place: its module of [drbenchmark/corpus/catalogue/](../drbenchmark/corpus/catalogue/), which has the name of the corpus in lower case and defines its class. The corpora are the ones of the modules: a corpus is added by its module, and there is no list to add it to.
+What the toolkit knows of a corpus is in one place: its module of [drbenchmark/corpus/catalogue/](../drbenchmark/corpus/catalogue/), which has the name of the corpus in lower case and defines its class. The module is in the directory of the language of the corpus, by its ISO 639 code: [fr/](../drbenchmark/corpus/catalogue/fr/) has the corpora in French, the ones of the benchmark, and `fr/fracco.py` is the module of FRACCO. The corpora are the ones of the modules: a corpus is added by its module, and there is no list to add it to.
 
 ```python
 class FRACCO(Corpus):
@@ -76,7 +76,6 @@ class FRACCO(Corpus):
 |:-----------------------------|:--------------------------------------------------------------------------------------------------------------------------------------------|
 | `source`                     | Where the corpus comes from: see below. Without it, the corpus is prepared from files that have to be acquired first, as DEFT-2019          |
 | `subsets`                    | Its subsets. Without them, a corpus has none, or the ones of its files when it is read where its authors distribute it                      |
-| `language`                   | The language of its subsets, by its ISO 639 code. Without it, the corpus is in French, as the benchmark                                     |
 | `others`                     | The same subsets in the [other languages](#other-languages) that it has, by language: the tasks in these languages follow from it           |
 | `licence`                    | Its licence, for a corpus that is read from files: the Hub gives the one of a corpus that is read there                                     |
 | `access`                     | How it is obtained, when it is not downloaded as it is: `CONDITIONS` for a dataset of the Hub whose conditions are to accept first          |
@@ -91,10 +90,11 @@ class FRACCO(Corpus):
 | `GitHub(repository, commit, files)`  | Files of a repository of GitHub, by their paths, at one of its commits. A file that is stored with Git LFS is not read there      |
 
 - `files` gives the SHA-256 of each file, `{name: SHA-256}`, or the files of each subset of a corpus whose subsets have their own, `{subset: {name: SHA-256}}`.
-- The name of a corpus is the one of its class, and the one of its module whatever its case: `FRACCO` in `fracco.py`. A class may give another one, `name`.
+- The name of a corpus is the one of its class, and the one of its module whatever its case: `FRACCO` in `fr/fracco.py`. A class may give another one, `name`. Two corpora do not have the same name, whatever their languages.
+- **The language of a corpus is the one of its directory**: its class does not say it, and a class that says another one is refused. A corpus that has several languages has one module, in the directory of the language of its subsets: E3C and MantraGSC are in `fr/`, with their French subsets, and name the subsets of their other languages (`others`). A corpus in Spanish is a module of `es/`: the directory of a language has the code of the language as its name and an `__init__.py`, as the one of French. The toolkit says which directory lacks one of the two, rather than leave its corpora out. A class that is written somewhere else and is made of the class of a corpus of the catalogue is in the language of this corpus, unless it says another one (`language`).
 - The docstring of the module describes the corpus: what it is, where it is read, and what its class does of its files. Its first line is the name of the corpus as its authors write it, a colon and what the corpus is, in a sentence: `FRACCO: clinical cases of oncology in French, annotated by hand with the entities of the ICD-O classification.`
 - **The module of a corpus loads no library when it is imported.** Every command reads the catalogue, and starts with any Python to say the library that it lacks: the libraries are imported where they are used, in `convert`.
-- A module whose name begins with an underscore is not the one of a corpus: what several corpora share.
+- A module or a directory whose name begins with an underscore is not the one of a corpus, or of a language: what several corpora share.
 
 ```bash
 python -m drbenchmark.corpus.cli catalogue                          # one line for each corpus
@@ -182,4 +182,4 @@ corpus = load_corpus("QUAERO", "medline")
 corpus["test"][0]
 ```
 
-The modules are in [drbenchmark/corpus/](../drbenchmark/corpus/): `catalogue` (the corpora, one module for each of them), `base` (what a corpus is), `registry` (the corpora that the catalogue has, and the corpus of a dataset), `sources` (where a corpus comes from), `store` (the format, and what reads and saves a corpus), `formats` (the files) and `cli` (the command).
+The modules are in [drbenchmark/corpus/](../drbenchmark/corpus/): `catalogue` (the corpora, one module for each of them, in the directory of its language), `base` (what a corpus is), `registry` (the corpora that the catalogue has, and the corpus of a dataset), `sources` (where a corpus comes from), `store` (the format, and what reads and saves a corpus), `formats` (the files) and `cli` (the command).

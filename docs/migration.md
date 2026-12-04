@@ -17,6 +17,7 @@ Then:
 
 - **`models.txt` is now `models.yaml`**, with a short name for each model: `DrBERT-FS: Dr-BERT/DrBERT-7GB`. A `models.txt` of yours is not read any more: copy its models to `models.yaml`.
 - **A YAML file of a recipe of yours** loses `output_dir`, `run_dir` and `data_dir`: `migrate-layout` removes these lines when they are the ones of the earlier layout.
+- **The corpora** are described in [drbenchmark/corpus/catalogue/](../drbenchmark/corpus/catalogue/), one module for each corpus, in the directory of its language: [corpus.md](./corpus.md#the-catalogue). A corpus that was added to the list of `drbenchmark/corpus/registry.py`, with its module of `drbenchmark/corpus/converters/`, becomes such a module.
 - **The scores** are collected again, in `reports/` instead of `stats/`: `python -m drbenchmark.tools.cli report`.
 - **The copies of the models** are moved as they are. Since February 2025 the earlier script saved what `AutoModel` loads, not the files that the HuggingFace Hub has: `python -m drbenchmark.model.cli download --force` saves the ones of the models of `models.yaml` again, and `download <model> --force` the copy of another model, on a machine that has the network. [model.md](./model.md#copies-that-an-earlier-version-saved) says what such a copy lacks, which results it changed, and how to compute them again: the runs that read it are kept.
 - **A conda environment** that was made before can remove what is not used any more: `pip uninstall evaluate python-liquid`.
@@ -49,7 +50,7 @@ New commands: `python -m drbenchmark.corpus.cli` (`list`, `info`, `verify`, `pre
 | `recipes/common/training.py`                              | `drbenchmark/train/trainer.py`                                                   |
 | `recipes/common/<kind>.py`                                | `drbenchmark/task/<kind>.py`, `drbenchmark/model/encoders/<kind>.py`             |
 | `metrics/seqeval.py`, the library `evaluate`              | `drbenchmark/metrics/`, which calls `seqeval` itself                             |
-| `data_loaders_hf/DEFT2019.py`                             | `drbenchmark/corpus/catalogue/deft2019.py`                                       |
+| `data_loaders_hf/DEFT2019.py`                             | `drbenchmark/corpus/catalogue/fr/deft2019.py`                                    |
 | `tools/<Tool>.py`                                         | `drbenchmark/tools/{scores,runs,analysis}/<tool>.py`                             |
 | `tools/README.md`                                         | [docs/tools.md](./tools.md)                                                      |
 | `TUTORIAL.md`, `recipes/ADDING_A_TASK.md`                 | [docs/tutorial.md](./tutorial.md), [docs/adding_a_task.md](./adding_a_task.md)   |

@@ -1,7 +1,8 @@
 """What a corpus is: the class that the corpora of the catalogue are subclasses of.
 
-A corpus of the catalogue has a module of its own in `catalogue`, with its class: what the class
-says is what the toolkit knows of the corpus. `registry` reads the catalogue.
+A corpus of the catalogue has a module of its own in `catalogue`, in the directory of its
+language, with its class: what the class says is what the toolkit knows of the corpus.
+`registry` reads the catalogue.
 
 This module loads no library.
 """
@@ -18,6 +19,57 @@ FRENCH = "fr"
 # are asked for to its authors
 OPEN, CONDITIONS, REQUEST = "open", "conditions", "request"
 ACCESS = (OPEN, CONDITIONS, REQUEST)
+# The package of the catalogue: the module of a corpus is in the directory of its language there, `catalogue/fr/fracco.py`
+CATALOGUE = f"{__package__}.catalogue"
+
+
+def is_language_code(code):
+    """Whether a text is the code of a language as a manifest writes it, and as the directories of the catalogue are named: ISO 639, in lower case."""
+    return isinstance(code, str) and re.fullmatch("[a-z]{2,3}", code) is not None
+
+
+def directory_of(module):
+    """The language whose directory of the catalogue has a module, by its name: `fr` for `catalogue/fr/fracco.py`.
+
+    None for a module that is not the one of a corpus of the catalogue: one of somewhere else,
+    or of a directory whose name begins with an underscore, which has what several corpora
+    share and is the directory of no language.
+    """
+    if not module.startswith(CATALOGUE + "."):
+        return None
+    language, _, name = module[len(CATALOGUE) + 1:].partition(".")
+    return language if name and not language.startswith("_") else None
+
+
+def language_said_by(described):
+    """The language of the corpus of a class: what the nearest of the classes that it is made of says.
+
+    A class of the catalogue says the language of the directory of its module, and another
+    class says it with `language`: a class that is written somewhere else is in the language
+    of the class of the catalogue that it is made of, unless it says another one. The class of
+    the catalogue itself says no other language than the one of its directory, and neither do
+    the classes that it is made of, up to the class of another corpus of the catalogue: a
+    corpus may be made of the one of another language, which says its own, as what that one
+    is made of. French, as the benchmark, when no class says a language.
+    """
+    of_the_catalogue, directory = None, None
+    for parent in described.__mro__:
+        if parent is Corpus:
+            break
+        of_the_parent, said = directory_of(parent.__module__), vars(parent).get("language")
+        if of_the_catalogue is None:
+            if of_the_parent is None:
+                if said is not None:
+                    return said
+                continue
+            of_the_catalogue, directory = parent, of_the_parent
+        elif of_the_parent is not None:
+            # The class of another corpus of the catalogue: what follows is what that corpus is made of, and says its language
+            break
+        if said is not None and said != directory:
+            raise ValueError(f"{of_the_catalogue.name or of_the_catalogue.__name__}: its module is in the directory of the corpora in {directory}, "
+                             f"and its class says that it is in {said}")
+    return directory or FRENCH
 
 
 class Corpus:
@@ -36,7 +88,8 @@ class Corpus:
     subsets = None
     #: Where it comes from, see `sources`: None for a corpus that is prepared from files, with `python -m drbenchmark.corpus.cli prepare`
     source = None
-    #: The language of its subsets, by its ISO 639 code: French for the corpora of the benchmark
+    #: The language of its subsets, by its ISO 639 code. A corpus of the catalogue is in the language of the directory of its module, and its class
+    #: does not say it. Another class says it, or is in the language of the class that it is made of: see `language_said_by`
     language = FRENCH
     #: The same subsets in the other languages that it has, {language: subsets}: the ones of a language are in the order of `subsets`, with None for a subset that the language does not have
     others = {}
@@ -54,8 +107,8 @@ class Corpus:
         if name is None and described is Corpus:
             raise TypeError("A corpus that has no class of its own is given its name")
         self.name = name or described.name or described.__name__
-        if described is Corpus:
-            self.language = None
+        # A dataset that has no class does not say its language
+        self.language = None if described is Corpus else language_said_by(described)
         if subsets is not None:
             self.subsets = tuple(subsets)
         if source is not None:
@@ -67,7 +120,7 @@ class Corpus:
                 self.subsets = tuple(self.source.files)
         if self.subsets is None:
             self.subsets = (None,)
-        wrong = [code for code in (self.language, *self.others) if code is not None and not re.fullmatch("[a-z]{2,3}", code)]
+        wrong = [code for code in (self.language, *self.others) if code is not None and not is_language_code(code)]
         if wrong:
             raise ValueError(f"{self.name}: a language is given by its ISO 639 code, in lower case, as fr, en or it: {', '.join(wrong)}")
         if self.language in self.others or any(len(subsets) != len(self.subsets) for subsets in self.others.values()):
@@ -84,7 +137,7 @@ class Corpus:
 
     @property
     def key(self):
-        """Its name in lower case: the one of its module in the catalogue, and of its directory."""
+        """Its name in lower case: the one of its module in the catalogue, and of the directory that it is saved in."""
         return self.name.lower()
 
     @property
