@@ -74,8 +74,8 @@ python -m drbenchmark.corpus.cli import --name mycorpus --train train.csv --vali
 
   The files are CSV, TSV or JSON lines files, whose columns are the ones of the dataset, or CoNLL files for the labels of words. `--class-column`, `--labels-column`, `--score-column` and `--words-column` say what the columns have: the classes of a column are the values that it has in the files. `--url` reads the files in an archive of the web. `python -m drbenchmark.corpus.cli import --help` describes these options.
 - **A dataset of the HuggingFace Hub** is downloaded and saved the first time a run reads it, with `offline: False` in `config.yaml` or `--offline false`. With `offline: True`, the default value, nothing is downloaded: `python -m drbenchmark.corpus.cli download DrBenchmark/MyCorpus` saves it first.
-- **A corpus of the benchmark** has a line in the list `CORPORA`, in [drbenchmark/corpus/registry.py](../drbenchmark/corpus/registry.py), with its subsets: `on_the_hub("MyCorpus")`. `python -m drbenchmark.corpus.cli download` then saves it with the other ones.
-- **A corpus that is read where its authors distribute it** has a line `on_the_web("MyCorpus", files, licence)`, with the address and the SHA-256 of each of its files, and a module `mycorpus` in [drbenchmark/corpus/converters/](../drbenchmark/corpus/converters/), whose function `convert(directory, subset)` makes the three splits of these files, with the columns of the kind of the task. `download` saves it as the other ones. The YAML file names it as a corpus of the benchmark: `dataset: "DrBenchmark/MyCorpus"`.
+- **A corpus of the benchmark** has a module of its own in the catalogue, [drbenchmark/corpus/catalogue/](../drbenchmark/corpus/catalogue/): `mycorpus.py`, with its class, a `Corpus` named `MyCorpus`. The corpora are the ones of the modules: there is no list to add it to. The class of a corpus that is in the organisation of the benchmark on the Hub gives its source, `Hub("DrBenchmark/MyCorpus")`, and its subsets, as the one of [CAS](../drbenchmark/corpus/catalogue/cas.py). `python -m drbenchmark.corpus.cli download` then saves it with the other ones.
+- **A corpus that is read where its authors distribute it** has a class that gives its files, each with its SHA-256, `Zenodo(record, files)` for a record of Zenodo and `HubFiles(repository, commit, files)` for a repository of the Hub, and its licence. Its method `convert(directory, subset)` makes the three splits of these files, with the columns of the kind of the task: the class of [FRACCO](../drbenchmark/corpus/catalogue/fracco.py) is one of them. The module loads no library when it is imported: `convert` imports the ones that it needs. `download` saves the corpus as the other ones. The YAML file names it as a corpus of the benchmark: `dataset: "DrBenchmark/MyCorpus"`. [corpus.md](./corpus.md#the-catalogue) describes the catalogue.
 
 `python -m drbenchmark.corpus.cli list` shows the corpora that are saved, and `info mycorpus` what the manifest of one of them says: where it comes from, the size of its splits, its columns and the names of its classes.
 
@@ -108,7 +108,7 @@ The tests run every task of the benchmark with a tiny model, on synthetic datase
 - the README of the recipe names the task, its launcher (`` `run_cls.sh` ``), its YAML file (`` `yaml/cls.yaml` ``) and its subset;
 - the table of [README.md](../recipes/README.md) has a row for the task, with the command of its launcher;
 - every script, launcher and YAML file of the recipe belongs to a task;
-- its corpus is in the list `CORPORA`, with the subset of the task;
+- its corpus is in the catalogue, with the subset of the task;
 
 ## 7. Add it to the tables
 

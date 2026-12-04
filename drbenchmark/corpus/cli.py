@@ -30,7 +30,6 @@ corpora there.
 """
 
 import argparse
-import dataclasses
 import json
 import logging
 import os
@@ -157,7 +156,7 @@ def download(names, force, only_subset=None, revision=None, languages=None):
         if revision is not None:
             if not isinstance(corpus.source, sources.Hub):
                 raise store.CorpusError(f"--revision is the revision of a corpus of the HuggingFace Hub: the files of {corpus.name} are the ones that their SHA-256 say")
-            corpus = dataclasses.replace(corpus, source=sources.Hub(corpus.source.repository, revision))
+            corpus = corpus.with_source(sources.Hub(corpus.source.repository, revision))
         for subset in subsets:
             path = store.directory(corpus.name, subset)
             if store.is_saved(path) and not force:
@@ -242,7 +241,7 @@ def prepare(name, directory):
         raise store.CorpusError(f"{corpus.name} is on the HuggingFace Hub: it is saved with `python -m drbenchmark.corpus.cli download {corpus.name}`")
     for subset in corpus.subsets:
         try:
-            dataset = sources.convert(corpus.converter, directory, subset)
+            dataset = corpus.convert(directory, subset)
         except FileNotFoundError as error:
             raise store.CorpusError(str(error))
         path = store.directory(corpus.name, subset)

@@ -21,7 +21,6 @@ import synthetic
 from helpers import ALL_TASKS, REPO, close, copy_package, python_m, read_json, use_repository
 
 from drbenchmark.corpus import cli, formats, registry, sources, store
-from drbenchmark.corpus.converters import deft2019
 from drbenchmark.task import registry as tasks
 
 SPLITS = ("train", "validation", "test")
@@ -260,6 +259,7 @@ def test_names_of_the_corpora():
     # A dataset of the Hub that is not of the benchmark, and a corpus of one's own
     other = registry.find("Someone/QUAERO")
     assert (other.name, other.source.repository) == ("Someone/QUAERO", "Someone/QUAERO") and not registry.is_of_the_benchmark("Someone/QUAERO")
+    assert (registry.find("/Someone/QUAERO/").name, registry.find("Someone/QUAERO/").source.repository) == ("Someone/QUAERO", "Someone/QUAERO")
     assert registry.find("mycorpus") is None
 
 
@@ -278,7 +278,7 @@ def test_every_subset_of_the_registry_is_the_one_of_a_task():
 
 def test_subsets_in_other_languages_are_the_ones_of_the_tasks_in_these_languages():
     """The list of the corpora and the table of the tasks say the same of the other languages: what `download --languages` saves is what `<task>@<language>` reads."""
-    in_the_registry = {(name, language, subset) for name, corpus in registry.CORPORA.items() for language, subsets in corpus.others for subset in subsets}
+    in_the_registry = {(name, language, subset) for name, corpus in registry.CORPORA.items() for language, subsets in corpus.others.items() for subset in subsets}
     of_the_tasks = {(task.split("-")[0], language, subset) for task, languages in tasks.OTHER_LANGUAGES.items() for language, subset in languages.items()}
     assert in_the_registry == of_the_tasks and len(in_the_registry) == 17
     # A subset is in one language, and the French ones are the subsets of the benchmark
@@ -845,7 +845,7 @@ def test_download_saves_every_corpus_that_is_downloaded(corpus_command, reposito
     saved = {(corpus, subset): manifest for corpus, subset, manifest in store.saved_corpora()}
     assert set(saved) == {(corpus.lower(), subset or "default") for corpus, subset in ON_THE_HUB + ON_THE_WEB}
     assert saved["quaero", "medline"]["source"] == {"type": "hub", "repository": "DrBenchmark/QUAERO", "revision": REVISION}
-    files = {f"mcqm/{split}.json": registry.MEDIQAL_FILES["mcqm"][f"mcqm/{split}.json"] for split in ("train", "validation", "test")}
+    files = {f"mcqm/{split}.json": registry.CORPORA["mediqal"].source.files["mcqm"][f"mcqm/{split}.json"] for split in ("train", "validation", "test")}
     assert saved["mediqal", "mcqm"]["source"] == {"type": "web", "converter": "mediqal", "files": {name: {"url": url, "sha256": digest} for name, (url, digest) in files.items()}}
     assert saved["mediqal", "mcqm"]["licence"] == "cc-by-4.0"
     # DEFT-2019 is not downloaded
@@ -1076,7 +1076,7 @@ def test_deft2019_is_converted_as_its_loading_script_did(tmp_path):
 
     The digest is the one of what this script, which `datasets` no longer runs, read of the same files.
     """
-    dataset = deft2019.convert(str(brat_corpus(tmp_path / "deft")))
+    dataset = registry.CORPORA["deft2019"].convert(str(brat_corpus(tmp_path / "deft")))
     assert {split: len(dataset[split]) for split in dataset} == {"train": 17, "validation": 8, "test": 7}
     assert dataset["train"].features["ner_tags"].feature.names == ["O", "B-age", "I-age", "B-genre", "I-genre", "B-issue", "I-issue", "B-origine", "I-origine"]
     assert dataset["train"][0] == {
@@ -1108,12 +1108,24 @@ def test_prepare_saves_a_corpus_from_the_files_of_its_distribution(corpus_comman
     assert refused(corpus_command, "prepare", "Someone/Data", "--from", tmp_path).startswith("Someone/Data is not a corpus of the benchmark.")
 
 
+class WebCorpus(registry.Corpus):
+    """A corpus of the catalogue that is read where its authors distribute it: its files are the ones of DEFT-2019, and it reads them in the same way."""
+
+    licence = "cc-by-4.0"
+    # The subsets that it was asked for
+    asked = []
+
+    def convert(self, directory, subset=None):
+        self.asked.append(subset)
+        return registry.CORPORA["deft2019"].convert(directory, subset)
+
+
 @pytest.fixture
 def web_corpus(tmp_path, monkeypatch):
     """A corpus of the benchmark that is read where its authors distribute it: the address of its archive, and its SHA-256."""
     url, digest = distribution_archive(tmp_path / "web")
-    source = sources.Web({None: {"distribution.zip": (url, digest)}}, "deft2019", "cc-by-4.0")
-    monkeypatch.setitem(registry.CORPORA, "webcorpus", registry.Corpus("WebCorpus", (None,), source, converter="deft2019"))
+    monkeypatch.setattr(WebCorpus, "asked", [])
+    monkeypatch.setitem(registry.CORPORA, "webcorpus", WebCorpus(source=sources.Web({None: {"distribution.zip": (url, digest)}})))
     return url, digest
 
 
@@ -1127,7 +1139,7 @@ def test_corpus_that_is_distributed_on_the_web_is_downloaded(corpus_command, rep
 
     corpus_command("download", "webcorpus")
     manifest = read_json(path / "corpus.json")
-    assert manifest["source"] == {"type": "web", "converter": "deft2019", "files": {"distribution.zip": {"url": url, "sha256": digest}}}
+    assert manifest["source"] == {"type": "web", "converter": "webcorpus", "files": {"distribution.zip": {"url": url, "sha256": digest}}}
     assert (manifest["corpus"], manifest["subset"], manifest["licence"], manifest["splits"]) == ("WebCorpus", None, "cc-by-4.0", {"train": 17, "validation": 8, "test": 7})
     assert next(line for line in corpus_command("list").splitlines() if line.startswith("WebCorpus")).split()[2:6] == ["fr", "the", "web", manifest["saved"]]
     # A run reads it there, without the network
@@ -1146,28 +1158,18 @@ def test_corpus_that_is_distributed_on_the_web_is_downloaded(corpus_command, rep
 
 
 def test_prepare_saves_a_corpus_of_the_web_from_files_of_the_disk(corpus_command, repository, web_corpus, tmp_path, monkeypatch):
-    """Without the network, the files of the distribution are carried to the machine: the same converter reads them."""
+    """Without the network, the files of the distribution are carried to the machine: the corpus reads them in the same way."""
     distribution = brat_corpus(tmp_path / "files")
     path = repository / "corpora" / "webcorpus"
     assert corpus_command("prepare", "WebCorpus", "--from", distribution) == f"WebCorpus is saved in {path / 'default'}: 17 train, 8 validation, 7 test\n"
     manifest = read_json(path / "default" / "corpus.json")
-    assert manifest["source"] == {"type": "files", "converter": "deft2019", "directory": str(distribution)} and manifest["licence"] == "cc-by-4.0"
+    assert manifest["source"] == {"type": "files", "converter": "webcorpus", "directory": str(distribution)} and manifest["licence"] == "cc-by-4.0"
 
-    # Each subset of a corpus that has several is saved
-    source = sources.Web({"one": {}, "two": {}}, "deft2019", "cc-by-4.0")
-    monkeypatch.setitem(registry.CORPORA, "webcorpus", registry.Corpus("WebCorpus", ("one", "two"), source, converter="deft2019"))
+    # Each subset of a corpus that has several is saved: its subsets are the ones of its files
+    monkeypatch.setitem(registry.CORPORA, "webcorpus", WebCorpus(source=sources.Web({"one": {}, "two": {}})))
     assert corpus_command("prepare", "WebCorpus", "--from", distribution).splitlines() == [
         f"WebCorpus ({subset}) is saved in {path / subset}: 17 train, 8 validation, 7 test" for subset in ("one", "two")]
-    assert read_json(path / "two" / "corpus.json")["subset"] == "two"
-
-
-def test_corpus_of_the_web_is_added_with_its_files(monkeypatch):
-    """A line of the registry: the files of each subset, and the converter that has the name of the corpus."""
-    address = registry.file_of_the_hub("Someone/Data", "0123abc", "fr/train.json")
-    assert address == "https://huggingface.co/datasets/Someone/Data/resolve/0123abc/fr/train.json"
-    corpus = registry.on_the_web("MyData", {"fr": {"fr/train.json": (address, "0" * 64)}, "en": {}}, "cc-by-4.0")
-    assert (corpus.name, corpus.subsets, corpus.converter) == ("MyData", ("fr", "en"), "mydata")
-    assert (corpus.source.kind, corpus.source.converter, corpus.source.licence, corpus.source.files["fr"]) == ("web", "mydata", "cc-by-4.0", {"fr/train.json": (address, "0" * 64)})
+    assert read_json(path / "two" / "corpus.json")["subset"] == "two" and WebCorpus.asked == [None, "one", "two"]
 
 
 def conll_files(directory):

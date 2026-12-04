@@ -49,7 +49,7 @@ New commands: `python -m drbenchmark.corpus.cli` (`list`, `info`, `verify`, `pre
 | `recipes/common/training.py`                              | `drbenchmark/train/trainer.py`                                                   |
 | `recipes/common/<kind>.py`                                | `drbenchmark/task/<kind>.py`, `drbenchmark/model/encoders/<kind>.py`             |
 | `metrics/seqeval.py`, the library `evaluate`              | `drbenchmark/metrics/`, which calls `seqeval` itself                             |
-| `data_loaders_hf/DEFT2019.py`                             | `drbenchmark/corpus/converters/deft2019.py`                                      |
+| `data_loaders_hf/DEFT2019.py`                             | `drbenchmark/corpus/catalogue/deft2019.py`                                       |
 | `tools/<Tool>.py`                                         | `drbenchmark/tools/{scores,runs,analysis}/<tool>.py`                             |
 | `tools/README.md`                                         | [docs/tools.md](./tools.md)                                                      |
 | `TUTORIAL.md`, `recipes/ADDING_A_TASK.md`                 | [docs/tutorial.md](./tutorial.md), [docs/adding_a_task.md](./adding_a_task.md)   |

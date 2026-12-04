@@ -3,7 +3,6 @@
 The files are small ones, written as the ones of each corpus are: nothing is downloaded.
 """
 
-import importlib
 import json
 import re
 
@@ -31,9 +30,25 @@ def task_of(name):
     return load_module("drbenchmark_script_of_" + name.replace("-", "_"), task.scripts_dir / task.script).TASK
 
 
+def address_of(source, name):
+    """The address that a file of a source has: the one of a version that does not change, a record of Zenodo or a commit of a repository."""
+    if isinstance(source, sources.Zenodo):
+        assert isinstance(source.record, int)
+        return f"https://zenodo.org/records/{source.record}/files/{name}?download=1"
+    if isinstance(source, sources.HubFiles):
+        assert re.fullmatch(r"[\w.-]+/[\w.-]+", source.repository) and re.fullmatch(r"[0-9a-f]{40}", source.revision)
+        return f"https://huggingface.co/datasets/{source.repository}/resolve/{source.revision}/{name}"
+    pytest.fail(f"The files of {type(source).__name__} are not the ones of a version that does not change")
+
+
+def convert(corpus, directory, subset=None):
+    """What a corpus of the catalogue makes of the files of a directory: its splits."""
+    return registry.CORPORA[corpus].convert(directory, subset)
+
+
 @pytest.mark.parametrize("corpus", ON_THE_WEB, ids=lambda corpus: corpus.name)
 def test_corpus_of_the_web_has_its_files_and_its_converter(corpus):
-    """Each subset has its files, at an address that always gives the same file, with its SHA-256; a module of the package reads them."""
+    """Each subset has its files, at an address that always gives the same file, with its SHA-256; the class of the corpus reads them."""
     assert corpus.converter == corpus.name.lower() == corpus.source.converter and corpus.source.licence
     assert tuple(corpus.source.files) == corpus.subsets
     for subset, files in corpus.source.files.items():
@@ -41,10 +56,9 @@ def test_corpus_of_the_web_has_its_files_and_its_converter(corpus):
         for name, (url, digest) in files.items():
             assert re.fullmatch(r"[0-9a-f]{64}", digest), name
             # A commit of a repository of the HuggingFace Hub, or a record of Zenodo: neither a branch nor the last version
-            assert re.fullmatch(r"https://huggingface\.co/datasets/[\w.-]+/[\w.-]+/resolve/[0-9a-f]{40}/" + re.escape(name), url) or re.fullmatch(
-                r"https://zenodo\.org/records/\d+/files/" + re.escape(name) + r"\?download=1", url), url
-    converter = importlib.import_module(f"drbenchmark.corpus.converters.{corpus.converter}")
-    assert callable(converter.convert)
+            assert url == address_of(corpus.source, name), url
+    # Its class is the one of its module of the catalogue, and makes the corpus of these files
+    assert type(corpus).__module__ == f"drbenchmark.corpus.catalogue.{corpus.converter}" and type(corpus).convert is not registry.Corpus.convert
     # The corpus has a recipe, and its tasks read its subsets
     assert {task.subset for task in ALL_TASKS if task.recipe == corpus.converter} == set(corpus.subsets)
 
@@ -80,10 +94,9 @@ def mediqal_files(directory):
 
 
 def test_mediqal_is_read_from_the_files_of_its_repository(tmp_path):
-    from drbenchmark.corpus.converters import mediqal
 
     directory = mediqal_files(tmp_path / "mediqal")
-    several = mediqal.convert(str(directory), "mcqm")
+    several = convert("mediqal", str(directory), "mcqm")
     assert {split: len(several[split]) for split in several} == {"train": 2, "validation": 1, "test": 1}
     assert several["train"].features["correct_answers"].feature.names == ["a", "b", "c", "d", "e"]
     assert several["train"][0] == {
@@ -93,7 +106,7 @@ def test_mediqal_is_read_from_the_files_of_its_repository(tmp_path):
     assert (several["train"][1]["correct_answers"], several["train"][1]["clinical_case"]) == ([1, 3], "")
     assert_same_columns(several, "mediqal", "mcqm")
 
-    one = mediqal.convert(str(directory), "mcqu")
+    one = convert("mediqal", str(directory), "mcqu")
     assert [row["correct_answers"] for split in SPLITS for row in one[split]] == [[2], [0], [4], [1]]
     # An answer that the file does not have is an empty text
     assert one["validation"][0]["answer_e"] == ""
@@ -101,19 +114,18 @@ def test_mediqal_is_read_from_the_files_of_its_repository(tmp_path):
 
     (directory / "mcqu" / "test.json").unlink()
     with pytest.raises(FileNotFoundError) as error:
-        mediqal.convert(str(directory), "mcqu")
+        convert("mediqal", str(directory), "mcqu")
     assert str(error.value) == f"{directory}/mcqu/test.json does not exist: the directory of MediQAl has mcqu/train.json, mcqu/validation.json, mcqu/test.json"
     with pytest.raises(ValueError, match="MediQAl has no subset oeq: its subsets are mcqu, mcqm"):
-        mediqal.convert(str(directory), "oeq")
+        convert("mediqal", str(directory), "oeq")
 
 
 def test_tasks_of_mediqal_read_what_its_converter_gives(tmp_path):
     """The classes of the two tasks are the sets of right answers that their questions have: one answer, or several."""
-    from drbenchmark.corpus.converters import mediqal
 
     directory = mediqal_files(tmp_path / "mediqal")
     for name, subset, classes in (("mediqal-mcqa_mcqu", "mcqu", 5), ("mediqal-mcqa_mcqm", "mcqm", 26)):
-        task, dataset = task_of(name), mediqal.convert(str(directory), subset)
+        task, dataset = task_of(name), convert("mediqal", str(directory), subset)
         assert len(task.labels) == classes
         features = dataset["train"].features
         references = [task.reference(row, task.labels, features) for split in SPLITS for row in dataset[split]]
@@ -141,10 +153,9 @@ def medexpqa_files(directory):
 
 
 def test_medexpqa_is_read_from_the_files_of_its_repository(tmp_path):
-    from drbenchmark.corpus.converters import medexpqa
 
     directory = medexpqa_files(tmp_path / "medexpqa")
-    dataset = medexpqa.convert(str(directory))
+    dataset = convert("medexpqa", str(directory))
     assert {split: len(dataset[split]) for split in dataset} == {"train": 2, "validation": 1, "test": 1}
     # The answers 1 to 5 are the answers a to e, and a question that has four answers has an empty fifth one
     assert dataset["train"][0] == {
@@ -161,7 +172,7 @@ def test_medexpqa_is_read_from_the_files_of_its_repository(tmp_path):
 
     (directory / "data" / "fr" / "dev.fr.casimedicos.rag.jsonl").unlink()
     with pytest.raises(FileNotFoundError) as error:
-        medexpqa.convert(str(directory))
+        convert("medexpqa", str(directory))
     assert str(error.value) == (f"{directory}/data/fr/dev.fr.casimedicos.rag.jsonl does not exist: the directory of MedExpQA has data/fr/train.fr.casimedicos.rag.jsonl, "
                                 "data/fr/dev.fr.casimedicos.rag.jsonl, data/fr/test.fr.casimedicos.rag.jsonl")
 
@@ -218,11 +229,11 @@ def parhaf_file(directory, patients):
 def test_parhaf_is_split_by_patient_in_each_specialty(tmp_path):
     import collections
 
-    from drbenchmark.corpus.converters import parhaf
+    from drbenchmark.corpus.catalogue import parhaf
 
     patients = [("PNEUMOLOGIE", number, ["CRH"]) for number in range(10)] + [("UROLOGIE", number, ["CRC", "CRO", "CRH"]) for number in range(10)]
     directory = parhaf_file(tmp_path / "parhaf", patients)
-    dataset = parhaf.convert(str(directory))
+    dataset = convert("parhaf", str(directory))
     # Seven patients out of ten of each specialty are the training set, one the validation set and two the test set: a patient has one or three reports
     assert {split: len(dataset[split]) for split in dataset} == {"train": 7 + 21, "validation": 1 + 3, "test": 2 + 6}
     assert dataset["train"].features["specialty"].names == list(parhaf.SPECIALTIES) and len(parhaf.SPECIALTIES) == 20
@@ -240,18 +251,18 @@ def test_parhaf_is_split_by_patient_in_each_specialty(tmp_path):
                       "text": "Monsieur 3, rapport CRO.", "specialty": 19}
     assert_same_columns(dataset, "parhaf", None)
     # The splits do not depend on the order of the patients in the file
-    again = parhaf.convert(str(parhaf_file(tmp_path / "again", list(reversed(patients)))))
+    again = convert("parhaf", str(parhaf_file(tmp_path / "again", list(reversed(patients)))))
     assert {split: sorted(again[split]["id"]) for split in SPLITS} == {split: sorted(dataset[split]["id"]) for split in SPLITS}
 
     with pytest.raises(ValueError, match="PARHAF has a specialty that is not known: 'DERMATOLOGIE'"):
-        parhaf.convert(str(parhaf_file(tmp_path / "other", [("DERMATOLOGIE", 1, ["CRH"])])))
+        convert("parhaf", str(parhaf_file(tmp_path / "other", [("DERMATOLOGIE", 1, ["CRH"])])))
     with pytest.raises(FileNotFoundError) as error:
-        parhaf.convert(str(tmp_path / "missing"))
+        convert("parhaf", str(tmp_path / "missing"))
     assert str(error.value) == f"{tmp_path}/missing/data/train-00000-of-00001.parquet does not exist: the directory of PARHAF has data/train-00000-of-00001.parquet"
 
 
 def test_text_of_a_report_without_its_title():
-    from drbenchmark.corpus.converters import parhaf
+    from drbenchmark.corpus.catalogue import parhaf
 
     assert parhaf.without_header("Compte rendu\n\nMonsieur X.\n", "Compte rendu") == "Monsieur X."
     # A text that does not begin with its title, and a report without a title, are kept as they are
@@ -337,10 +348,9 @@ def test_fracco_is_read_from_its_documents(tmp_path):
     import collections
 
     from drbenchmark.corpus import splits
-    from drbenchmark.corpus.converters import fracco
 
     directory = fracco_files(tmp_path / "fracco")
-    dataset = fracco.convert(str(directory))
+    dataset = convert("fracco", str(directory))
     # Three sentences for a document, and seven documents out of ten in the training set
     assert {split: len(dataset[split]) for split in dataset} == {"train": 21, "validation": 3, "test": 6}
     assert dataset["train"].features["ner_tags"].feature.names == ["O", "B-morphologie", "I-morphologie", "B-topographie", "I-topographie", "B-differenciation", "I-differenciation"]
@@ -360,7 +370,7 @@ def test_fracco_is_read_from_its_documents(tmp_path):
     assert sorted(int(row["id"]) for split in SPLITS for row in dataset[split]) == list(range(30))
 
     with pytest.raises(FileNotFoundError) as error:
-        fracco.convert(str(tmp_path / "missing"))
+        convert("fracco", str(tmp_path / "missing"))
     assert str(error.value) == f"{tmp_path}/missing/FRACCO/ann_txt_files does not exist: the directory of FRACCO has FRACCO/ann_txt_files/, as its archive FRACCO.zip unpacks"
 
 
@@ -369,16 +379,14 @@ def test_fracco_is_read_from_its_archive(tmp_path):
     import hashlib
     import shutil
 
-    from drbenchmark.corpus.converters import fracco
-
     directory = fracco_files(tmp_path / "packed")
     archive = shutil.make_archive(str(tmp_path / "FRACCO"), "zip", directory)
     digest = hashlib.sha256(open(archive, "rb").read()).hexdigest()
     source = sources.Web({None: {"FRACCO.zip": ("file://" + archive, digest)}}, "fracco", "cc-by-4.0")
     dataset = source.fetch(None)
-    assert {split: list(dataset[split]) for split in SPLITS} == {split: list(fracco.convert(str(directory))[split]) for split in SPLITS}
+    assert {split: list(dataset[split]) for split in SPLITS} == {split: list(convert("fracco", str(directory))[split]) for split in SPLITS}
     # The address of the archive of the benchmark is the one of a record of Zenodo, which does not change
-    (name, (url, _)), = registry.FRACCO_FILES[None].items()
+    (name, (url, _)), = registry.CORPORA["fracco"].source.files[None].items()
     assert (name, url) == ("FRACCO.zip", "https://zenodo.org/records/17284817/files/FRACCO.zip?download=1")
 
 
@@ -400,10 +408,9 @@ def frasimed_files(directory, documents=10):
 
 
 def test_frasimed_is_read_from_the_documents_of_one_subset(tmp_path):
-    from drbenchmark.corpus.converters import frasimed
 
     directory = frasimed_files(tmp_path / "frasimed")
-    dataset = frasimed.convert(str(directory), "distemist")
+    dataset = convert("frasimed", str(directory), "distemist")
     # Two sentences for a document, and seven documents out of ten in the training set: the documents of the other subset are not read
     assert {split: len(dataset[split]) for split in dataset} == {"train": 14, "validation": 2, "test": 4}
     assert dataset["train"].features["ner_tags"].feature.names == ["O", "B-disease", "I-disease"]
@@ -417,13 +424,13 @@ def test_frasimed_is_read_from_the_documents_of_one_subset(tmp_path):
     ]
 
     with pytest.raises(ValueError, match="FRASIMED has no subset cantemist: the subset that the benchmark reads is distemist"):
-        frasimed.convert(str(directory), "cantemist")
+        convert("frasimed", str(directory), "cantemist")
     with pytest.raises(FileNotFoundError) as error:
-        frasimed.convert(str(tmp_path / "missing"), "distemist")
+        convert("frasimed", str(tmp_path / "missing"), "distemist")
     assert str(error.value) == f"{tmp_path}/missing/DISTEMIST-FRASIMED does not exist: the directory of FRASIMED has DISTEMIST-FRASIMED/, as its archive FRASIMED.zip unpacks"
     # Its only subset is the one that is meant without a name
     assert registry.subset_of("DrBenchmark/FRASIMED") == "distemist" and registry.CORPORA["frasimed"].subsets == ("distemist",)
-    (name, (url, _)), = registry.FRASIMED_FILES["distemist"].items()
+    (name, (url, _)), = registry.CORPORA["frasimed"].source.files["distemist"].items()
     assert (name, url) == ("FRASIMED.zip", "https://zenodo.org/records/8355629/files/FRASIMED.zip?download=1")
 
 
@@ -450,10 +457,8 @@ def frbmedqa_files(directory, splits=None):
 
 
 def test_frbmedqa_has_the_names_of_its_entities_and_each_example_once(tmp_path):
-    from drbenchmark.corpus.converters import frbmedqa
-
     directory = frbmedqa_files(tmp_path / "frbmedqa")
-    dataset = frbmedqa.convert(str(directory))
+    dataset = convert("frbmedqa", str(directory))
     # An example that is already in its set, in the training set or in the validation set is left out
     assert {split: len(dataset[split]) for split in dataset} == {"train": 3, "validation": 1, "test": 1}
     assert [row["id"] for split in SPLITS for row in dataset[split]] == ["0", "1", "2", "3", "4"]
@@ -468,20 +473,20 @@ def test_frbmedqa_has_the_names_of_its_entities_and_each_example_once(tmp_path):
 
     # What the files are expected to have
     with pytest.raises(ValueError, match="whose answer is not one of its entities: '@entity5'"):
-        frbmedqa.convert(str(frbmedqa_files(tmp_path / "answer", {"train": [frbmedqa_example(0, answer=5)], "val": [], "test": []})))
+        convert("frbmedqa", str(frbmedqa_files(tmp_path / "answer", {"train": [frbmedqa_example(0, answer=5)], "val": [], "test": []})))
     gap = {**frbmedqa_example(0), "entities_list": [{"@entity0": "Peau"}, {"@entity2": "Derme"}]}
     with pytest.raises(ValueError, match="whose entities are not numbered from 0 to at most 38: @entity0, @entity2"):
-        frbmedqa.convert(str(frbmedqa_files(tmp_path / "gap", {"train": [gap], "val": [], "test": []})))
+        convert("frbmedqa", str(frbmedqa_files(tmp_path / "gap", {"train": [gap], "val": [], "test": []})))
     (directory / "FrBMedQA" / "Setting_a" / "val.json").unlink()
     with pytest.raises(FileNotFoundError) as error:
-        frbmedqa.convert(str(directory))
+        convert("frbmedqa", str(directory))
     assert str(error.value) == (f"{directory}/FrBMedQA/Setting_a/val.json does not exist: the directory of FrBMedQA has FrBMedQA/Setting_a/train.json, "
                                 "FrBMedQA/Setting_a/val.json, FrBMedQA/Setting_a/test.json")
 
 
 def test_frbmedqa_reads_the_number_of_an_entity_before_the_digits_of_the_text(tmp_path):
     """`@entity33` is the entity 3 and the digit 3 in an example that has six entities: the files do not always have a space after a number."""
-    from drbenchmark.corpus.converters import frbmedqa
+    from drbenchmark.corpus.catalogue import frbmedqa
 
     six = ["Protéines", "Cellules", "Auto-immunité", "Vitamine D", "Glycosylation", "Sang"]
     # The digits that follow the number of an entity are the ones of the text, which keeps them
@@ -498,15 +503,13 @@ def test_frbmedqa_reads_the_number_of_an_entity_before_the_digits_of_the_text(tm
     # In the corpus: the passage, the question and the candidates of an example whose numbers are followed by digits
     row = {"passage": "Le @entity01 % du @entity1.", "question": "@placeholder, ou @entity22", "entities_list": [{"@entity0": "Calcium"}, {"@entity1": "Sang"}, {"@entity2": "Vitamine D"}],
            "answer": "@entity2"}
-    dataset = frbmedqa.convert(str(frbmedqa_files(tmp_path / "digits", {"train": [row], "val": [frbmedqa_example(1)], "test": [frbmedqa_example(2)]})))
+    dataset = convert("frbmedqa", str(frbmedqa_files(tmp_path / "digits", {"train": [row], "val": [frbmedqa_example(1)], "test": [frbmedqa_example(2)]})))
     assert dataset["train"][0] == {"id": "0", "passage": "Le Calcium1 % du Sang.", "question": "@placeholder, ou Vitamine D2", "candidates": "Calcium | Sang | Vitamine D", "answer": 2}
 
 
 def test_task_of_frbmedqa_gives_the_number_of_the_right_candidate(tmp_path):
     """The model reads the question, the candidates after their numbers and the passage; its classes are the numbers, and its scores the ones of the questions."""
     import types
-
-    from drbenchmark.corpus.converters import frbmedqa
 
     task = task_of("frbmedqa-mcqa")
     example = {"question": "le @placeholder et l'hypoderme", "candidates": "Peau | Épiderme | Derme", "passage": "Un passage."}
@@ -516,7 +519,7 @@ def test_task_of_frbmedqa_gives_the_number_of_the_right_candidate(tmp_path):
     without_mask = types.SimpleNamespace(cls_token="<s>", sep_token="</s>", eos_token="</s>", bos_token="<s>", special_tokens_map={})
     assert task.build_text(example, without_mask) == "<s> le @placeholder et l'hypoderme </s> 0 : Peau </s> 1 : Épiderme </s> 2 : Derme </s> Un passage. </s>"
 
-    dataset = frbmedqa.convert(str(frbmedqa_files(tmp_path / "frbmedqa")))
+    dataset = convert("frbmedqa", str(frbmedqa_files(tmp_path / "frbmedqa")))
     labels, features = task.label_names(dataset), dataset["train"].features
     assert labels == [str(number) for number in range(39)] and task.labels is None
     assert [task.target(row, labels, features) for row in dataset["train"]] == [1, 2, 0]

@@ -26,7 +26,7 @@ The corpus is prepared once from these files, and saved in `corpora/deft2019/def
 python -m drbenchmark.corpus.cli prepare DEFT2019 --from <directory>
 ```
 
-The files are read by [drbenchmark/corpus/converters/deft2019.py](../../drbenchmark/corpus/converters/deft2019.py), which only uses `distribution-corpus.txt` (assignment of each file to the training or test set of DEFT 2019) and the BRAT files of `DEFT-cas-cliniques/`. The documents are split into sentences, and the validation set is randomly taken from the training documents. `python -m drbenchmark.corpus.cli download` does not save DEFT 2019: it is not on the HuggingFace Hub.
+The files are read by [drbenchmark/corpus/catalogue/deft2019.py](../../drbenchmark/corpus/catalogue/deft2019.py), which only uses `distribution-corpus.txt` (assignment of each file to the training or test set of DEFT 2019) and the BRAT files of `DEFT-cas-cliniques/`. The documents are split into sentences, and the validation set is randomly taken from the training documents. `python -m drbenchmark.corpus.cli download` does not save DEFT 2019: it is not on the HuggingFace Hub.
 
 ## Run Training
 

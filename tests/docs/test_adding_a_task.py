@@ -98,13 +98,14 @@ def test_guide_names_what_exists():
     """The files that the guide links to, and what it names in them."""
     guide = GUIDE.read_text(encoding="utf-8")
     links = re.findall(r"\]\((\.[^)]*)\)", guide)
-    assert len(links) > 10 and all((GUIDE.parent / link).exists() for link in links), links
+    assert len(links) > 10 and all((GUIDE.parent / link.partition("#")[0]).exists() for link in links), links
 
     named = {
         "drbenchmark/task/registry.py": ["TASKS = {", "Script("],
         "drbenchmark/train/arguments.py": ["subset2task_detail = {"],
         "drbenchmark/metrics/registry.py": ["def kind_of("],
-        "drbenchmark/corpus/registry.py": ["CORPORA = {", "def on_the_hub("],
+        "drbenchmark/corpus/base.py": ["class Corpus:"],
+        "drbenchmark/corpus/sources.py": ["class Hub:", "class Zenodo(Web):", "class HubFiles(Web):"],
         "tests/synthetic.py": ["def build_all("],
         "drbenchmark/tools/scores/build_excel_table_of_scores.py": ["order = [", "dataset2pretty = {"],
     }
@@ -112,7 +113,9 @@ def test_guide_names_what_exists():
         source = (REPO / path).read_text(encoding="utf-8")
         for name in names:
             assert name in source, (path, name)
-            assert re.sub(r"\W.*", "", name.removeprefix("def ")) in guide, name
+            assert re.sub(r"\W.*", "", name.removeprefix("def ").removeprefix("class ")) in guide, name
+    # The class of a corpus and its sources, as the guide writes them
+    assert all(written in guide for written in ("a `Corpus` named `MyCorpus`", '`Hub("DrBenchmark/MyCorpus")`', "`Zenodo(record, files)`", "`HubFiles(repository, commit, files)`"))
     # The kinds of tasks, and the options of their scripts
     for module in ("token_classification", "sequence_classification", "multi_label_classification", "regression"):
         assert f"`{module}`" in guide and (PACKAGE / "task" / f"{module}.py").is_file()

@@ -30,8 +30,7 @@ import random
 from pathlib import Path
 from typing import Dict, List
 
-import datasets
-import numpy as np
+from ..base import Corpus
 
 _CITATION = """\
 @inproceedings{grabar-etal-2018-cas,
@@ -75,23 +74,44 @@ _LICENSE = "ddd"
 _LABELS_BASE = ['age', 'genre', 'issue', 'origine']
 
 
-# The columns of the corpus: the words of a sentence, and their labels
-FEATURES = datasets.Features(
-    {
-        "id": datasets.Value("string"),
-        "document_id": datasets.Value("string"),
-        "tokens": datasets.Sequence(datasets.Value("string")),
-        "ner_tags": datasets.Sequence(
-            datasets.features.ClassLabel(
-                names=['O', 'B-age', 'I-age', 'B-genre', 'I-genre', 'B-issue', 'I-issue', 'B-origine', 'I-origine'],
-            )
-        ),
-    }
-)
-
 # The files of the distribution that are read
 DISTRIBUTION = 'distribution-corpus.txt'
 ANNOTATIONS = "DEFT-cas-cliniques"
+
+
+class DEFT2019(Corpus):
+    # Its access is restricted: it is prepared from the files of its distribution
+
+    def convert(self, directory, subset=None):
+        """The corpus, from the directory of its distribution: its three splits. It has no subset."""
+        import datasets
+
+        for name in (DISTRIBUTION, ANNOTATIONS):
+            if not os.path.exists(os.path.join(directory, name)):
+                raise FileNotFoundError(f"{os.path.join(directory, name)} does not exist: the directory of the corpus has {DISTRIBUTION} and {ANNOTATIONS}/")
+        reader = Reader()
+        return datasets.DatasetDict({
+            split: datasets.Dataset.from_list([example for _, example in reader._generate_examples(directory, split)], features=features())
+            for split in ("train", "validation", "test")
+        })
+
+
+def features():
+    """The columns of the corpus: the words of a sentence, and their labels."""
+    import datasets
+
+    return datasets.Features(
+        {
+            "id": datasets.Value("string"),
+            "document_id": datasets.Value("string"),
+            "tokens": datasets.Sequence(datasets.Value("string")),
+            "ner_tags": datasets.Sequence(
+                datasets.features.ClassLabel(
+                    names=['O', 'B-age', 'I-age', 'B-genre', 'I-genre', 'B-issue', 'I-issue', 'B-origine', 'I-origine'],
+                )
+            ),
+        }
+    )
 
 
 class Reader:
@@ -475,6 +495,7 @@ class Reader:
 
     def _generate_examples(self, data_dir, split):
         """Yields examples as (key, example) tuples."""
+        import numpy as np
 
         all_res = []
 
@@ -528,15 +549,3 @@ class Reader:
             for r in all_res:
                 if r["document_id"] + '.txt' in allowed_ids:
                     yield r["id"], r
-
-
-def convert(data_dir, subset=None):
-    """The corpus, from the directory of its distribution: its three splits. It has no subset."""
-    for name in (DISTRIBUTION, ANNOTATIONS):
-        if not os.path.exists(os.path.join(data_dir, name)):
-            raise FileNotFoundError(f"{os.path.join(data_dir, name)} does not exist: the directory of the corpus has {DISTRIBUTION} and {ANNOTATIONS}/")
-    reader = Reader()
-    return datasets.DatasetDict({
-        split: datasets.Dataset.from_list([example for _, example in reader._generate_examples(data_dir, split)], features=FEATURES)
-        for split in ("train", "validation", "test")
-    })

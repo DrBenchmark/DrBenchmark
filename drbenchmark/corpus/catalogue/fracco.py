@@ -27,15 +27,21 @@ annotation file for each document.
 import os
 
 from .. import brat, splits
+from ..base import Corpus
+from ..sources import Zenodo
 
 DOCUMENTS = os.path.join("FRACCO", "ann_txt_files")
 # The entities of the task, in the order of the classes of the words
 LABELS = ("morphologie", "topographie", "differenciation")
 
 
-def convert(directory, subset=None):
-    """The corpus, from the directory that its archive is unpacked in: its three splits, in sentences. It has no subset."""
-    documents = os.path.join(directory, DOCUMENTS)
-    if not os.path.isdir(documents):
-        raise FileNotFoundError(f"{documents} does not exist: the directory of FRACCO has {DOCUMENTS}/, as its archive FRACCO.zip unpacks")
-    return brat.corpus(documents, LABELS, splits.split)
+class FRACCO(Corpus):
+    source = Zenodo(17284817, {"FRACCO.zip": "bdd1c949eaa7b2c90a1d9ffe39f0ef2537ef711b9dbc926485c3c84954d772a2"})
+    licence = "cc-by-4.0"
+
+    def convert(self, directory, subset=None):
+        """The corpus, from the directory that its archive is unpacked in: its three splits, in sentences. It has no subset."""
+        documents = os.path.join(directory, DOCUMENTS)
+        if not os.path.isdir(documents):
+            raise FileNotFoundError(f"{documents} does not exist: the directory of FRACCO has {DOCUMENTS}/, as its archive FRACCO.zip unpacks")
+        return brat.corpus(documents, LABELS, splits.split)

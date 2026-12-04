@@ -387,6 +387,15 @@ def test_datasets_of_the_recipes_become_corpora(repository, migrate):
     assert tree(repository / "recipes" / "deft2019" / "data") == ["distribution-corpus.txt"]
 
 
+def test_dataset_of_a_corpus_that_is_read_on_the_web_says_nothing_of_its_source(repository, migrate):
+    """The earlier layout had no such corpus. A dataset that would be there is moved, and its manifest does not say where it came from: neither a repository nor a converter."""
+    earlier_dataset(repository, "mediqal", "mcqu")
+    earlier_dataset(repository, "fracco", None)
+    assert migrate("--move")[:3] == ["corpora:", "  recipes/fracco/data/local_hf_None -> corpora/fracco/default", "  recipes/mediqal/data/local_hf_mcqu -> corpora/mediqal/mcqu"]
+    manifests = {(corpus, subset): manifest for corpus, subset, manifest in corpus_store.saved_corpora()}
+    assert manifests["mediqal", "mcqu"]["source"] == manifests["fracco", "default"]["source"] == {"type": "unknown"}
+
+
 def test_corpus_that_is_already_saved_is_not_replaced(repository, migrate):
     earlier = earlier_dataset(repository, "cas", "pos")
     synthetic.save(synthetic.dataset_of("cas", "cls"), repository / "corpora", "cas", "pos")

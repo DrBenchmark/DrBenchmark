@@ -35,7 +35,7 @@ A subset of a corpus is saved in `corpora/<corpus>/<subset>/`:
 ```
 
 - The source of a corpus of the Hub has the commit of its repository that was saved, and the licence is the one that the Hub gives.
-- The source of a corpus that is read where its authors distribute it has the address and the SHA-256 of each of its files, and the converter that read them: `{"type": "web", "converter": ..., "files": {...}}`. The licence is the one that its authors give.
+- The source of a corpus that is read where its authors distribute it has the address and the SHA-256 of each of its files, and the name of the corpus of the [catalogue](#the-catalogue) whose class read them: `{"type": "web", "converter": ..., "files": {...}}`. The licence is the one that its authors give.
 - `<corpus>` is the name of the dataset in lower case, without `DrBenchmark/`: `quaero`. The dataset of another organisation keeps its organisation, `someone__quaero`: it is not the corpus of the benchmark that has the same name.
 - `<subset>` is `default` for a corpus that has no subset. The only subset of MORFITT and of CLISTER, `source`, is the one that is meant when none is given.
 - The language is the one of the examples, by its ISO 639 code: `fr` for the subsets of the benchmark, the code of [another language](#other-languages) for the subsets that `download --languages` saves, and the one that `import --language` gives to a corpus of your own, which may not say it (`null`). A corpus that was saved before the manifests said the language is read with the one of its subset. The results of a run say the language of the corpus that it read, with its source and its fingerprint, and the card of the model that it keeps has it (`language: en`): a corpus that does not say its language gives none to the card.
@@ -54,9 +54,42 @@ A subset of a corpus is saved in `corpora/<corpus>/<subset>/`:
 
 With `offline: True` in `config.yaml`, the default value, nothing is downloaded: a corpus has to be saved already. A run is the same one with and without the network: it reads the same directory, and has the same name.
 
-**A corpus that is read where its authors distribute it** is not in the organisation of the benchmark on the Hub: its files are in the repository of its authors, or in an archive. The list `CORPORA` has the address of each file and the SHA-256 that the file has to have: the corpus is always made of the same files, and a file that changed since is refused. A converter of the package, in [drbenchmark/corpus/converters/](../drbenchmark/corpus/converters/), makes the three splits of these files. On a machine without the network, the corpus is carried in its directory of `corpora/`, or made of its files with `prepare <corpus> --from <directory>`: the directory has the files under the names of `CORPORA`, with the archives unpacked.
+**A corpus that is read where its authors distribute it** is not in the organisation of the benchmark on the Hub: its files are in the repository of its authors, or in an archive. The class of the corpus, in the [catalogue](#the-catalogue), has the address of each file and the SHA-256 that the file has to have: the corpus is always made of the same files, and a file that changed since is refused. The same class makes the three splits of these files. On a machine without the network, the corpus is carried in its directory of `corpora/`, or made of its files with `prepare <corpus> --from <directory>`: the directory has the files under the names that the class gives them, with the archives unpacked.
 
 `download` also saves a dataset of the Hub that is not a corpus of the benchmark, by the name of its repository: `download Someone/Dataset --subset fr`. `--revision` saves another revision of one corpus of the Hub than the last one: a branch, a tag or a commit of its repository. The manifest says which commit was saved. `--force` downloads again a corpus that is saved: its French subsets, or the ones of the languages of `--languages`. The command says which saved subsets of [other languages](#other-languages) it leaves.
+
+## The catalogue
+
+What the toolkit knows of a corpus is in one place: its module of [drbenchmark/corpus/catalogue/](../drbenchmark/corpus/catalogue/), which has the name of the corpus in lower case and defines its class. The corpora are the ones of the modules: a corpus is added by its module, and there is no list to add it to.
+
+```python
+class FRACCO(Corpus):
+    source = Zenodo(17284817, {"FRACCO.zip": "bdd1c949eaa7b2c90a1d9ffe39f0ef2537ef711b9dbc926485c3c84954d772a2"})
+    licence = "cc-by-4.0"
+
+    def convert(self, directory, subset=None):
+        ...
+```
+
+| What the class gives         | What it is                                                                                                                                  |
+|:-----------------------------|:--------------------------------------------------------------------------------------------------------------------------------------------|
+| `source`                     | Where the corpus comes from: see below. Without it, the corpus is prepared from files that have to be acquired first, as DEFT-2019          |
+| `subsets`                    | Its subsets. Without them, a corpus has none, or the ones of its files when it is read where its authors distribute it                      |
+| `others`                     | The subsets that it has in [other languages](#other-languages) than French, by language                                                     |
+| `licence`                    | Its licence, for a corpus that is read from files: the Hub gives the one of a corpus that is read there                                     |
+| `convert(directory, subset)` | What makes the splits of a subset of the files of a directory, for a corpus that is read from files: the files as they are distributed      |
+
+| Source                               | Where the corpus is                                                                                                              |
+|:-------------------------------------|:---------------------------------------------------------------------------------------------------------------------------------|
+| `Hub("DrBenchmark/CAS")`             | A dataset of the HuggingFace Hub that has the splits and the columns that the runs read: the library `datasets` loads it          |
+| `Zenodo(record, files)`              | Files of a record of Zenodo, by their names. A record is one version of what is deposited, and does not change                    |
+| `HubFiles(repository, commit, files)` | Files of a repository of the HuggingFace Hub, by their paths, at one of its commits: the class makes the corpus of them           |
+
+- `files` gives the SHA-256 of each file, `{name: SHA-256}`, or the files of each subset of a corpus whose subsets have their own, `{subset: {name: SHA-256}}`.
+- The name of a corpus is the one of its class, and the one of its module whatever its case: `FRACCO` in `fracco.py`. A class may give another one, `name`.
+- The docstring of the module describes the corpus: what it is, where it is read, and what its class does of its files. Its first line is the name of the corpus as its authors write it, a colon and what the corpus is, in a sentence: `FRACCO: clinical cases of oncology in French, annotated by hand with the entities of the ICD-O classification.`
+- **The module of a corpus loads no library when it is imported.** Every command reads the catalogue, and starts with any Python to say the library that it lacks: the libraries are imported where they are used, in `convert`.
+- A module whose name begins with an underscore is not the one of a corpus: what several corpora share.
 
 ## Other languages
 
@@ -124,4 +157,4 @@ corpus = load_corpus("QUAERO", "medline")
 corpus["test"][0]
 ```
 
-The modules are in [drbenchmark/corpus/](../drbenchmark/corpus/): `registry` (the corpora of the benchmark), `sources` (where a corpus comes from), `store` (the format, and what reads and saves a corpus), `formats` (the files), `converters` (what reads the files of a corpus that is not in the organisation of the benchmark on the Hub) and `cli` (the command).
+The modules are in [drbenchmark/corpus/](../drbenchmark/corpus/): `catalogue` (the corpora, one module for each of them), `base` (what a corpus is), `registry` (the corpora that the catalogue has, and the corpus of a dataset), `sources` (where a corpus comes from), `store` (the format, and what reads and saves a corpus), `formats` (the files) and `cli` (the command).

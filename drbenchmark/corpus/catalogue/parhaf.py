@@ -21,9 +21,9 @@ Its directory has `data/train-00000-of-00001.parquet`.
 import os
 import tempfile
 
-import datasets
-
 from .. import splits
+from ..base import Corpus
+from ..sources import HubFiles
 
 FILE = os.path.join("data", "train-00000-of-00001.parquet")
 SPLITS = ("train", "validation", "test")
@@ -35,14 +35,45 @@ SPECIALTIES = (
     "MEDECINE PEDIATRIQUE", "NEPHROLOGIE", "NEUROLOGIE", "OBSTETRIQUE", "PNEUMOLOGIE", "REANIMATION", "UROLOGIE",
 )
 
-FEATURES = datasets.Features({
-    "id": datasets.Value("string"),
-    "patient_id": datasets.Value("string"),
-    "document_type": datasets.Value("string"),
-    "header": datasets.Value("string"),
-    "text": datasets.Value("string"),
-    "specialty": datasets.ClassLabel(names=list(SPECIALTIES)),
-})
+
+class PARHAF(Corpus):
+    source = HubFiles("HealthDataHub/PARHAF", "60426ccdbbbb335e0281f2e5c236b89100ffbd42", {
+        "data/train-00000-of-00001.parquet": "e125c9e9726a3472227c94f54ec8a476c98b9dbabab4e52192021417985dfc85",
+    })
+    licence = "cc-by-4.0 and etalab-2.0"
+
+    def convert(self, directory, subset=None):
+        """The corpus, from the directory of its file: its three splits. It has no subset."""
+        import datasets
+
+        path = os.path.join(directory, FILE)
+        if not os.path.isfile(path):
+            raise FileNotFoundError(f"{path} does not exist: the directory of PARHAF has {FILE}")
+        with tempfile.TemporaryDirectory(prefix="drbenchmark_") as cache:
+            # The file is read in memory: `datasets` keeps nothing of it
+            patients = list(datasets.Dataset.from_parquet(path, cache_dir=cache, keep_in_memory=True))
+        by_specialty = {}
+        for patient in patients:
+            by_specialty.setdefault(patient["specialty"], []).append(patient["id"])
+        split_of = splits.stratified(by_specialty)
+        examples = {split: [] for split in SPLITS}
+        for patient in patients:
+            examples[split_of[patient["id"]]].extend(examples_of(patient))
+        return datasets.DatasetDict({split: datasets.Dataset.from_list(examples[split], features=features()) for split in SPLITS})
+
+
+def features():
+    """The columns of the corpus: a report, and the specialty of its patient."""
+    import datasets
+
+    return datasets.Features({
+        "id": datasets.Value("string"),
+        "patient_id": datasets.Value("string"),
+        "document_type": datasets.Value("string"),
+        "header": datasets.Value("string"),
+        "text": datasets.Value("string"),
+        "specialty": datasets.ClassLabel(names=list(SPECIALTIES)),
+    })
 
 
 def documents_of(patient):
@@ -74,21 +105,3 @@ def examples_of(patient):
             "text": without_header(document.get("text") or "", header),
             "specialty": SPECIALTIES.index(patient["specialty"]),
         }
-
-
-def convert(directory, subset=None):
-    """The corpus, from the directory of its file: its three splits. It has no subset."""
-    path = os.path.join(directory, FILE)
-    if not os.path.isfile(path):
-        raise FileNotFoundError(f"{path} does not exist: the directory of PARHAF has {FILE}")
-    with tempfile.TemporaryDirectory(prefix="drbenchmark_") as cache:
-        # The file is read in memory: `datasets` keeps nothing of it
-        patients = list(datasets.Dataset.from_parquet(path, cache_dir=cache, keep_in_memory=True))
-    by_specialty = {}
-    for patient in patients:
-        by_specialty.setdefault(patient["specialty"], []).append(patient["id"])
-    split_of = splits.stratified(by_specialty)
-    examples = {split: [] for split in SPLITS}
-    for patient in patients:
-        examples[split_of[patient["id"]]].extend(examples_of(patient))
-    return datasets.DatasetDict({split: datasets.Dataset.from_list(examples[split], features=FEATURES) for split in SPLITS})

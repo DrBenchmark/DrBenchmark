@@ -26,17 +26,24 @@ annotation file for each document.
 import os
 
 from .. import brat, splits
+from ..base import Corpus
+from ..sources import Zenodo
 
 # The directory of the documents of each subset, in the archive
 DOCUMENTS = {"distemist": "DISTEMIST-FRASIMED"}
 LABELS = ("disease",)
 
 
-def convert(directory, subset=None):
-    """A subset of the corpus, from the directory that its archive is unpacked in: its three splits, in sentences."""
-    if subset not in DOCUMENTS:
-        raise ValueError(f"FRASIMED has no subset {subset}: the subset that the benchmark reads is {', '.join(DOCUMENTS)}")
-    documents = os.path.join(directory, DOCUMENTS[subset])
-    if not os.path.isdir(documents):
-        raise FileNotFoundError(f"{documents} does not exist: the directory of FRASIMED has {DOCUMENTS[subset]}/, as its archive FRASIMED.zip unpacks")
-    return brat.corpus(documents, LABELS, splits.split)
+class FRASIMED(Corpus):
+    # The subset that is read: the archive has the two subsets of the corpus
+    source = Zenodo(8355629, {"distemist": {"FRASIMED.zip": "9b801c8e1d97c6ed1835e0d4869ed64d74f8a0030bedeeda4be875334cf7e067"}})
+    licence = "cc-by-4.0"
+
+    def convert(self, directory, subset=None):
+        """A subset of the corpus, from the directory that its archive is unpacked in: its three splits, in sentences."""
+        if subset not in DOCUMENTS:
+            raise ValueError(f"FRASIMED has no subset {subset}: the subset that the benchmark reads is {', '.join(DOCUMENTS)}")
+        documents = os.path.join(directory, DOCUMENTS[subset])
+        if not os.path.isdir(documents):
+            raise FileNotFoundError(f"{documents} does not exist: the directory of FRASIMED has {DOCUMENTS[subset]}/, as its archive FRASIMED.zip unpacks")
+        return brat.corpus(documents, LABELS, splits.split)

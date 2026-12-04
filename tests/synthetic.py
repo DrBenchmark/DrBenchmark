@@ -196,7 +196,7 @@ def med_exp_qa():
 
 def parhaf():
     """PARHAF: reports of four of its twenty specialties, two for each patient."""
-    from drbenchmark.corpus.converters.parhaf import SPECIALTIES
+    from drbenchmark.corpus.catalogue.parhaf import SPECIALTIES
 
     kinds = ["CRH", "CRC", "CRO", "ANAPATH"]
     return build(

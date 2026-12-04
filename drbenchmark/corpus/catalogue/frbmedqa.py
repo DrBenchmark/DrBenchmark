@@ -29,7 +29,8 @@ import json
 import os
 import re
 
-import datasets
+from ..base import Corpus
+from ..sources import HubFiles
 
 # The file of each split, in the order that the examples are kept in: the validation set is the one that the corpus calls `val`
 FILES = {split: os.path.join("FrBMedQA", "Setting_a", f"{name}.json") for split, name in (("train", "train"), ("validation", "val"), ("test", "test"))}
@@ -39,13 +40,48 @@ SEPARATOR = " | "
 # The classes of the task: the numbers of the entities of an example, which has at most 39
 CLASSES = 39
 
-FEATURES = datasets.Features({
-    "id": datasets.Value("string"),
-    "passage": datasets.Value("string"),
-    "question": datasets.Value("string"),
-    "candidates": datasets.Value("string"),
-    "answer": datasets.ClassLabel(names=[str(number) for number in range(CLASSES)]),
-})
+
+class FrBMedQA(Corpus):
+    # One of its two directories: the other one has the same examples in other splits
+    source = HubFiles("abdellahennajari/FrBMedQA", "284c4394327f694784e58998e6a35b1799a766fb", {
+        "FrBMedQA/Setting_a/train.json": "17479a0bc907f946535690fd13d8289feddf00df2543f65076abcb0115cbb487",
+        "FrBMedQA/Setting_a/val.json": "6f5d88d5f3df40d2b1a1e2474c0272b97bd5e034479916c0a2b15db3e1f942c7",
+        "FrBMedQA/Setting_a/test.json": "d4407237ab149ec246f7344922866d595fa2c27a8481438f81684c89eb9e9c43",
+    })
+    licence = "cc-by-4.0"
+
+    def convert(self, directory, subset=None):
+        """The corpus, from the directory of its files: its three splits. It has no subset."""
+        import datasets
+
+        for name in FILES.values():
+            if not os.path.isfile(os.path.join(directory, name)):
+                raise FileNotFoundError(f"{os.path.join(directory, name)} does not exist: the directory of FrBMedQA has " + ", ".join(FILES.values()))
+        seen, examples = set(), {}
+        for split, name in FILES.items():
+            with open(os.path.join(directory, name), encoding="utf-8") as f:
+                rows = json.load(f)
+            examples[split] = []
+            for row in rows:
+                # An example is its passage and its question, as the file has them
+                key = (row["passage"], row["question"])
+                if key not in seen:
+                    seen.add(key)
+                    examples[split].append(example_of(row, len(seen) - 1))
+        return datasets.DatasetDict({split: datasets.Dataset.from_list(of_the_split, features=features()) for split, of_the_split in examples.items()})
+
+
+def features():
+    """The columns of the corpus: the answer of an example is the number of one of its candidates."""
+    import datasets
+
+    return datasets.Features({
+        "id": datasets.Value("string"),
+        "passage": datasets.Value("string"),
+        "question": datasets.Value("string"),
+        "candidates": datasets.Value("string"),
+        "answer": datasets.ClassLabel(names=[str(number) for number in range(CLASSES)]),
+    })
 
 
 def names_of(row):
@@ -90,22 +126,3 @@ def example_of(row, number):
         "candidates": SEPARATOR.join(names),
         "answer": int(answer.group(1)),
     }
-
-
-def convert(directory, subset=None):
-    """The corpus, from the directory of its files: its three splits. It has no subset."""
-    for name in FILES.values():
-        if not os.path.isfile(os.path.join(directory, name)):
-            raise FileNotFoundError(f"{os.path.join(directory, name)} does not exist: the directory of FrBMedQA has " + ", ".join(FILES.values()))
-    seen, examples = set(), {}
-    for split, name in FILES.items():
-        with open(os.path.join(directory, name), encoding="utf-8") as f:
-            rows = json.load(f)
-        examples[split] = []
-        for row in rows:
-            # An example is its passage and its question, as the file has them
-            key = (row["passage"], row["question"])
-            if key not in seen:
-                seen.add(key)
-                examples[split].append(example_of(row, len(seen) - 1))
-    return datasets.DatasetDict({split: datasets.Dataset.from_list(of_the_split, features=FEATURES) for split, of_the_split in examples.items()})

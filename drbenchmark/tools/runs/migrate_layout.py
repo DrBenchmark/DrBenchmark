@@ -33,7 +33,7 @@ import shutil
 from glob import glob
 
 from ... import paths
-from ...corpus import registry as corpus_registry, store as corpus_store
+from ...corpus import registry as corpus_registry, sources as corpus_sources, store as corpus_store
 from ...model import store as model_store
 from ...train.run import create_run_name
 
@@ -246,9 +246,9 @@ def corpora_to_move():
             left.append((path, f"{shown(target)} is already saved"))
             continue
         # The earlier layout did not write where a corpus came from: only what is certain is written
-        if corpus is not None and corpus.source is not None:
+        if corpus is not None and isinstance(corpus.source, corpus_sources.Hub):
             source = {"type": corpus.source.kind, "repository": corpus.source.repository, "revision": None}
-        elif corpus is not None:
+        elif corpus is not None and corpus.source is None:
             source = {"type": "files", "converter": corpus.converter, "directory": None}
         else:
             source = {"type": "unknown"}

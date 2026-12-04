@@ -5,8 +5,8 @@ is written in the manifest of the corpus. Whatever the source, the corpus is the
 same format, which is the only one that the runs read: see `store`.
 """
 
+import copy
 import hashlib
-import importlib
 import os
 import shutil
 import tarfile
@@ -185,31 +185,48 @@ class Url(Files):
 
 
 def convert(converter, directory, subset=None):
-    """The corpus that a converter of the package makes of the files of a directory, for a subset: its three splits."""
-    return importlib.import_module(f".converters.{converter}", __package__).convert(directory, subset)
+    """The corpus that a corpus of the catalogue makes of the files of a directory, for a subset: its three splits. `converter` is the name of this corpus, in lower case."""
+    from . import registry
+
+    corpus = registry.CORPORA.get(converter)
+    if corpus is None:
+        raise SourceError(f"{converter} is not the name of a corpus of the catalogue, which reads these files")
+    return corpus.convert(directory, subset)
 
 
 class Web:
-    """The files that the authors of a corpus distribute on the web, which a converter of the package makes the corpus of.
+    """The files that the authors of a corpus distribute on the web, which the corpus makes its splits of.
 
-    A corpus of the benchmark that is not in its organisation of the HuggingFace Hub is read
+    A corpus that is not in the organisation of the benchmark on the HuggingFace Hub is read
     where it is distributed: the repository of its authors, or an archive. Each file is an
     address, with the SHA-256 that the file has to have: the corpus is always made of the
     same files, and a file that changed where it is distributed is refused. An archive is
-    unpacked next to the other files. `converter` is the module of `converters` that reads
-    the directory of the files, and gives the three splits.
+    unpacked next to the other files. `converter` is the name, in lower case, of the corpus of
+    the catalogue that reads the directory of the files and gives the three splits (`convert`).
+    The class of a corpus does not give it: the source of a corpus converts with this corpus
+    (`of`), whether the catalogue has it or not, and is described with its name.
     """
 
     kind = "web"
     label = "the web"
     reached = WEB
 
-    def __init__(self, files, converter, licence=None):
+    def __init__(self, files, converter=None, licence=None):
         # The files of each subset: {subset: {name of the file: (address, SHA-256)}}
         self.files = files
         self.converter = converter
         self.licence = licence
+        # What makes the corpus of the files, for the source of a corpus: without it, the corpus of the catalogue that `converter` names does
+        self.converts = None
         self.fetched = None
+
+    def of(self, corpus):
+        """The same files as the source of a corpus: this corpus converts them and they are under its licence, unless the source says otherwise."""
+        source = copy.copy(self)
+        if self.converter is None:
+            source.converter, source.converts = corpus.key, corpus.convert
+        source.licence = self.licence or corpus.licence
+        return source
 
     def download(self, subset, directory):
         """Download the files of a subset in a directory, under their names, and unpack the archives there."""
@@ -229,9 +246,49 @@ class Web:
         with tempfile.TemporaryDirectory(prefix="drbenchmark_") as directory:
             self.download(subset, directory)
             self.fetched = subset
-            return convert(self.converter, directory, subset)
+            return self.converts(directory, subset) if self.converts is not None else convert(self.converter, directory, subset)
 
     def describe(self):
         """The converter, and the files of the subset that was read last, with their addresses and their SHA-256."""
         files = {name: {"url": url, "sha256": sha256} for name, (url, sha256) in self.files.get(self.fetched, {}).items()}
         return {"type": self.kind, "converter": self.converter, "files": files}, self.licence
+
+
+def addressed(files, address):
+    """The files of each subset of a corpus, with their addresses: {subset: {name: (address, SHA-256)}}.
+
+    `files` gives the SHA-256 of each file by its name, {name: SHA-256}, for a corpus that has
+    no subset, or the files of each subset, {subset: {name: SHA-256}}. `address` gives the
+    address of a file from its name.
+    """
+    without_subset = [isinstance(sha256, str) for sha256 in files.values()]
+    if any(without_subset) and not all(without_subset):
+        raise ValueError("The files of a corpus are given by their names, or by its subsets: not some of them by their names and other ones by subset")
+    if all(without_subset):
+        files = {None: files}
+    return {subset: {name: (address(name), sha256) for name, sha256 in of_the_subset.items()} for subset, of_the_subset in files.items()}
+
+
+class Zenodo(Web):
+    """Files of a record of Zenodo, by their names and with their SHA-256: `Zenodo(17284817, {"FRACCO.zip": "bdd1..."})`.
+
+    A record is one version of what is deposited, and does not change: another version of the
+    corpus is another record. The files of the subsets of a corpus are given by subset.
+    """
+
+    def __init__(self, record, files, converter=None, licence=None):
+        super().__init__(addressed(files, lambda name: f"https://zenodo.org/records/{record}/files/{name}?download=1"), converter, licence)
+        self.record = record
+
+
+class HubFiles(Web):
+    """Files of a dataset of the HuggingFace Hub, at one commit of its repository, by their paths and with their SHA-256.
+
+    The library `datasets` does not load the dataset: its files are downloaded as the ones of
+    any address, and the corpus makes its splits of them. `Hub` is the source of a dataset that
+    the library loads as it is. The files of the subsets of a corpus are given by subset.
+    """
+
+    def __init__(self, repository, revision, files, converter=None, licence=None):
+        super().__init__(addressed(files, lambda path: f"https://huggingface.co/datasets/{repository}/resolve/{revision}/{path}"), converter, licence)
+        self.repository, self.revision = repository, revision
