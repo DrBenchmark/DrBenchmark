@@ -267,6 +267,11 @@ def question(hamming, exact):
     return {"hamming_score": hamming, "exact_match": exact}
 
 
+def one_answer(accuracy):
+    """What is collected of questions that have one right answer."""
+    return {"accuracy": accuracy}
+
+
 def similarity(edrm, spearman):
     return {"edrm": edrm, "spearman_correlation_coef": spearman}
 
@@ -329,12 +334,12 @@ def test_latex_table_has_every_task_and_every_model_that_has_scores(latex):
         "\\multirow{2}{*}{CAS} & POS & 90.00 & - & - \\\\",
         " & NER Neg & \\underline{50.00} & \\textbf{75.00} & - \\\\",
         "\\hline",
-        "FrenchMedMCQA & MCQA & - & \\textbf{30.00} / \\underline{10.00} & \\underline{25.00} / \\textbf{12.50} \\\\",
+        "FrenchMedMCQA & MCQA, several answers & - & \\textbf{30.00} / \\underline{10.00} & \\underline{25.00} / \\textbf{12.50} \\\\",
         "\\hline",
         "CLISTER & STS & - & 0.71 / 0.83 & - \\\\",
         "\\hline",
         "\\end{tabular}",
-        CAPTION + MARKED + " Scores, out of 100 unless said otherwise: F1 for POS and NER; Hamming score / exact match ratio for MCQA; "
+        CAPTION + MARKED + " Scores, out of 100 unless said otherwise: F1 for POS and NER; Hamming score / exact match ratio for MCQA, several answers; "
         "EDRM / Spearman correlation for STS, between 0 and 1.}",
         "\\label{table:results}",
         "\\end{table*}",
@@ -355,7 +360,8 @@ def test_latex_table_has_the_rows_of_the_table_of_the_benchmark(latex):
     from drbenchmark.metrics import registry
 
     scores = {"pos": tagging(0.5), "ner": tagging(0.5), "cls": classes(0.5), "mcqa": question(0.5, 0.25), "regr": similarity(0.5, 0.25)}
-    of_every_task = {f"{task.recipe}|{task.name.split('-')[1]}|1.0": scores[task.kind] for task in reversed(ALL_TASKS)}
+    # What is collected of each task: the accuracy of the questions that have one right answer
+    of_every_task = {f"{task.recipe}|{task.name.split('-')[1]}|1.0": one_answer(0.5) if registry.one_answer(task.name) else scores[task.kind] for task in reversed(ALL_TASKS)}
     latex.write({"second/model": of_every_task})
     rows, caption = latex.rows()
     assert len(rows) == len(ALL_TASKS) == 34
@@ -364,24 +370,29 @@ def test_latex_table_has_the_rows_of_the_table_of_the_benchmark(latex):
         ("\\multirow{4}{*}{CAS}", "POS"), ("", "CLS"), ("", "NER Neg"), ("", "NER Spec"),
         ("\\multirow{4}{*}{ESSAI}", "POS"), ("", "CLS"), ("", "NER Neg"), ("", "NER Spec"),
         ("\\multirow{2}{*}{QUAERO}", "NER EMEA"), ("", "NER MEDLINE"), ("\\multirow{2}{*}{E3C}", "NER Clinical"), ("", "NER Temporal"),
-        ("MorFITT", "Multi-Label CLS"), ("\\multirow{2}{*}{FrenchMedMCQA}", "MCQA"), ("", "CLS"),
+        ("MorFITT", "Multi-Label CLS"), ("\\multirow{2}{*}{FrenchMedMCQA}", "MCQA, several answers"), ("", "CLS"),
     ]
     assert ("\\multirow{3}{*}{MantraGSC}", "NER EMEA") in labels and ("\\multirow{2}{*}{DEFT-2021}", "Multi-Label CLS") in labels
     assert ("\\multirow{2}{*}{MediQAl}", "MCQA, one answer") in labels and ("", "MCQA, several answers") in labels and ("CLISTER", "STS") in labels
     # The task that the table of the benchmark does not have comes last
-    assert labels[-1] == ("DEFT-2019", "NER") and labels[-2] == ("FrBMedQA", "MCQA")
+    assert labels[-1] == ("DEFT-2019", "NER") and labels[-2] == ("FrBMedQA", "MCQA, one answer")
     # A dataset is named once, in front of as many rows as it has tasks
     named = [label for label, _ in labels if label]
     assert len(named) == len({task.recipe for task in ALL_TASKS})
     assert sum(int(label.split("{")[1].rstrip("}")) if label.startswith("\\multirow") else 1 for label in named) == 34
     # One model: nothing is the best score, and the caption does not say that it is marked. The scores of each kind of task are the ones of the registry
     assert all("textbf" not in row and "underline" not in row for row in rows)
-    assert caption == (CAPTION + " Scores, out of 100 unless said otherwise: F1 for POS and NER; weighted F1 for CLS; Hamming score / exact match ratio for MCQA; "
-                       "EDRM / Spearman correlation for STS, between 0 and 1.}")
+    assert caption == (CAPTION + " Scores, out of 100 unless said otherwise: F1 for POS and NER; weighted F1 for CLS; Hamming score / exact match ratio for MCQA, several answers; "
+                       "accuracy for MCQA, one answer; EDRM / Spearman correlation for STS, between 0 and 1.}")
     by_label = dict(zip(labels, rows))
-    assert by_label["CLISTER", "STS"] == "CLISTER & STS & 0.50 / 0.25 \\\\" and by_label["FrBMedQA", "MCQA"] == "FrBMedQA & MCQA & 50.00 / 25.00 \\\\"
+    assert by_label["CLISTER", "STS"] == "CLISTER & STS & 0.50 / 0.25 \\\\"
+    # The questions that have one right answer have one score, their accuracy, and the other ones their two scores
+    assert by_label["FrBMedQA", "MCQA, one answer"] == "FrBMedQA & MCQA, one answer & 50.00 \\\\" and by_label["MedExpQA", "MCQA, one answer"] == "MedExpQA & MCQA, one answer & 50.00 \\\\"
+    assert by_label["\\multirow{2}{*}{FrenchMedMCQA}", "MCQA, several answers"] == "\\multirow{2}{*}{FrenchMedMCQA} & MCQA, several answers & 50.00 / 25.00 \\\\"
+    assert by_label["", "MCQA, several answers"] == " & MCQA, several answers & 50.00 / 25.00 \\\\"
     assert (registry.TOKEN_CLASSIFICATION.table, registry.CLASSIFICATION.table) == (("overall_f1",), ("weighted_f1",))
     assert (registry.MULTIPLE_CHOICE.table, registry.SIMILARITY.table) == (("hamming_score", "exact_match"), ("edrm", "spearman_correlation_coef"))
+    assert registry.ONE_RIGHT_ANSWER.table == ("accuracy",)
 
     # A dataset and a task that the benchmark does not have: after the other ones, under their own names
     of_other_tasks = {"zz_new|some_task|1.0": {"my_score": 0.5, "other": 0.25}, "aa_new|cls_of_mine|1.0": classes(0.75), "essai|task_of_mine|1.0": {"my_score": 0.125}}
@@ -439,9 +450,9 @@ def test_latex_table_shows_the_main_score_that_a_file_gives_to_a_task(latex):
         "cas|pos|1.0": {"overall_recall": 0.125, **tagging(0.5)}, "frenchmedmcqa|mcqa|1.0": question(0.5, 0.25), "clister|regr|1.0": similarity(0.75, 0.5),
     }
     latex.write({"second/model": scores})
-    of_the_benchmark = ["\\multirow{2}{*}{CAS} & POS & 50.00 \\\\", " & CLS & 70.00 \\\\", "ESSAI & CLS & 65.00 \\\\", "FrenchMedMCQA & MCQA & 50.00 / 25.00 \\\\",
+    of_the_benchmark = ["\\multirow{2}{*}{CAS} & POS & 50.00 \\\\", " & CLS & 70.00 \\\\", "ESSAI & CLS & 65.00 \\\\", "FrenchMedMCQA & MCQA, several answers & 50.00 / 25.00 \\\\",
                         "CLISTER & STS & 0.75 / 0.50 \\\\"]
-    said = " Scores, out of 100 unless said otherwise: F1 for POS and NER; weighted F1 for CLS; Hamming score / exact match ratio for MCQA; EDRM / Spearman correlation for STS, between 0 and 1.}"
+    said = " Scores, out of 100 unless said otherwise: F1 for POS and NER; weighted F1 for CLS; Hamming score / exact match ratio for MCQA, several answers; EDRM / Spearman correlation for STS, between 0 and 1.}"
     assert latex.rows() == (of_the_benchmark, CAPTION + said)
 
     # `config.yaml` gives it to every classification: the caption says it for all of them
@@ -457,8 +468,8 @@ def test_latex_table_shows_the_main_score_that_a_file_gives_to_a_task(latex):
     (latex.repository / "config.yaml").unlink()
     (latex.repository / "recipes" / "fr" / "cas" / "yaml" / "cls.yaml").write_text("main_metric: accuracy\n")
     rows, caption = latex.rows()
-    assert rows == ["\\multirow{2}{*}{CAS} & POS & 12.50 \\\\", " & CLS (accuracy) & 90.00 \\\\", "ESSAI & CLS & 65.00 \\\\", "FrenchMedMCQA & MCQA & 25.00 \\\\", "CLISTER & STS & 0.50 \\\\"]
-    assert caption == CAPTION + (" Scores, out of 100 unless said otherwise: recall for POS and NER; weighted F1 for CLS; exact match ratio for MCQA; "
+    assert rows == ["\\multirow{2}{*}{CAS} & POS & 12.50 \\\\", " & CLS (accuracy) & 90.00 \\\\", "ESSAI & CLS & 65.00 \\\\", "FrenchMedMCQA & MCQA, several answers & 25.00 \\\\", "CLISTER & STS & 0.50 \\\\"]
+    assert caption == CAPTION + (" Scores, out of 100 unless said otherwise: recall for POS and NER; weighted F1 for CLS; exact match ratio for MCQA, several answers; "
                                  "Spearman correlation for STS, between 0 and 1.}")
 
     # Each task of a kind has a score of its own: the caption says nothing of this kind, and each row names its score
@@ -466,7 +477,7 @@ def test_latex_table_shows_the_main_score_that_a_file_gives_to_a_task(latex):
     (latex.repository / "recipes" / "fr" / "essai" / "yaml" / "cls.yaml").write_text("main_metric: macro_f1\n")
     rows, caption = latex.rows()
     assert rows[1:3] == [" & CLS (accuracy) & 90.00 \\\\", "ESSAI & CLS (macro F1) & 50.00 \\\\"]
-    assert caption == CAPTION + " Scores, out of 100 unless said otherwise: recall for POS and NER; exact match ratio for MCQA; Spearman correlation for STS, between 0 and 1.}"
+    assert caption == CAPTION + " Scores, out of 100 unless said otherwise: recall for POS and NER; exact match ratio for MCQA, several answers; Spearman correlation for STS, between 0 and 1.}"
     shutil.rmtree(latex.repository / "recipes" / "fr" / "essai")
 
     # A score that the tool which collects the scores did not collect: the row has none, and the tool says how to have it
@@ -481,6 +492,52 @@ def test_latex_table_shows_the_main_score_that_a_file_gives_to_a_task(latex):
     # A score that the YAML file of a task gives and that the task does not have
     (latex.repository / "recipes" / "fr" / "essai" / "yaml" / "cls.yaml").write_text("main_metric: edrm\n")
     assert latex.refused().splitlines()[-1].startswith("`main_metric`: 'edrm' is not a score of essai-cls, in ")
+
+
+def test_latex_table_says_how_many_right_answers_the_questions_of_a_task_have(latex):
+    """`MCQA, one answer` and its accuracy, or `MCQA, several answers` and its two scores: the rows and the caption say which, for the tasks of the table of the tasks in any language."""
+    latex.write({"second/model": {
+        "mediqal|mcqa_mcqm|1.0": question(0.25, 0.125), "mediqal|mcqa_mcqu|1.0": one_answer(0.5), "medexpqa|mcqa@es|1.0": one_answer(0.625), "medexpqa|mcqa|1.0": one_answer(0.75),
+        "headqa|mcqa|1.0": one_answer(0.375), "medqadutch|mcqa|1.0": one_answer(0.125), "mine|mcqa|1.0": question(0.5, 0.25)}})
+    rows, caption = latex.rows()
+    assert rows == [
+        "\\multirow{2}{*}{MediQAl} & MCQA, one answer & 50.00 \\\\", " & MCQA, several answers & 25.00 / 12.50 \\\\",
+        "\\multirow{2}{*}{MedExpQA} & MCQA, one answer & 75.00 \\\\", " & MCQA, one answer (es) & 62.50 \\\\",
+        # The questions of the corpora of the other languages have one right answer
+        "HEADQA & MCQA, one answer & 37.50 \\\\", "MEDQADUTCH & MCQA, one answer & 12.50 \\\\",
+        # Questions of one's own are not known to have one: they have the two scores of the questions, as the caption says of the ones that have several
+        "MINE & MCQA & 50.00 / 25.00 \\\\",
+    ]
+    assert caption == (CAPTION + " A task that is followed by the code of a language is this task in another language of its corpus."
+                       " Scores, out of 100 unless said otherwise: Hamming score / exact match ratio for MCQA, several answers; accuracy for MCQA, one answer.}")
+    # A table whose questions all have one right answer says nothing of the other ones
+    latex.write({"second/model": {"frbmedqa|mcqa|1.0": one_answer(0.5), "medexpqa|mcqa|1.0": one_answer(0.25)}})
+    assert latex.rows() == (["MedExpQA & MCQA, one answer & 25.00 \\\\", "FrBMedQA & MCQA, one answer & 50.00 \\\\"],
+                            CAPTION + " Scores, out of 100 unless said otherwise: accuracy for MCQA, one answer.}")
+    # A file gives another main score to one of these tasks: its row names it, where the other ones have their accuracy
+    (latex.repository / "recipes" / "fr" / "medexpqa" / "yaml").mkdir(parents=True)
+    (latex.repository / "recipes" / "fr" / "medexpqa" / "yaml" / "mcqa.yaml").write_text("main_metric: hamming_score\n")
+    latex.write({"second/model": {"frbmedqa|mcqa|1.0": one_answer(0.5), "medexpqa|mcqa|1.0": {"hamming_score": 0.375, "accuracy": 0.25}}})
+    rows, caption = latex.rows()
+    assert rows == ["MedExpQA & MCQA, one answer (Hamming score) & 37.50 \\\\", "FrBMedQA & MCQA, one answer & 50.00 \\\\"]
+    assert caption == CAPTION + " Scores, out of 100 unless said otherwise: accuracy for MCQA, one answer.}"
+
+
+def test_latex_table_says_the_accuracy_of_the_questions_that_was_not_collected(latex):
+    """Scores that were collected before the accuracy was the score of the questions that have one right answer: their rows have none, and the tool says how to have it."""
+    latex.write({"second/model": {"mediqal|mcqa_mcqu|1.0": question(0.5, 0.5), "mediqal|mcqa_mcqm|1.0": question(0.25, 0.125), "medexpqa|mcqa@es|1.0": question(0.5, 0.5),
+                                  "frbmedqa|mcqa|1.0": one_answer(0.5), "mine|mcqa|1.0": question(0.5, 0.25)}})
+    lines, said = latex.lines()
+    assert "\\multirow{2}{*}{MediQAl} & MCQA, one answer & - \\\\" in lines and " & MCQA, several answers & 25.00 / 12.50 \\\\" in lines
+    assert "MedExpQA & MCQA, one answer (es) & - \\\\" in lines and "FrBMedQA & MCQA, one answer & 50.00 \\\\" in lines and "MINE & MCQA & 50.00 / 25.00 \\\\" in lines
+    # With the models of the file that have no score, which the tool names first
+    assert [line for line in said.splitlines() if " has no " in line] == [
+        f"reports/overall_averaged_metrics.json has no accuracy for {task}, the score of the questions that have one right answer: "
+        "`python -m drbenchmark.tools.cli collect-and-average-scores` collects it." for task in ("mediqal-mcqa_mcqu", "medexpqa-mcqa@es")]
+    # Once they are collected again, nothing is said
+    latex.write({"second/model": {"mediqal|mcqa_mcqu|1.0": one_answer(0.5), "mediqal|mcqa_mcqm|1.0": question(0.25, 0.125), "medexpqa|mcqa@es|1.0": one_answer(0.5)}})
+    lines, said = latex.lines()
+    assert " has no " not in said and "\\multirow{2}{*}{MediQAl} & MCQA, one answer & 50.00 \\\\" in lines
 
 
 def test_latex_table_marks_the_best_score_and_the_second_one(latex):
@@ -663,6 +720,9 @@ def test_figure_of_a_task_draws_its_main_score(repository, elsewhere):
 
     assert [plot.score_of_the_figure(task) for task in ("cas-pos", "quaero-ner_emea", "cas-cls", "morfitt-cls", "frenchmedmcqa-mcqa", "clister-regr")] == [
         "overall_f1", "overall_f1", "weighted_f1", "weighted_f1", "hamming_score", "edrm"]
+    # The accuracy of the questions that have one right answer, and the Hamming score of the other ones
+    assert [plot.score_of_the_figure(task) for task in ("medexpqa-mcqa", "mediqal-mcqa_mcqu", "frbmedqa-mcqa", "headqa-mcqa", "medexpqa-mcqa@es")] == ["accuracy"] * 5
+    assert [plot.score_of_the_figure(task) for task in ("mediqal-mcqa_mcqm", "mine-mcqa")] == ["hamming_score"] * 2 and plot.score_of_the_figure("medexpqa-mcqa", "exact_match") == "exact_match"
     assert plot.score_of_the_figure("cas-cls", "macro_f1") == "macro_f1" and plot.score_of_the_figure("clister-regr", "spearman_correlation_coef") == "spearman_correlation_coef"
     # A task whose name does not say its kind is drawn as a classification, as it always was
     assert plot.score_of_the_figure("corpus-something") == "weighted_f1"
@@ -683,6 +743,24 @@ def test_figure_of_a_task_draws_its_main_score(repository, elsewhere):
     assert completed.returncode == 1 and "Traceback" not in completed.stderr
     assert completed.stderr.splitlines()[-1] == (f"{repository / 'reports' / 'results.json'} has no overall_recall for cas-pos, the main score that a file gives to this task: "
                                                  "`python -m drbenchmark.tools.cli collect-and-average-scores` collects it.")
+    # The questions that have one right answer are drawn by their accuracy
+    (repository / "config.yaml").write_text("offline: True\n")
+    proportions = (0.25, 0.5, 0.75, 1.0)
+    (repository / "reports" / "results.json").write_text(json.dumps({"Dr-BERT/DrBERT-7GB": {f"medexpqa|mcqa|{proportion}": {"accuracy": [proportion]} for proportion in proportions}}))
+    completed = run_tool("plot-train-ratio-scores", repository, cwd=elsewhere)
+    assert completed.returncode == 0, completed.stderr[-3000:]
+    assert completed.stdout.splitlines() == [str(repository / "reports" / "train_ratio" / "medexpqa@mcqa.pdf")]
+    # Scores that were collected before it was their score have their exact match ratio, and no accuracy: the tool says which tool collects it
+    collected_before = {f"medexpqa|mcqa|{proportion}": {"hamming_score": [proportion], "exact_match": [proportion]} for proportion in proportions}
+    (repository / "reports" / "results.json").write_text(json.dumps({"Dr-BERT/DrBERT-7GB": collected_before}))
+    completed = run_tool("plot-train-ratio-scores", repository, cwd=elsewhere)
+    assert completed.returncode == 1 and "Traceback" not in completed.stderr
+    assert completed.stderr.splitlines()[-1] == (f"{repository / 'reports' / 'results.json'} has no accuracy for medexpqa-mcqa, the score of the questions that have one right answer: "
+                                                 "`python -m drbenchmark.tools.cli collect-and-average-scores` collects it.")
+    # The other questions are drawn by their Hamming score, as they were
+    (repository / "reports" / "results.json").write_text(json.dumps({"Dr-BERT/DrBERT-7GB": {key.replace("medexpqa", "frenchmedmcqa"): scores for key, scores in collected_before.items()}}))
+    completed = run_tool("plot-train-ratio-scores", repository, cwd=elsewhere)
+    assert completed.returncode == 0 and completed.stdout.splitlines() == [str(repository / "reports" / "train_ratio" / "frenchmedmcqa@mcqa.pdf")], completed.stderr[-3000:]
 
 
 def test_tool_is_still_run_under_its_earlier_name(repository, elsewhere):

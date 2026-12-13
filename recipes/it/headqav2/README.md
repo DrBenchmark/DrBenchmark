@@ -28,10 +28,10 @@ Or with the launcher of the task, which can be run from any directory:
 bash recipes/it/headqav2/run_mcqa.sh "IVN-RIN/bioBIT"
 ```
 
-## Multiple-Choice Question Answering (MCQA)
+## Multiple-Choice Question Answering (MCQA), one answer
 
 - **Launcher**: `run_mcqa.sh` (configuration: `yaml/mcqa.yaml`, subset `it`)
-- **Metric**: Hamming Score / EMR
+- **Metric**: Accuracy
 
 The task is the task `headqav2-mcqa` of the Spanish corpus in another language of this corpus: its name has this language. Its script is a copy of the one of the Spanish task, and its prompts are in the language of its questions. A decoder is asked in Italian: `prompts/mcqa.yaml`.
 

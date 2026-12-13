@@ -20,7 +20,7 @@ import matplotlib.pyplot as plt
 from ... import paths
 from ...metrics import registry
 from ...model.store import short_names
-from .collect_and_average_scores import main_metrics
+from .collect_and_average_scores import main_metrics, score_to_collect
 
 # The directory of the figures, in `reports/`
 DIRECTORY = "train_ratio"
@@ -71,8 +71,9 @@ def styles_of(names, colours):
 def score_of_the_figure(task, chosen=None):
     """The score that the figure of a task draws: the main score that a file gives to the task, or the first one of the table of the benchmark for its kind.
 
-    The F1 of the entities, the weighted F1, the Hamming score or the EDRM. A task whose name does not
-    say its kind is drawn as a classification, as it always was.
+    The F1 of the entities, the weighted F1, the Hamming score, the accuracy of the questions that
+    have one right answer or the EDRM. A task whose name does not say its kind is drawn as a
+    classification, as it always was.
     """
     scores = registry.main_scores_of(task, chosen)
     return scores[0] if scores else registry.CLASSIFICATION.table[0]
@@ -142,10 +143,12 @@ def main():
                 # scores_of_tasks[key][model] = [0.0] * len(bottom)
 
             if key not in of_the_figures:
-                given = main_metrics([f"{corpus}-{task}"]).get(f"{corpus}-{task}")
-                of_the_figures[key] = score_of_the_figure(f"{corpus}-{task}", given)
-                if given is not None and given not in avg_results[model][taskf]:
-                    sys.exit(f"{args.results} has no {given} for {corpus}-{task}, the main score that a file gives to this task: "
+                given = main_metrics([f"{corpus}-{task}"])
+                of_the_figures[key] = score_of_the_figure(f"{corpus}-{task}", given.get(f"{corpus}-{task}"))
+                # A score that was collected under another name, or not at all, before it was the one of the task
+                to_collect, why = score_to_collect(f"{corpus}-{task}", given)
+                if to_collect is not None and to_collect not in avg_results[model][taskf]:
+                    sys.exit(f"{args.results} has no {to_collect} for {corpus}-{task}, {why}: "
                              "`python -m drbenchmark.tools.cli collect-and-average-scores` collects it.")
             scores_of_tasks[key][model][idx_ratio] = float(f"{round(avg_results[model][taskf][of_the_figures[key]] * 100, 2)}")
 

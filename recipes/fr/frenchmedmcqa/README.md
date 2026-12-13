@@ -28,7 +28,7 @@ Or, from the root of the repository:
 python -m drbenchmark.train.cli --tasks frenchmedmcqa-mcqa frenchmedmcqa-cls --models "Dr-BERT/DrBERT-7GB"
 ```
 
-## Task 1 - Automatically identify the set of correct answers among the five proposed for a given question. (Multiple-choice question answering - MCQA)
+## Task 1 - Automatically identify the set of correct answers among the five proposed for a given question. (Multiple-choice question answering - MCQA, several answers)
 
 - **Launcher**: `run_mcqa.sh` (configuration: `yaml/mcqa.yaml`)
 - **Metrics**: Hamming score and Exact Match Ratio (EMR)

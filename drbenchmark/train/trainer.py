@@ -293,7 +293,7 @@ def training_arguments(run, metric_for_best_model, **kwargs):
     args = run.args
     os.makedirs(args.output_dir, exist_ok=True)
     if getattr(args, "selection_metric", None) is not None:
-        stop_if_named_as_the_run_of_the_task(args, metric_for_best_model)
+        stop_if_named_as_the_run_of_the_task(args, metric_for_best_model, getattr(getattr(run, "task", None), "one_answer", False))
         metric_for_best_model = args.selection_metric
         kwargs = {name: value for name, value in kwargs.items() if name != "greater_is_better"}
     if scores_registry.lower_is_better(metric_for_best_model):
@@ -318,7 +318,7 @@ def training_arguments(run, metric_for_best_model, **kwargs):
     return arguments_of_the_trainer(run, args, metric_for_best_model, train_batch_size, kwargs)
 
 
-def stop_if_named_as_the_run_of_the_task(args, of_the_script):
+def stop_if_named_as_the_run_of_the_task(args, of_the_script, one_answer=False):
     """Stop a run that is given a score for its model and has the name of the run of its task, when the task chooses its model on another score.
 
     The epoch that a run keeps is in its name. What reads the arguments of a run decides it before the
@@ -326,10 +326,15 @@ def stop_if_named_as_the_run_of_the_task(args, of_the_script):
     kind of its task says what the run of the task says, and has its name. `of_the_script` is the
     score that the script of the task names, which may be another one for a task of one's own: the
     two runs then keep two epochs under one name, and the second one would be taken for the first.
+
+    `one_answer`: the task is questions of one's own that have one right answer. Their script
+    chooses on their accuracy, and the score of their kind is the Hamming score, which is the same
+    number: the run that is given it is the run of the task, and keeps its epoch.
     """
     task = getattr(args, "task", None) or ""
     # Without a task, there is no run of the task to be taken for
-    if not task or scores_registry.same_score(args.selection_metric, of_the_script) or getattr(args, "kept_epoch", None) != scores_registry.kept_epoch_of(task):
+    if (not task or scores_registry.same_score(args.selection_metric, of_the_script, one_answer)
+            or getattr(args, "kept_epoch", None) != scores_registry.kept_epoch_of(task)):
         return
     sys.exit(
         f"`selection_metric`: the script of {task} chooses its checkpoint on `{of_the_script}`, and a run that is given `{args.selection_metric}` has the name of "
@@ -490,7 +495,7 @@ def train(run, trainer, saved=True):
     with: see `keep_special_ids`. A decoder is left the ones of its tokenizer, which the library
     gives it: it writes with them, and counts no position from them.
     """
-    kind = scores_registry.kind_of(run.args.task or "")
+    kind = scores_registry.scored_as(run.args.task or "")
     progress.follow(trainer, kind.validation if kind is not None else ())
     if distributed.processes(run.args) > 1 and not distributed.is_worker():
         # The GPU of the run is left to the processes while they train

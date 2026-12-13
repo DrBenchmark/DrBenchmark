@@ -75,9 +75,9 @@ def load_task(script):
         raise PredictError(f"{script} does not define its task: a line `TASK = ...`, as the scripts of recipes/ do")
 
 
-def main_scores(metrics):
-    """The scores of a run that are kept for its kind of task: {name: score}."""
-    scores = metrics_registry.shown_scores(metrics)
+def main_scores(metrics, task=None):
+    """The scores of a run that are kept for its task, or for the kind of task that its metrics are the ones of: {name: score}."""
+    scores = metrics_registry.shown_scores(metrics, task)
     return scores if scores is not None else {name: value for name, value in metrics.items() if isinstance(value, float)}
 
 
@@ -104,7 +104,7 @@ def list_runs(task=None, model=None):
     rows = []
     for run in runs:
         validation = number(run.validation) + (f" ({run.validation_metric})" if run.validation_metric and run.validation is not None else "")
-        test = ", ".join(f"{name} {number(score)}" for name, score in main_scores(run.metrics).items())
+        test = ", ".join(f"{name} {number(score)}" for name, score in main_scores(run.metrics, run.task).items())
         kept = ("yes, taken" if run.path in taken else "yes") if run.model_dir is not None else run.missing
         part = ([f"{run.train_ratio:g}"] if parts else []) + ([described_limits(run.limits) or "-"] if tries else [])
         rows.append([run.task, run.model, str(run.seed)] + part + [validation, test, kept])

@@ -33,13 +33,13 @@ python -m drbenchmark.train.cli --tasks mediqal-mcqa_mcqu mediqal-mcqa_mcqm --mo
 
 A model reads the clinical case of a question, when it has one, the question and its five answers, in one text.
 
-## Task 1 - Find the right answer of a question among the five proposed. (Multiple-choice question answering - MCQU)
+## Task 1 - Find the right answer of a question among the five proposed. (Multiple-choice question answering - MCQA, one answer)
 
 - **Launcher**: `run_mcqu.sh` (configuration: `yaml/mcqu.yaml`)
 - **Classes**: the five answers, `a` to `e`
-- **Metrics**: Hamming score and Exact Match Ratio (EMR). With one right answer, both are the accuracy.
+- **Metric**: accuracy, the proportion of the questions whose answer is the right one. It is their Exact Match Ratio (EMR), and their Hamming score too for a model that gives one answer to a question, as an encoder does: a decoder that names several answers is wrong for the accuracy.
 
-## Task 2 - Find the set of right answers of a question among the five proposed. (Multiple-choice question answering - MCQM)
+## Task 2 - Find the set of right answers of a question among the five proposed. (Multiple-choice question answering - MCQA, several answers)
 
 - **Launcher**: `run_mcqm.sh` (configuration: `yaml/mcqm.yaml`)
 - **Classes**: the 26 sets of two to five answers, `ab` to `abcde`

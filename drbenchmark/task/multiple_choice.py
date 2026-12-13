@@ -4,7 +4,12 @@
 #            2023 Mickael Rouvier (Avignon University - LIA)
 # Apache 2.0
 
-"""The questions whose answers are chosen among the ones that they give: one class per question, the set of its right answers."""
+"""The questions whose answers are chosen among the ones that they give: one class per question, the set of its right answers.
+
+Questions have several right answers, as the ones of FrenchMedMCQA, or one: a task says which by
+its classes. The ones that have several are scored by their Hamming score and their exact match
+ratio, and the ones that have one by their accuracy.
+"""
 
 import itertools
 
@@ -44,8 +49,10 @@ def validation_of_questions(task, labels):
 
     The scores of the questions, the ones of `task.metrics`, come before the ones of the classes
     that a classification computes: the Hamming score and the exact match ratio are what the
-    run computes on the test set. The model that is kept is chosen by the Hamming score: it was by
-    the accuracy of the classes, which is the exact match ratio.
+    run computes on the test set. The model that is kept is chosen by the Hamming score for
+    questions that have several right answers: it was by the accuracy of the classes, which is the
+    exact match ratio. For questions that have one, it is chosen by this accuracy, which is their
+    score: `task.metric_for_best_model`.
     """
     from ..model.encoders import sequence_classification as encoder
 
@@ -60,7 +67,9 @@ def validation_of_questions(task, labels):
 class Task(sequence_classification.Task):
     """A question whose right answers are among the ones that it gives: the model chooses among sets of answers.
 
-    A prediction is the letters of the answers that the model takes for right, e.g. `ab`.
+    A prediction is the letters of the answers that the model takes for right, e.g. `ab`. Questions
+    whose classes are each one answer have one right answer, `one_answer`: their score is their
+    accuracy, on the test set and for the checkpoint of a run.
 
     Args:
         dataset: name of the dataset on the HuggingFace Hub.
@@ -80,6 +89,10 @@ class Task(sequence_classification.Task):
         super().__init__(dataset, build_text, inputs, label_column, id_column)
         self.labels = list(labels)
         self.letters = list(letters)
+        # A question has one right answer when no class of the model is a set of several
+        self.one_answer = all(len(label) == 1 for label in self.labels)
+        if self.one_answer:
+            self.metric_for_best_model = registry.ONE_RIGHT_ANSWER.checkpoint
 
     def label_names(self, dataset):
         return self.labels
@@ -100,7 +113,7 @@ class Task(sequence_classification.Task):
 
     def metrics(self, references, predictions, labels, identifiers=None):
         # A question that has no prediction is one whose every answer is taken for wrong
-        return multiple_choice.scores(references, [prediction or "" for prediction in predictions])
+        return multiple_choice.scores(references, [prediction or "" for prediction in predictions], self.one_answer)
 
     def validation(self, labels):
         return validation_of_questions(self, labels)

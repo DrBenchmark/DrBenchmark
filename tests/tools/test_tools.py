@@ -12,6 +12,7 @@ import pytest
 from helpers import ALL_TASKS, PACKAGE, REPO, copy_package, python_m, read_json, run_tool
 
 from drbenchmark import protocol
+from drbenchmark.metrics import registry
 from drbenchmark.tools import cli as tools_cli
 
 # The names of the tools for the command, `python -m drbenchmark.tools.cli <tool>`
@@ -31,6 +32,11 @@ COLLECTED_METRICS = {
     "mcqa": {"hamming_score", "exact_match"},
     "regr": {"edrm", "spearman_correlation_coef"},
 }
+
+
+def collected_of(task):
+    """The scores that are collected of a task: the accuracy of questions that have one right answer, which the name of their task does not say."""
+    return {"accuracy"} if registry.one_answer(task.name) else COLLECTED_METRICS[task.kind]
 
 
 def results_key(task):
@@ -133,7 +139,7 @@ def test_collect_and_average_scores(results_repository, tiny_bert, tmp_path):
     averages = read_json(results_repository / "reports" / "overall_averaged_metrics.json")
     assert list(results) == list(averages) == [str(tiny_bert)]
 
-    expected = {results_key(task): COLLECTED_METRICS[task.kind] for task in ALL_TASKS}
+    expected = {results_key(task): collected_of(task) for task in ALL_TASKS}
     for scores in (results[str(tiny_bert)], averages[str(tiny_bert)]):
         assert {key: set(metrics) for key, metrics in scores.items()} == expected
     # One run per task
@@ -149,8 +155,9 @@ def test_build_excel_table_of_scores(results_repository, tmp_path):
     lines = completed.stdout.strip().splitlines()
     assert lines[0].startswith("dataset,task,metric")
     # One line per score shown on the benchmark: every task but DEFT-2019,
-    # and two scores for the question answering and similarity tasks
-    two_scores = sum(task.kind in ("mcqa", "regr") for task in ALL_TASKS)
+    # and two scores for the questions that have several right answers and for the similarity tasks
+    two_scores = sum(task.kind in ("mcqa", "regr") and not registry.one_answer(task.name) for task in ALL_TASKS)
+    assert two_scores == 4
     assert len(lines) - 1 == len(ALL_TASKS) - 1 + two_scores
 
     # A path given on the command line is relative to the current directory, as usual
@@ -174,8 +181,8 @@ def test_build_latex_table_of_scores(results_repository, tiny_bert, tmp_path):
     assert lines[6] == "\\textbf{Dataset} & \\textbf{Task} & \\textbf{" + str(tiny_bert).replace("_", "\\_") + "} \\\\"
     rows = [line for line in lines[7:-5] if line != "\\hline"]
     assert len(rows) == len(ALL_TASKS)
-    # Two scores for the questions and for the similarities, and a score for every task
-    assert sum(" / " in row for row in rows) == sum(task.kind in ("mcqa", "regr") for task in ALL_TASKS)
+    # Two scores for the questions that have several right answers and for the similarities, and a score for every task
+    assert sum(" / " in row for row in rows) == sum(task.kind in ("mcqa", "regr") and not registry.one_answer(task.name) for task in ALL_TASKS) == 4
     assert not [row for row in rows if row.endswith("& - \\\\")]
     # Without the file of the models, the models of the table are the ones of the scores
     assert not (results_repository / "models.yaml").exists()
@@ -205,7 +212,7 @@ def test_report_collects_counts_and_builds_the_table(results_repository, tiny_be
     first = lines.index("== The scores that do not come from 2 runs")
     listed = lines[first + 1:lines.index("== The table of the benchmark") - 1]
     assert f"{tiny_bert}  ->  cas|pos|1.0  ->  overall_f1  ->  1" in listed
-    assert len(listed) == sum(len(COLLECTED_METRICS[task.kind]) for task in ALL_TASKS)
+    assert len(listed) == sum(len(collected_of(task)) for task in ALL_TASKS)
     assert (results_repository / "reports" / "overall_results_2runs.xlsx").is_file()
 
 
@@ -939,7 +946,7 @@ def test_main_score_that_a_file_gives_to_a_task_is_collected(runs):
     assert {task: list(scores) for task, scores in of_the_benchmark.items()} == {
         "cas|cls|1.0": ["macro_f1", "weighted_f1"], "morfitt|cls|1.0": ["macro_f1", "weighted_f1"], "cas|pos|1.0": ["overall_f1", "overall_accuracy"],
         "frenchmedmcqa|mcqa|1.0": ["hamming_score", "exact_match"]}
-    assert table()[1:] == ["CAS,POS,F1,50.0", "MorFITT,Multi-Label CLS,wF1,20.0", "FrenchMedMCQA,MCQA,Hammings,50.0", "FrenchMedMCQA,MCQA,EMR,25.0", "CAS,CLS,wF1,70.0"]
+    assert table()[1:] == ["CAS,POS,F1,50.0", "MorFITT,Multi-Label CLS,wF1,20.0", 'FrenchMedMCQA,"MCQA, several answers",Hammings,50.0', 'FrenchMedMCQA,"MCQA, several answers",EMR,25.0', "CAS,CLS,wF1,70.0"]
 
     # `config.yaml` gives it to every task that has this score: the classifications, whatever the number of their labels
     (runs.repository / "config.yaml").write_text("offline: True\nmain_metric: accuracy\n")
@@ -950,7 +957,7 @@ def test_main_score_that_a_file_gives_to_a_task_is_collected(runs):
     assert collected["cas|cls|1.0"] == {"accuracy": [0.9], "macro_f1": [0.6], "weighted_f1": [0.7]} and list(collected["cas|cls|1.0"]) == ["accuracy", "macro_f1", "weighted_f1"]
     assert collected["morfitt|cls|1.0"]["accuracy"] == [0.4] and collected["cas|pos|1.0"] == of_the_benchmark["cas|pos|1.0"]
     assert read_json(runs.reports / "overall_averaged_metrics.json")["some/model"]["cas|cls|1.0"]["accuracy"] == pytest.approx(0.9)
-    assert table()[1:] == ["CAS,POS,F1,50.0", "MorFITT,Multi-Label CLS,Acc,40.0", "FrenchMedMCQA,MCQA,Hammings,50.0", "FrenchMedMCQA,MCQA,EMR,25.0", "CAS,CLS,Acc,90.0"]
+    assert table()[1:] == ["CAS,POS,F1,50.0", "MorFITT,Multi-Label CLS,Acc,40.0", 'FrenchMedMCQA,"MCQA, several answers",Hammings,50.0', 'FrenchMedMCQA,"MCQA, several answers",EMR,25.0', "CAS,CLS,Acc,90.0"]
 
     # The YAML file of a task gives the one of this task, and a task that has two scores in the table then has one
     for recipe, file, score in (("cas", "pos.yaml", "overall_recall"), ("frenchmedmcqa", "mcqa.yaml", "exact_match"), ("cas", "cls.yaml", "macro_f1")):
@@ -963,12 +970,12 @@ def test_main_score_that_a_file_gives_to_a_task_is_collected(runs):
     collected = runs.results()["some/model"]
     assert collected["cas|pos|1.0"] == {"overall_recall": [0.125], "overall_f1": [0.5], "overall_accuracy": [0.75]}
     assert collected["frenchmedmcqa|mcqa|1.0"] == {"exact_match": [0.25], "hamming_score": [0.5]} and list(collected["frenchmedmcqa|mcqa|1.0"]) == ["exact_match", "hamming_score"]
-    assert table()[1:] == ["CAS,POS,R,12.5", "MorFITT,Multi-Label CLS,Acc,40.0", "FrenchMedMCQA,MCQA,EMR,25.0", "CAS,CLS,Acc,90.0"]
+    assert table()[1:] == ["CAS,POS,R,12.5", "MorFITT,Multi-Label CLS,Acc,40.0", 'FrenchMedMCQA,"MCQA, several answers",EMR,25.0', "CAS,CLS,Acc,90.0"]
     # Without `config.yaml`, the YAML file of the classification gives its own
     (runs.repository / "config.yaml").unlink()
     assert runs.collect_and_average_scores().returncode == 0
     assert list(runs.results()["some/model"]["cas|cls|1.0"]) == ["macro_f1", "weighted_f1"] and list(runs.results()["some/model"]["morfitt|cls|1.0"]) == ["macro_f1", "weighted_f1"]
-    assert table()[1:] == ["CAS,POS,R,12.5", "MorFITT,Multi-Label CLS,wF1,20.0", "FrenchMedMCQA,MCQA,EMR,25.0", "CAS,CLS,mF1,60.0"]
+    assert table()[1:] == ["CAS,POS,R,12.5", "MorFITT,Multi-Label CLS,wF1,20.0", 'FrenchMedMCQA,"MCQA, several answers",EMR,25.0', "CAS,CLS,mF1,60.0"]
 
     # A run whose results do not have the main score of its task: a run of the first scripts, for instance
     (runs.repository / "config.yaml").write_text("main_metric: accuracy\n")
@@ -984,6 +991,54 @@ def test_main_score_that_a_file_gives_to_a_task_is_collected(runs):
     assert completed.returncode == 1 and "Traceback" not in completed.stderr
     assert completed.stderr.splitlines()[-1] == (f"`main_metric`: 'weighted_f1' is not a score of cas-pos, in {runs.repository / 'recipes' / 'fr' / 'cas' / 'yaml' / 'pos.yaml'}. "
                                                  "The main score of this task is one of the scores of its test set: overall_f1, overall_accuracy, overall_precision, overall_recall.")
+
+
+def test_accuracy_of_the_questions_that_have_one_right_answer_is_collected(runs):
+    """Their accuracy is what is collected of their runs and what the table shows, read as the exact match ratio in the results of the runs of before: the other questions have their two scores."""
+    today = {"accuracy": 0.5, "hamming_score": 0.5, "exact_match": 0.5}
+    run_with_scores(runs, "today", "medexpqa-mcqa", today, seed=0)
+    # A run of before: its results have no accuracy, which they have as their exact match ratio. It is averaged with the runs of today
+    run_with_scores(runs, "before", "medexpqa-mcqa", {"hamming_score": 0.5, "exact_match": 0.5}, seed=1)
+    # A decoder that named several answers to some questions, before: they count for a part in its Hamming score, and are wrong answers
+    run_with_scores(runs, "writer", "mediqal-mcqa_mcqu", {"hamming_score": 0.375, "exact_match": 0.25}, seed=0)
+    run_with_scores(runs, "candidates", "frbmedqa-mcqa", {"accuracy": 0.75, "hamming_score": 0.75, "exact_match": 0.75}, seed=0)
+    run_with_scores(runs, "several", "frenchmedmcqa-mcqa", {"hamming_score": 0.5, "exact_match": 0.25}, seed=0)
+    run_with_scores(runs, "sets", "mediqal-mcqa_mcqm", {"hamming_score": 0.625, "exact_match": 0.125}, seed=0)
+    # The same task in another language of its corpus, and the questions of a corpus of another language
+    run_with_scores(runs, "spanish", "medexpqa-mcqa@es", {"accuracy": 0.25, "hamming_score": 0.25, "exact_match": 0.25}, seed=0)
+    run_with_scores(runs, "of_another_corpus", "headqa-mcqa", {"accuracy": 0.125, "hamming_score": 0.125, "exact_match": 0.125}, seed=0)
+    completed = runs.collect_and_average_scores()
+    assert completed.returncode == 0 and "Main scores" not in completed.stdout, completed.stderr[-3000:]
+    assert runs.results()["some/model"] == {
+        "medexpqa|mcqa|1.0": {"accuracy": [0.5, 0.5]}, "mediqal|mcqa_mcqu|1.0": {"accuracy": [0.25]}, "frbmedqa|mcqa|1.0": {"accuracy": [0.75]},
+        "frenchmedmcqa|mcqa|1.0": {"hamming_score": [0.5], "exact_match": [0.25]}, "mediqal|mcqa_mcqm|1.0": {"hamming_score": [0.625], "exact_match": [0.125]},
+        "medexpqa|mcqa@es|1.0": {"accuracy": [0.25]}, "headqa|mcqa|1.0": {"accuracy": [0.125]},
+    }
+    completed = run_tool("build-excel-table-of-scores", runs.repository, "--nb-run", "1", "--csv", cwd=runs.elsewhere)
+    assert completed.returncode == 0 and " has no " not in completed.stderr, completed.stderr[-3000:]
+    # The table of the benchmark names the questions by the number of their right answers
+    assert [line for line in completed.stdout.splitlines() if line and not line.endswith(",")][1:] == [
+        'FrenchMedMCQA,"MCQA, several answers",Hammings,50.0', 'FrenchMedMCQA,"MCQA, several answers",EMR,25.0',
+        'MediQAl,"MCQA, one answer",Acc,25.0', 'MediQAl,"MCQA, several answers",Hammings,62.5', 'MediQAl,"MCQA, several answers",EMR,12.5',
+        'MedExpQA,"MCQA, one answer",Acc,50.0', 'FrBMedQA,"MCQA, one answer",Acc,75.0']
+
+    # A file gives another main score to one of these tasks: it is collected with the accuracy, and is the row of the task
+    (runs.repository / "recipes" / "fr" / "medexpqa" / "yaml").mkdir(parents=True)
+    (runs.repository / "recipes" / "fr" / "medexpqa" / "yaml" / "mcqa.yaml").write_text("main_metric: hamming_score\n")
+    (runs.repository / "runs" / "medexpqa-mcqa" / "before.json").unlink()
+    run_with_scores(runs, "today", "medexpqa-mcqa", {"accuracy": 0.5, "hamming_score": 0.625, "exact_match": 0.5}, seed=0)
+    completed = runs.collect_and_average_scores()
+    assert completed.returncode == 0 and "Main scores that the files give: hamming_score for medexpqa-mcqa, hamming_score for medexpqa-mcqa@es.\n" in completed.stdout, completed.stderr[-3000:]
+    collected = runs.results()["some/model"]
+    assert collected["medexpqa|mcqa|1.0"] == {"hamming_score": [0.625], "accuracy": [0.5]} and list(collected["medexpqa|mcqa|1.0"]) == ["hamming_score", "accuracy"]
+    assert collected["frbmedqa|mcqa|1.0"] == {"accuracy": [0.75]}
+    completed = run_tool("build-excel-table-of-scores", runs.repository, "--nb-run", "1", "--csv", cwd=runs.elsewhere)
+    assert 'MedExpQA,"MCQA, one answer",Hammings,62.5' in completed.stdout.splitlines() and not [line for line in completed.stdout.splitlines() if line.startswith("MedExpQA,") and "Acc" in line]
+    # The accuracy is not a score of the questions that have several right answers
+    (runs.repository / "recipes" / "fr" / "frenchmedmcqa" / "yaml").mkdir(parents=True)
+    (runs.repository / "recipes" / "fr" / "frenchmedmcqa" / "yaml" / "mcqa.yaml").write_text("main_metric: accuracy\n")
+    completed = runs.collect_and_average_scores()
+    assert completed.returncode == 1 and completed.stderr.splitlines()[-1].endswith("The main score of this task is one of the scores of its test set: hamming_score, exact_match.")
 
 
 def test_evaluations_of_the_models_of_another_task_are_gathered_under_their_own_name(runs):
@@ -1054,8 +1109,27 @@ def test_table_of_the_benchmark_says_the_main_score_that_was_not_collected(runs)
     # A task that has no score at all lacks nothing, and neither does one whose main score is among the scores of one of its models
     results = {"a/model": {"cas|cls|1.0": {"macro_f1": [0.5]}, "morfitt|cls|1.0": {"accuracy": [0.5], "macro_f1": [0.5]}},
                "another/model": {"cas|cls|0.5": {"weighted_f1": [0.5]}, "morfitt|cls|1.0": {"macro_f1": [0.4]}}}
-    assert table.not_collected(results, {"cas-cls": "accuracy", "morfitt-cls": "accuracy", "essai-cls": "accuracy", "cas-pos": "overall_recall"}) == ["cas-cls"]
-    assert table.not_collected(results, {}) == [] and table.not_collected({}, {"cas-cls": "accuracy"}) == []
+    given = "the main score that a file gives to this task"
+    assert table.not_collected(results, {"cas-cls": "accuracy", "morfitt-cls": "accuracy", "essai-cls": "accuracy", "cas-pos": "overall_recall"}) == {"cas-cls": ("accuracy", given)}
+    assert table.not_collected(results, {}) == {} and table.not_collected({}, {"cas-cls": "accuracy"}) == {} == table.not_collected(results, {}, ["cas-cls", "morfitt-cls"])
+
+    # The questions that have one right answer: their accuracy was collected as their exact match ratio before it was their score
+    before = {"a/model": {"medexpqa|mcqa|1.0": {"hamming_score": [0.5], "exact_match": [0.5]}, "frenchmedmcqa|mcqa|1.0": {"hamming_score": [0.5], "exact_match": [0.25]},
+                          "mediqal|mcqa_mcqu|1.0": {"accuracy": [0.5]}}}
+    of_one = "the score of the questions that have one right answer"
+    tasks = ["medexpqa-mcqa", "frenchmedmcqa-mcqa", "mediqal-mcqa_mcqu", "frbmedqa-mcqa", "cas-cls"]
+    assert table.not_collected(before, {}, tasks) == {"medexpqa-mcqa": ("accuracy", of_one)} and table.not_collected(before, {}) == {}
+    # The main score that a file gives to one of these tasks is the one that its row shows
+    assert table.not_collected(before, {"medexpqa-mcqa": "hamming_score"}, tasks) == {}
+    assert table.not_collected(before, {"medexpqa-mcqa": "accuracy", "mediqal-mcqa_mcqu": "exact_match"}, tasks) == {"medexpqa-mcqa": ("accuracy", given), "mediqal-mcqa_mcqu": ("exact_match", given)}
+    (runs.repository / "config.yaml").unlink()
+    (runs.reports / "results.json").write_text(json.dumps({"some/model": before["a/model"]}))
+    completed = run_tool("build-excel-table-of-scores", runs.repository, "--nb-run", "1", "--csv", cwd=runs.elsewhere)
+    assert completed.returncode == 0, completed.stderr[-3000:]
+    lines = completed.stdout.splitlines()
+    assert 'MedExpQA,"MCQA, one answer",Acc,' in lines and 'MediQAl,"MCQA, one answer",Acc,50.0' in lines and 'FrenchMedMCQA,"MCQA, several answers",EMR,25.0' in lines
+    assert [line for line in completed.stderr.splitlines() if " has no " in line] == [
+        f"WARNING:root:{runs.reports / 'results.json'} has no accuracy for medexpqa-mcqa, {of_one}: `python -m drbenchmark.tools.cli collect-and-average-scores` collects it."]
 
 
 def test_rows_of_the_table_of_the_benchmark_have_the_main_score_of_their_task():

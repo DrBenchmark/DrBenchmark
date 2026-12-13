@@ -141,6 +141,8 @@ def test_run_that_is_computed_again_evaluates_its_new_model(run_recipe, tiny_ber
 
 @pytest.mark.parametrize("task, tested, score", [
     ("cas-cls", "essai-cls", "weighted_f1"), ("clister-regr", "deft2020-regr", "edrm"), ("frenchmedmcqa-mcqa", "mediqal-mcqa_mcqm", "hamming_score"), ("cas-pos", "essai-pos", "overall_f1"),
+    # Questions that have one right answer: their accuracy
+    ("mediqal-mcqa_mcqu", "medexpqa-mcqa", "accuracy"),
 ])
 def test_each_kind_of_task_is_tested_on_another_corpus(task, tested, score, run_recipe, tiny_bert):
     """One class, a similarity score, the answers of a question and the labels of words: the examples of the other corpus are read by the script of its own task."""

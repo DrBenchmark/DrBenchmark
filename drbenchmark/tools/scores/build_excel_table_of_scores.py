@@ -12,9 +12,10 @@ import argparse
 
 import pandas as pd
 
+from ...metrics import registry
 from ...protocol import NB_RUNS
 from ... import paths
-from .collect_and_average_scores import main_metrics
+from .collect_and_average_scores import main_metrics, score_to_collect
 
 
 dataset2pretty = {
@@ -99,17 +100,14 @@ order = [
     ('pxcorpus', 'cls', 'weighted_f1'),
 
     # the corpora that were added since the paper
-    ('mediqal', 'mcqa_mcqu', 'hamming_score'),
-    ('mediqal', 'mcqa_mcqu', 'exact_match'),
+    ('mediqal', 'mcqa_mcqu', 'accuracy'),
     ('mediqal', 'mcqa_mcqm', 'hamming_score'),
     ('mediqal', 'mcqa_mcqm', 'exact_match'),
-    ('medexpqa', 'mcqa', 'hamming_score'),
-    ('medexpqa', 'mcqa', 'exact_match'),
+    ('medexpqa', 'mcqa', 'accuracy'),
     ('parhaf', 'cls', 'weighted_f1'),
     ('fracco', 'ner', 'overall_f1'),
     ('frasimed', 'ner', 'overall_f1'),
-    ('frbmedqa', 'mcqa', 'hamming_score'),
-    ('frbmedqa', 'mcqa', 'exact_match'),
+    ('frbmedqa', 'mcqa', 'accuracy'),
 
     # not displayed on the drbenchmark website
     ('cas', 'cls', 'weighted_f1'),
@@ -119,6 +117,21 @@ order = [
     ('essai', 'ner_neg', 'overall_f1'),
     ('essai', 'ner_spec', 'overall_f1')
 ]
+
+
+def pretty_task(dataset, task):
+    """The name of a task in the table: None for a task that the table does not name.
+
+    The name of a task of questions does not say how many right answers its questions have:
+    the table says it, `MCQA, one answer` or `MCQA, several answers`, for the tasks of the table of
+    the tasks.
+    """
+    name = f"{dataset}-{task}"
+    if registry.one_answer(name):
+        return task2pretty["mcqa_mcqu"]
+    if name in registry.CHECKPOINTS and registry.kind_of(name) is registry.MULTIPLE_CHOICE:
+        return task2pretty["mcqa_mcqm"]
+    return task2pretty.get(task)
 
 
 def rows_of_the_table(main):
@@ -134,17 +147,19 @@ def rows_of_the_table(main):
     return rows
 
 
-def not_collected(results, main):
-    """The tasks that have scores, and none for the main score that a file gives to them: the scores were collected before the file said so.
+def not_collected(results, main, tasks=()):
+    """The tasks that have scores, and none for a score that the table shows for them: {task: (score, words)}. Their scores were collected before the table showed this one.
 
-    `results` are the scores of the runs, {model: {`dataset|task|proportion`: {score: values}}}, and
-    `main` the main score that a file gives to a task, by the name of the task.
+    `results` are the scores of the runs, {model: {`dataset|task|proportion`: {score: values}}},
+    `main` the main score that a file gives to a task, by the name of the task, and `tasks` the
+    other tasks of the table. See `score_to_collect`.
     """
     collected = {}
     for of_a_model in results.values():
         for key, scores in of_a_model.items():
             collected.setdefault("-".join(key.split("|")[:2]), set()).update(scores)
-    return [name for name, score in main.items() if name in collected and score not in collected[name]]
+    expected = {name: score_to_collect(name, main) for name in dict.fromkeys((*main, *tasks))}
+    return {name: (score, why) for name, (score, why) in expected.items() if score is not None and name in collected and score not in collected[name]}
 
 
 def arguments():
@@ -177,8 +192,8 @@ def main():
     # The rows of the table: the tool that collected the scores read the main scores of the tasks in the same files
     main = main_metrics(f"{dataset}-{'cls' if task == 'mcls' else task}" for dataset, task in dict.fromkeys((dataset, task) for dataset, task, _ in order))
     rows = rows_of_the_table(main)
-    for name in not_collected(res, main):
-        logging.warning(f"{args.results} has no {main[name]} for {name}, the main score that a file gives to this task: "
+    for name, (score, why) in not_collected(res, main, [f"{dataset}-{'cls' if task == 'mcls' else task}" for dataset, task, _ in rows]).items():
+        logging.warning(f"{args.results} has no {score} for {name}, {why}: "
                         "`python -m drbenchmark.tools.cli collect-and-average-scores` collects it.")
 
     df = pd.DataFrame(
@@ -221,7 +236,7 @@ def main():
         # Remove the level of the proportion of the training set
         df.columns = df.columns.droplevel(1)
         df = df.round(2)
-        df['task'] = df['task'].map(task2pretty.get)
+        df['task'] = [pretty_task(dataset, task) for dataset, task in zip(df['dataset'], df['task'])]
         df['dataset'] = df['dataset'].map(dataset2pretty.get)
         df['metric'] = df['metric'].map(metric2pretty.get)
         return df.set_index(['dataset', 'task', 'metric'])

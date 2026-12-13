@@ -133,6 +133,14 @@ def test_scores_of_several_right_answers():
     assert multiple_choice.hamming(["a"], ["b"]) == 0.0
     assert multiple_choice.exact_match(["ab", "c"], ["ba", "d"]) == 0.5
     assert multiple_choice.scores(["a", "bc", "e"], ["ab", "bc", "d"]) == {"hamming_score": 0.5, "exact_match": pytest.approx(1 / 3)}
+    # One right answer: the accuracy of the questions comes first, and is their exact match ratio
+    of_one = multiple_choice.scores(["a", "c", "e", "b"], ["a", "d", "e", "c"], one_answer=True)
+    assert of_one == {"accuracy": 0.5, "hamming_score": 0.5, "exact_match": 0.5} and list(of_one) == ["accuracy", "hamming_score", "exact_match"]
+    assert all(type(value) is float for value in of_one.values())
+    # A decoder may name several answers to such a question: it is a wrong answer for the accuracy, and counts for a part in the Hamming score
+    assert multiple_choice.scores(["a", "c"], ["ab", "c"], one_answer=True) == {"accuracy": 0.5, "hamming_score": 0.75, "exact_match": 0.5}
+    # Questions that have several right answers have no accuracy: what scores them says how many they have
+    assert list(multiple_choice.scores(["a", "c"], ["ab", "c"])) == list(multiple_choice.scores(["a"], ["a"], one_answer=False)) == ["hamming_score", "exact_match"]
 
 
 def test_scores_are_printed_for_the_whole_then_for_each_class():
@@ -147,7 +155,9 @@ def test_scores_are_printed_for_the_whole_then_for_each_class():
 # The scores of an example that has no prediction
 # ---------------------------------------------------------------------------------------------
 
-QUESTION = questions.Task(dataset="Some/Dataset", build_text=None, inputs={"question": "text"}, labels=questions.LETTERS)
+QUESTION = questions.Task(dataset="Some/Dataset", build_text=None, inputs={"question": "text"}, labels=questions.sets_of_answers())
+# Questions that have one right answer: each class is one answer
+ONE_ANSWER = questions.Task(dataset="Some/Dataset", build_text=None, inputs={"question": "text"}, labels=questions.LETTERS)
 SENTENCE = classes.Task(dataset="Some/Dataset", build_text=None, inputs={"text": "text"})
 CLASSES = ["negation_speculation", "negation", "neutral", "speculation"]
 
@@ -156,6 +166,9 @@ def test_question_without_a_prediction_has_no_right_answer():
     scores = QUESTION.metrics(["ab", "c", "de"], ["ab", None, "d"], questions.LETTERS)
     assert scores == {"hamming_score": pytest.approx((1 + 0 + 0.5) / 3), "exact_match": pytest.approx(1 / 3)}
     assert QUESTION.metrics(["ab"], [None], questions.LETTERS) == {"hamming_score": 0.0, "exact_match": 0.0}
+    # One right answer: the question is wrong for its accuracy, which comes first
+    assert ONE_ANSWER.metrics(["a", "c"], ["a", None], questions.LETTERS) == {"accuracy": 0.5, "hamming_score": 0.5, "exact_match": 0.5}
+    assert list(ONE_ANSWER.metrics(["a"], [None], questions.LETTERS).items()) == [("accuracy", 0.0), ("hamming_score", 0.0), ("exact_match", 0.0)]
 
 
 def test_example_without_a_prediction_is_wrong_for_its_class_and_is_no_class():
@@ -297,11 +310,34 @@ def test_table_of_the_benchmark_has_the_scores_of_the_registry():
     for corpus, detail, metric in build_excel_table_of_scores.order:
         # In the table, `mcls` is a classification with several labels
         rows.setdefault((corpus, detail.replace("mcls", "cls")), []).append(metric)
-    expected = {(task.recipe, task.name.split("-")[1]): list(registry.kind_of(task.name).table) for task in ALL_TASKS if task.recipe != "deft2019"}
+    expected = {(task.recipe, task.name.split("-")[1]): list(registry.scored_as(task.name).table) for task in ALL_TASKS if task.recipe != "deft2019"}
     assert rows == expected
     # Every score that a task may have as its main one has a name in the table: the ones of the benchmark, and the ones that a file may give to a task
     assert set(build_excel_table_of_scores.metric2pretty) == {name for task in ("a-ner", "a-cls", "a-mcqa", "a-regr") for name in registry.may_be_main(task)}
     assert {name for kind in registry.KINDS for name in kind.table} < set(build_excel_table_of_scores.metric2pretty)
+    # The questions that have one right answer have one row, their accuracy, and the other ones the two rows of their scores
+    assert rows["medexpqa", "mcqa"] == rows["mediqal", "mcqa_mcqu"] == rows["frbmedqa", "mcqa"] == ["accuracy"]
+    assert rows["frenchmedmcqa", "mcqa"] == rows["mediqal", "mcqa_mcqm"] == ["hamming_score", "exact_match"]
+    assert set(registry.may_be_main("medexpqa-mcqa")) < set(build_excel_table_of_scores.metric2pretty)
+
+
+def test_table_names_the_questions_by_the_number_of_their_right_answers():
+    """`MCQA, one answer` or `MCQA, several answers`, for the tasks of the table of the tasks: the name of a task does not say it."""
+    pretty = build_excel_table_of_scores.pretty_task
+    assert pretty("mediqal", "mcqa_mcqu") == pretty("medexpqa", "mcqa") == pretty("frbmedqa", "mcqa") == "MCQA, one answer"
+    assert pretty("frenchmedmcqa", "mcqa") == pretty("mediqal", "mcqa_mcqm") == "MCQA, several answers"
+    # The questions of the corpora of the other languages have one right answer, as the ones of a task in another language of its corpus
+    for task in OF_OTHER_CORPORA:
+        if task.kind == "mcqa":
+            assert pretty(task.recipe, "mcqa") == "MCQA, one answer", task.name
+    assert pretty("medexpqa", "mcqa@es") == "MCQA, one answer"
+    # Questions of one's own are not known to have one: they are questions, and a task that the table does not name has no name
+    assert pretty("mine", "mcqa") == "MCQA" and pretty("mine", "mcqa_of_mine") is None and pretty("mine", "something") is None
+    # The other tasks are named by what follows their recipe
+    assert (pretty("frenchmedmcqa", "cls"), pretty("morfitt", "mcls"), pretty("cas", "ner_neg"), pretty("clister", "regr")) == ("CLS", "Multi-Label CLS", "NER Neg", "STS")
+    names = {(dataset, task): pretty(dataset, task) for dataset, task, _ in build_excel_table_of_scores.order}
+    assert None not in names.values() and {name for (_, task), name in names.items() if "mcqa" in task} == {"MCQA, one answer", "MCQA, several answers"}
+    assert [dataset for (dataset, _), name in names.items() if name == "MCQA, one answer"] == ["mediqal", "medexpqa", "frbmedqa"]
 
 
 def test_score_that_chooses_the_checkpoint():
@@ -334,6 +370,13 @@ def test_score_that_chooses_the_checkpoint():
     # The Hamming score of the questions, the first score of their table: the task says it to what fine-tunes an encoder for it
     assert registry.MULTIPLE_CHOICE.checkpoint == "hamming_score" == registry.MULTIPLE_CHOICE.table[0] and registry.MULTIPLE_CHOICE.checkpoint in registry.MULTIPLE_CHOICE.validation
     assert (classes.Task.metric_for_best_model, questions.Task.metric_for_best_model) == ("weighted_f1", "hamming_score")
+    # Questions whose classes are each one answer have one right answer: their task chooses on their accuracy, which is their score
+    several = questions.Task(dataset="Some/Dataset", build_text=None, inputs={}, labels=questions.sets_of_answers())
+    one = questions.Task(dataset="Some/Dataset", build_text=None, inputs={}, labels=questions.LETTERS)
+    assert (several.one_answer, several.metric_for_best_model) == (False, "hamming_score") and (one.one_answer, one.metric_for_best_model) == (True, "accuracy")
+    # One class that is a set of answers is enough for the questions to have several
+    assert questions.Task(dataset="Some/Dataset", build_text=None, inputs={}, labels=["a", "b", "ab"]).metric_for_best_model == "hamming_score"
+    assert registry.ONE_RIGHT_ANSWER.checkpoint == "accuracy" == registry.ONE_RIGHT_ANSWER.table[0] and registry.ONE_RIGHT_ANSWER.checkpoint in registry.ONE_RIGHT_ANSWER.validation
     assert registry.MULTI_LABEL_CLASSIFICATION.scores == registry.CLASSIFICATION.scores
     # The EDRM of a similarity, the score of its table: the runs of this kind say that they keep the epoch of the highest one, which the other kinds always kept
     assert (registry.SIMILARITY.checkpoint, registry.SIMILARITY.kept_epoch) == ("edrm", "highest edrm") and registry.SIMILARITY.checkpoint in registry.SIMILARITY.table
@@ -341,7 +384,7 @@ def test_score_that_chooses_the_checkpoint():
     # several labels always kept it, and the other kinds the epoch of their own score: they say nothing
     assert [kind.kept_epoch for kind in registry.KINDS] == [None, "highest weighted_f1", "highest hamming_score", "highest edrm"]
     assert registry.MULTI_LABEL_CLASSIFICATION.kept_epoch is None and registry.SEVERAL_LABELS == ("morfitt-cls", "deft2021-cls")
-    # The questions chose their checkpoint on their accuracy, their exact match ratio: the ones that have one right answer have no other Hamming score, and keep the epoch that they kept
+    # The questions chose their checkpoint on their accuracy, their exact match ratio: the ones that have one right answer are chosen on it, which is their score, and keep the epoch that they kept
     assert registry.ONE_ANSWER == ("mediqal-mcqa_mcqu", "medexpqa-mcqa", "frbmedqa-mcqa")
     said = {task.name: registry.kept_epoch_of(task.name) for task in ALL_TASKS}
     assert {name for name, epoch in said.items() if epoch == "highest weighted_f1"} == {
@@ -356,6 +399,7 @@ def test_score_that_chooses_the_checkpoint():
 
     answers = (["a", "c", "e", "b"], ["a", "d", "e", "c"])
     assert multiple_choice.scores(*answers) == {"hamming_score": 0.5, "exact_match": 0.5}
+    assert multiple_choice.scores(*answers, one_answer=True) == {"accuracy": 0.5, "hamming_score": 0.5, "exact_match": 0.5}
     assert multiple_choice.scores(["ab", "c"], ["a", "c"]) == {"hamming_score": 0.75, "exact_match": 0.5}
     # An error is better when it is lower: no kind chooses its checkpoint with one, and the results of the runs that did still name it
     assert registry.LOWER_IS_BETTER == {"rmse"} and not any(kind.checkpoint in registry.LOWER_IS_BETTER for kind in registry.KINDS)
@@ -367,6 +411,12 @@ def test_scores_that_a_task_may_have_as_its_main_one():
     assert registry.may_be_main("cas-cls") == registry.may_be_main("morfitt-cls") == ("macro_f1", "weighted_f1", "accuracy")
     assert registry.may_be_main("frenchmedmcqa-mcqa") == ("hamming_score", "exact_match") and registry.may_be_main("clister-regr") == ("edrm", "spearman_correlation_coef")
     assert registry.may_be_main("corpus-something") is None
+    # Questions that have one right answer: their accuracy, then the two scores of the other questions. The tasks of the table whose questions do, in any language
+    for task in ("medexpqa-mcqa", "mediqal-mcqa_mcqu", "frbmedqa-mcqa", "medexpqa-mcqa@es", "headqa-mcqa"):
+        assert registry.may_be_main(task) == ("accuracy", "hamming_score", "exact_match") and registry.main_scores_of(task) == ("accuracy",), task
+        assert registry.main_scores_of(task, "hamming_score") == ("hamming_score",)
+    # The accuracy is not a score of the other questions: the one of their classes is their exact match ratio
+    assert registry.may_be_main("mediqal-mcqa_mcqm") == registry.may_be_main("mine-mcqa") == ("hamming_score", "exact_match") == registry.main_scores_of("mine-mcqa")
     # The scores of the table of the benchmark, unless a task is given one
     for kind, table in (("ner", ("overall_f1",)), ("cls", ("weighted_f1",)), ("mcqa", ("hamming_score", "exact_match")), ("regr", ("edrm", "spearman_correlation_coef"))):
         assert registry.main_scores_of(f"corpus-{kind}") == table == KINDS[kind].table and set(table) <= set(registry.may_be_main(f"corpus-{kind}"))
@@ -401,6 +451,93 @@ def test_scores_that_a_task_may_have_as_its_main_one():
     assert registry.every_score_of("morfitt-cls", computed["morfitt-cls"])["accuracy"] == pytest.approx(2 / 3)
 
 
+def test_questions_that_have_one_right_answer_are_scored_by_their_accuracy():
+    """The name of a task does not say how many right answers its questions have: the registry lists the tasks whose questions have one, and their score is their accuracy."""
+    # The tasks of the benchmark, and the ones of the corpora of the other languages, whose questions all have one
+    assert registry.ONE_ANSWER == ("mediqal-mcqa_mcqu", "medexpqa-mcqa", "frbmedqa-mcqa")
+    assert registry.OF_OTHER_CORPORA["accuracy"] == ("headqa-mcqa", "headqav2-mcqa", "medqait-mcqa", "medmcqait-mcqa", "medqadutch-mcqa")
+    of_the_table = {task.name for task in ALL_TASKS + OF_OTHER_CORPORA if task.kind == "mcqa"}
+    assert len(of_the_table) == 10 and {name for name in of_the_table if not registry.one_answer(name)} == {"frenchmedmcqa-mcqa", "mediqal-mcqa_mcqm"}
+    assert {task.name for task in ALL_TASKS + OF_OTHER_CORPORA if registry.one_answer(task.name)} < of_the_table
+    # In any language of their corpus, and no other task: questions of one's own are not known to have one
+    assert registry.one_answer("medexpqa-mcqa@es") and registry.one_answer("headqav2-mcqa@it") and not registry.one_answer("mediqal-mcqa_mcqm@es")
+    assert not registry.one_answer("mine-mcqa") and not registry.one_answer("frenchmedmcqa-cls") and not registry.one_answer("")
+
+    # Their kind, by their scores: their name still says that they are questions, which is what tells the tasks that may be tested together
+    one = registry.ONE_RIGHT_ANSWER
+    assert registry.scored_as("medexpqa-mcqa") is one is registry.scored_as("headqa-mcqa") is registry.scored_as("medexpqa-mcqa@it") is registry.scored_as("frbmedqa-mcqa")
+    assert registry.kind_of("medexpqa-mcqa") is registry.MULTIPLE_CHOICE is registry.kind_for("medexpqa-mcqa") is registry.scored_as("frenchmedmcqa-mcqa") is registry.scored_as("mine-mcqa")
+    assert registry.scored_as("cas-cls") is registry.CLASSIFICATION is registry.scored_as("morfitt-cls") and registry.scored_as("cas-pos") is registry.TOKEN_CLASSIFICATION
+    assert registry.scored_as("corpus-something") is None and one not in registry.KINDS and one.words == ()
+    # The accuracy in the tables and for the checkpoint. Nothing is said of the epoch that a run keeps: it is the one that the runs of these tasks always kept
+    assert (one.table, one.checkpoint, one.kept_epoch, one.validation) == (("accuracy",), "accuracy", None, ("accuracy",))
+    assert [(score.name, score.short) for score in one.scores] == [("accuracy", "accuracy")] and one.others == registry.MULTIPLE_CHOICE.scores and registry.MULTIPLE_CHOICE.others == ()
+    for task in ("medexpqa-mcqa", "mediqal-mcqa_mcqu", "frbmedqa-mcqa", "headqa-mcqa", "medqadutch-mcqa", "medexpqa-mcqa@es"):
+        assert registry.kept_epoch_of(task) is None and registry.checkpoint_of(task) == "accuracy", task
+    assert registry.kept_epoch_of("frenchmedmcqa-mcqa") == registry.kept_epoch_of("mediqal-mcqa_mcqm") == registry.kept_epoch_of("mine-mcqa") == "highest hamming_score"
+    assert registry.checkpoint_of("frenchmedmcqa-mcqa") == registry.checkpoint_of("mediqal-mcqa_mcqm") == "hamming_score" and registry.checkpoint_of("mine-mcqa") is None
+
+    # What is kept of a run: its accuracy. The results of a run of before have it as their exact match ratio, and are read as they are
+    today, earlier = {"accuracy": 0.5, "hamming_score": 0.625, "exact_match": 0.5}, {"hamming_score": 0.625, "exact_match": 0.5}
+    for metrics in (today, earlier):
+        assert registry.scores_of("medexpqa-mcqa", metrics) == {"accuracy": 0.5} == registry.scores_of("headqa-mcqa", metrics) == registry.scores_of("medexpqa-mcqa@es", metrics)
+        every = registry.every_score_of("medexpqa-mcqa", metrics)
+        assert every == today and list(every) == ["accuracy", "hamming_score", "exact_match"] == list(registry.may_be_main("medexpqa-mcqa"))
+        # The main score that the task is given comes first, with its accuracy
+        of_another = registry.scores_of("medexpqa-mcqa", metrics, "hamming_score")
+        assert of_another == {"hamming_score": 0.625, "accuracy": 0.5} and list(of_another) == ["hamming_score", "accuracy"]
+        assert registry.scores_of("medexpqa-mcqa", metrics, "accuracy") == {"accuracy": 0.5}
+        # Where the runs are listed: the accuracy of the task, and the two scores of the questions for a task whose questions are not known to have one
+        assert registry.shown_scores(metrics, "medexpqa-mcqa") == {"accuracy": 0.5} == registry.shown_scores(metrics, "headqa-mcqa")
+        assert registry.shown_scores(metrics) == registry.shown_scores(metrics, "frenchmedmcqa-mcqa") == registry.shown_scores(metrics, "mine-mcqa") == {"hamming": 0.625, "exact_match": 0.5}
+        # A task whose name does not say its kind has the scores of the kind that its metrics are the ones of
+        assert registry.shown_scores(metrics, "mycorpus-other") == registry.shown_scores(metrics, "") == registry.shown_scores(metrics, None) == {"hamming": 0.625, "exact_match": 0.5}
+        # The other questions are scored as they were
+        assert registry.scores_of("frenchmedmcqa-mcqa", metrics) == earlier == registry.scores_of("mine-mcqa", metrics) == registry.every_score_of("mine-mcqa", metrics)
+    # The accuracy that a run wrote is the one that is read, where it has one
+    assert registry.scores_of("medexpqa-mcqa", {"accuracy": 0.75, "hamming_score": 0.5, "exact_match": 0.25}) == {"accuracy": 0.75}
+    # Results that have neither have no score for these questions
+    with pytest.raises(KeyError, match="exact_match"):
+        registry.scores_of("medexpqa-mcqa", {"hamming_score": 0.5})
+    assert registry.shown_scores({"hamming_score": 0.5}, "medexpqa-mcqa") is None is registry.shown_scores({"something": 0.5}, "mycorpus-other")
+
+
+def test_score_that_had_another_name_is_read_under_it_in_the_results_of_before():
+    """`earlier` is where a score is in the results of the runs that were computed before it had its name: it is read there when it is not under its name."""
+    score = registry.Score("accuracy", ("accuracy",), "accuracy", earlier=("exact_match",))
+    assert registry.ACCURACY_OF_QUESTIONS == score and score.of({"accuracy": 0.5, "exact_match": 0.25}) == 0.5 and score.of({"exact_match": 0.25}) == 0.25
+    with pytest.raises(KeyError, match="exact_match"):
+        score.of({"hamming_score": 0.5})
+    # A score that is several keys deep: what its first key leads to may not be what has it
+    nested = registry.Score("macro_f1", ("macro avg", "f1-score"), "macro_f1", earlier=("f1_macro",))
+    assert nested.of({"macro avg": {"f1-score": 0.5}, "f1_macro": 0.25}) == 0.5 and nested.of({"macro avg": 0.75, "f1_macro": 0.25}) == 0.25
+    assert nested.of({"f1_macro": 0.25}) == 0.25
+    # No other score of the registry had another name: one that is not in the results of a run is missing, under its name
+    named_before = [score for kind in (*registry.KINDS, registry.MULTI_LABEL_CLASSIFICATION, registry.ONE_RIGHT_ANSWER) for score in kind.scores + kind.others if score.earlier is not None]
+    assert named_before == [registry.ACCURACY_OF_QUESTIONS]
+    with pytest.raises(KeyError, match="overall_f1"):
+        registry.TOKEN_CLASSIFICATION.scores[0].of({"f1": 0.5})
+    with pytest.raises(TypeError):
+        registry.CLASSIFICATION.scores[0].of({"macro avg": 0.5})
+
+
+@pytest.mark.parametrize("task", [task for task in ALL_TASKS + OF_OTHER_CORPORA if task.kind == "mcqa"], ids=task_ids)
+def test_questions_of_a_task_have_one_right_answer_when_its_classes_are_single_answers(task):
+    """What the registry says of the questions of each task of the table is what the classes of its script say: one answer each, or sets of answers."""
+    defined = registry_of_tasks().load(task.name)
+    if isinstance(defined, questions.Task):
+        assert defined.one_answer == registry.one_answer(task.name) == all(len(label) == 1 for label in defined.labels)
+        computed = defined.metrics([defined.labels[0]], [defined.labels[0]], defined.labels)
+    else:
+        # The candidates of FrBMedQA are numbered, and a question has one of them: its task is a classification that has the scores of the questions
+        assert task.name == "frbmedqa-mcqa" and registry.one_answer(task.name)
+        computed = defined.metrics(["3"], ["3"], ["3"])
+    # A run writes the accuracy of the questions that have one right answer, with the scores of the questions
+    assert list(computed) == (["accuracy"] if registry.one_answer(task.name) else []) + ["hamming_score", "exact_match"]
+    assert registry.scores_of(task.name, computed) == dict.fromkeys(registry.scored_as(task.name).table, 1.0)
+    assert defined.metric_for_best_model == registry.scored_as(task.name).checkpoint == ("accuracy" if registry.one_answer(task.name) else "hamming_score")
+
+
 def token_classification_scores(references, predictions):
     from drbenchmark.metrics import seqeval
 
@@ -424,12 +561,17 @@ def test_scores_that_may_choose_a_checkpoint():
     assert registry.SIMILARITY.computed == tuple(similarity.validation([1.0, 2.0], [1.5, 2.5])) == ("edrm", "rmse")
     assert registry.TOKEN_CLASSIFICATION.computed == (*seqeval.OVERALL, "macro_f1")
     assert registry.MULTIPLE_CHOICE.computed == ("hamming_score", "exact_match", "accuracy", "weighted_f1", "precision", "recall")
+    # One right answer: the accuracy of the questions first, which is the one of the classes that they are answered with
+    assert registry.ONE_RIGHT_ANSWER.computed == ("accuracy", "hamming_score", "exact_match", "weighted_f1", "precision", "recall")
     # The score of each kind is one of them, and so is every score that its training shows
-    for kind in (*registry.KINDS, registry.MULTI_LABEL_CLASSIFICATION):
+    for kind in (*registry.KINDS, registry.MULTI_LABEL_CLASSIFICATION, registry.ONE_RIGHT_ANSWER):
         assert kind.checkpoint in kind.computed and set(kind.validation) <= set(kind.computed) and len(set(kind.computed)) == len(kind.computed)
     assert registry.selections_of("cas-cls") == ("accuracy", "weighted_f1", "precision", "recall", "loss") and registry.LOSS == "loss"
     assert registry.selections_of("morfitt-cls") == ("f1_macro", "f1_micro", "f1_weighted", "accuracy", "roc", "loss")
     assert registry.selections_of("clister-regr") == registry.selections_of("mine-regr") == ("edrm", "rmse", "loss")
+    # The name of a task of questions does not say how many right answers they have: the ones of one's own may be given what the ones that have several compute
+    assert registry.selections_of("frenchmedmcqa-mcqa") == registry.selections_of("mine-mcqa") == ("hamming_score", "exact_match", "accuracy", "weighted_f1", "precision", "recall", "loss")
+    assert registry.selections_of("medexpqa-mcqa") == registry.selections_of("headqa-mcqa") == registry.selections_of("medexpqa-mcqa@es") == (*registry.ONE_RIGHT_ANSWER.computed, "loss")
     # The name of a classification of one's own does not say whether its examples have one class or several labels: it may be given the scores of both
     assert registry.selections_of("mine-cls") == ("accuracy", "weighted_f1", "precision", "recall", "f1_macro", "f1_micro", "f1_weighted", "roc", "loss")
     assert registry.selections_of("mine-ner") == registry.selections_of("cas-pos") and registry.selections_of("corpus-something") is None
@@ -437,7 +579,9 @@ def test_scores_that_may_choose_a_checkpoint():
     chosen = {task.name: registry.checkpoint_of(task.name) for task in ALL_TASKS}
     assert {name for name, score in chosen.items() if score == "overall_accuracy"} == set(registry.ON_THE_ACCURACY) and len(registry.ON_THE_ACCURACY) == 9
     assert {name for name, score in chosen.items() if score == "f1_weighted"} == set(registry.SEVERAL_LABELS)
-    assert chosen["cas-pos"] == "overall_f1" and chosen["cas-cls"] == "weighted_f1" and chosen["frbmedqa-mcqa"] == "hamming_score" and chosen["clister-regr"] == "edrm"
+    assert chosen["cas-pos"] == "overall_f1" and chosen["cas-cls"] == "weighted_f1" and chosen["frenchmedmcqa-mcqa"] == "hamming_score" and chosen["clister-regr"] == "edrm"
+    # The accuracy of the questions that have one right answer
+    assert {name for name, score in chosen.items() if score == "accuracy"} == set(registry.ONE_ANSWER) and len(registry.ONE_ANSWER) == 3
     # A task of one's own has the score of its script, which is not known before it is loaded: neither is the one of a name that says no kind
     assert registry.checkpoint_of("mine-ner") is None and registry.checkpoint_of("mine-cls") is None and registry.checkpoint_of("corpus-something") is None
     assert set(registry.CHECKPOINTS) == {task.name for task in ALL_TASKS + OF_OTHER_CORPORA} and len([task for task in ALL_TASKS if task.name in registry.CHECKPOINTS]) == 34
@@ -446,10 +590,17 @@ def test_scores_that_may_choose_a_checkpoint():
     of_the_others = {task: score for score, tasks in registry.OF_OTHER_CORPORA.items() for task in tasks}
     assert set(of_the_others) == {task.name for task in OF_OTHER_CORPORA} and sum(len(tasks) for tasks in registry.OF_OTHER_CORPORA.values()) == len(of_the_others)
     for task, score in of_the_others.items():
-        assert registry.checkpoint_of(task) == score == registry.kind_for(task).checkpoint and score in registry.selections_of(task), task
+        # The questions of these corpora have one right answer, which the name of their task does not say
+        kind = registry.ONE_RIGHT_ANSWER if registry.one_answer(task) else registry.kind_for(task)
+        assert registry.checkpoint_of(task) == score == kind.checkpoint and score in registry.selections_of(task), task
+    assert {task for task in of_the_others if registry.one_answer(task)} == {"headqa-mcqa", "headqav2-mcqa", "medqait-mcqa", "medmcqait-mcqa", "medqadutch-mcqa"}
     # The weighted F1 of several labels is the weighted F1, under the name that their validation gives to it
     assert registry.same_score("weighted_f1", "f1_weighted") and registry.same_score("f1_weighted", "weighted_f1") and registry.same_score("accuracy", "accuracy")
     assert not registry.same_score("weighted_f1", "accuracy") and not registry.same_score("f1_weighted", "f1_macro") and not registry.same_score("f1_weighted", None)
+    # The accuracy of questions that have one right answer is their Hamming score, for an encoder, which gives one answer to a question: it is said for them alone
+    assert registry.same_score("accuracy", "hamming_score", one_answer=True) and registry.same_score("hamming_score", "accuracy", True)
+    assert not registry.same_score("accuracy", "hamming_score") and not registry.same_score("accuracy", "exact_match", one_answer=True)
+    assert registry.same_score("weighted_f1", "f1_weighted", one_answer=True) and not registry.same_score("accuracy", "weighted_f1", one_answer=True)
     assert registry.kind_for("morfitt-cls") is registry.MULTI_LABEL_CLASSIFICATION and registry.kind_for("cas-cls") is registry.CLASSIFICATION
     assert registry.kind_for("corpus-something") is None
     # What a run that is given a score says of the epoch that it keeps: the lowest value of an error and of the loss is the best one
@@ -487,6 +638,12 @@ def test_validation_of_the_questions_computes_what_the_registry_says(tmp_path):
     task = multiple_choice.Task("corpus", build_text=None, inputs={}, labels=labels)
     pred = types.SimpleNamespace(label_ids=np.asarray([0, 2, 1]), predictions=np.asarray([[2.0, 0.0, 1.0], [0.0, 1.0, 3.0], [1.0, 0.0, 2.0]]))
     assert tuple(task.validation(labels)(pred)) == registry.MULTIPLE_CHOICE.computed
+    # One right answer: the accuracy of the questions first. It is the one of the classes that they are answered with, which a training computes after it
+    letters = ["a", "b", "c"]
+    computed = multiple_choice.Task("corpus", build_text=None, inputs={}, labels=letters).validation(letters)(pred)
+    assert tuple(computed) == registry.ONE_RIGHT_ANSWER.computed
+    # An encoder gives one answer to a question: the three scores of the questions are one number
+    assert computed["exact_match"] == computed["hamming_score"] == 2 / 3 and computed["accuracy"] == pytest.approx(2 / 3)
 
 
 @pytest.mark.e2e
@@ -502,7 +659,8 @@ def test_run_says_which_score_chose_its_checkpoint(task, run_recipe, tiny_bert):
     elif isinstance(defined, multi_label_classification.Task):
         expected = registry.MULTI_LABEL_CLASSIFICATION.checkpoint
     else:
-        expected = registry.kind_of(task.name).checkpoint
+        # The questions that have one right answer are chosen on their accuracy, which the name of their task does not say
+        expected = registry.scored_as(task.name).checkpoint
     assert result["validation"]["metric"] == expected
     # The first thing that a training logs is the loss of its first epoch: its first evaluation comes next
     evaluations = [entry for entry in result["trainer_state"]["log_history"] if "eval_loss" in entry]
@@ -590,6 +748,8 @@ def test_file_that_has_what_was_expected_and_what_is_predicted(score, tmp_path):
     ("morfitt-cls", ["cardiology", "cardiology|virology", ""], ["cardiology", "virology", ""], ["  cardiology: precision 1.0000, recall 0.5000, f1-score 0.6667, support 2"]),
     ("clister-regr", ["0", "2.5", "5.0"], ["5", "2.5", "0.0"], ["EDRM: 0.3333", "spearman_correlation_coef: -1.0000"]),
     ("frenchmedmcqa-mcqa", ["a", "bc", "e"], ["ab", "cb", "d"], ["hamming_score: 0.5000", "exact_match: 0.3333"]),
+    # One right answer: the accuracy first. An answer that names two letters, as a decoder may write, is wrong for it and counts for a part in the Hamming score
+    ("medexpqa-mcqa", ["a", "c", "e"], ["ab", "c", "d"], ["accuracy: 0.3333", "hamming_score: 0.5000", "exact_match: 0.3333"]),
 ])
 def test_answers_are_scored(task_name, expected, predicted, lines, score, tmp_path):
     column = registry_of_tasks().load(task_name).reference_column

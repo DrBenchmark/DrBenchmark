@@ -159,7 +159,8 @@ python -m drbenchmark.tools.cli show-prediction-errors --task cas-pos --model Dr
 |:------------------------------------------|:------------------------------------|
 | POS tagging, named-entity recognition     | `overall_f1`, `overall_accuracy`    |
 | Classification (multi-class, multi-label) | `macro_f1`, `weighted_f1`           |
-| Multiple-choice question answering        | `hamming_score`, `exact_match`      |
+| MCQA, several answers                     | `hamming_score`, `exact_match`      |
+| MCQA, one answer                          | `accuracy`                          |
 | Semantic textual similarity               | `edrm`, `spearman_correlation_coef` |
 
 - **The scores are written in `reports/`**: the ones of each run, their averages and their standard deviations, then the tables. The runs of an encoder are gathered under the name of their model, and the ones of a decoder under its name and what they did with it: `model [zero_shot]`, `model [few_shot 5]`, `model [lora]`.
@@ -244,7 +245,7 @@ A task is a Python script and a YAML file in a recipe, with a line in the table 
 | E3C - Task 1           |  2087 |        302 | 1109 | Named Entity Recognition (NER)             | F1                  | [LINK](https://huggingface.co/datasets/DrBenchmark/E3C)           |
 | E3C - Task 2           |   776 |        111 |  222 | Named Entity Recognition (NER)             | F1                  | [LINK](https://huggingface.co/datasets/DrBenchmark/E3C)           |
 | MorFITT                |  1514 |       1022 | 1088 | Multi-label Classification (CLS)           | F1                  | [LINK](https://huggingface.co/datasets/DrBenchmark/MORFITT)       |
-| FrenchMedMCQA - Task 1 |  2171 |        312 |  622 | Multiple-Choice Question Answering (MCQA)  | Hamming Score / EMR | [LINK](https://huggingface.co/datasets/DrBenchmark/FrenchMedMCQA) |
+| FrenchMedMCQA - Task 1 |  2171 |        312 |  622 | Multiple-Choice Question Answering (MCQA), several answers | Hamming Score / EMR | [LINK](https://huggingface.co/datasets/DrBenchmark/FrenchMedMCQA) |
 | FrenchMedMCQA - Task 2 |  2171 |        312 |  622 | Multi-class Classification (CLS)           | F1                  | [LINK](https://huggingface.co/datasets/DrBenchmark/FrenchMedMCQA) |
 | Mantra-GSC - EMEA      |    70 |         10 |   20 | Named Entity Recognition (NER)             | F1                  | [LINK](https://huggingface.co/datasets/DrBenchmark/MANTRAGSC)     |
 | Mantra-GSC - MEDLINE   |    70 |         10 |   20 | Named Entity Recognition (NER)             | F1                  | [LINK](https://huggingface.co/datasets/DrBenchmark/MANTRAGSC)     |
@@ -258,13 +259,13 @@ A task is a Python script and a YAML file in a recipe, with a line in the table 
 | DiaMED                 |   509 |         76 |  154 | Multi-class Classification (CLS)           | F1                  | [LINK](https://huggingface.co/datasets/DrBenchmark/DiaMED)        |
 | PxCorpus - Task 1      |  1386 |        198 |  397 | Named Entity Recognition (NER)             | F1                  | [LINK](https://huggingface.co/datasets/DrBenchmark/PxCorpus)      |
 | PxCorpus - Task 2      |  1386 |        198 |  397 | Multi-class Classification (CLS)           | F1                  | [LINK](https://huggingface.co/datasets/DrBenchmark/PxCorpus)      |
-| MediQAl - MCQU         | 10113 |       2561 | 4343 | Multiple-Choice Question Answering (MCQA)  | Hamming Score / EMR | [LINK](https://huggingface.co/datasets/ANR-MALADES/MediQAl)       |
-| MediQAl - MCQM         |  5767 |       1466 | 3384 | Multiple-Choice Question Answering (MCQA)  | Hamming Score / EMR | [LINK](https://huggingface.co/datasets/ANR-MALADES/MediQAl)       |
-| MedExpQA               |   434 |         63 |  125 | Multiple-Choice Question Answering (MCQA)  | Hamming Score / EMR | [LINK](https://huggingface.co/datasets/HiTZ/MedExpQA)             |
+| MediQAl - MCQU         | 10113 |       2561 | 4343 | Multiple-Choice Question Answering (MCQA), one answer | Accuracy            | [LINK](https://huggingface.co/datasets/ANR-MALADES/MediQAl)       |
+| MediQAl - MCQM         |  5767 |       1466 | 3384 | Multiple-Choice Question Answering (MCQA), several answers | Hamming Score / EMR | [LINK](https://huggingface.co/datasets/ANR-MALADES/MediQAl)       |
+| MedExpQA               |   434 |         63 |  125 | Multiple-Choice Question Answering (MCQA), one answer | Accuracy            | [LINK](https://huggingface.co/datasets/HiTZ/MedExpQA)             |
 | PARHAF                 |  4309 |        621 | 1255 | Multi-class Classification (CLS)           | F1                  | [LINK](https://huggingface.co/datasets/HealthDataHub/PARHAF)      |
 | FRACCO                 | 39521 |       5556 | 11174 | Named Entity Recognition (NER)            | F1                  | [LINK](https://zenodo.org/records/17284817)                       |
 | FRASIMED - DISTEMIST-FR |  8534 |       1227 | 2602 | Named Entity Recognition (NER)            | F1                  | [LINK](https://zenodo.org/records/8355629)                        |
-| FrBMedQA               | 16310 |       1776 | 1755 | Multiple-Choice Question Answering (MCQA)  | Hamming Score / EMR | [LINK](https://huggingface.co/datasets/abdellahennajari/FrBMedQA) |
+| FrBMedQA               | 16310 |       1776 | 1755 | Multiple-Choice Question Answering (MCQA), one answer | Accuracy            | [LINK](https://huggingface.co/datasets/abdellahennajari/FrBMedQA) |
 
 The first version of the benchmark has 20 of these tasks. The tasks 2, 3 and 4 of CAS and ESSAI, and DEFT-2019, are additional tasks, and so are the tasks of the corpora that were added since, which are read where their authors distribute them: MediQAl, MedExpQA, PARHAF, FRACCO, FRASIMED and FrBMedQA. The names of the tasks on a command line, and the way to run each of them separately, are in [recipes/README.md](./recipes/README.md).
 

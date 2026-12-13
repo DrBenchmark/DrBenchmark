@@ -94,6 +94,10 @@ def test_recipe(task, run_recipe, tiny_bert, synthetic_data):
     elif task.kind == "mcqa":
         assert_score(metrics["hamming_score"])
         assert_score(metrics["exact_match"])
+        # The accuracy of the questions that have one right answer, the score of their task: an encoder gives one answer, and it is their two other scores
+        assert list(metrics) == (["accuracy"] if registry_of_scores().one_answer(task.name) else []) + ["hamming_score", "exact_match"]
+        if "accuracy" in metrics:
+            assert metrics["accuracy"] == metrics["exact_match"] == metrics["hamming_score"]
     elif task.kind == "regr":
         assert_score(metrics["EDRM"])
         # The correlation is undefined (NaN) when the tiny model predicts a constant
@@ -498,6 +502,8 @@ def test_classification_keeps_the_checkpoint_with_the_highest_weighted_f1(task, 
 @pytest.mark.parametrize("task_name, score, kept_epoch", [
     ("cas-cls", "accuracy", "highest accuracy"), ("cas-pos", "loss", "lowest loss"), ("quaero-ner_emea", "macro_f1", "highest macro_f1"),
     ("clister-regr", "rmse", "lowest rmse"), ("frenchmedmcqa-mcqa", "accuracy", "highest accuracy"), ("morfitt-cls", "f1_micro", "highest f1_micro"),
+    # Questions that have one right answer, whose task chooses on their accuracy
+    ("medexpqa-mcqa", "hamming_score", "highest hamming_score"),
 ])
 def test_run_keeps_the_checkpoint_of_the_score_that_it_is_given(task_name, score, kept_epoch, run_recipe, tiny_bert):
     """`--selection_metric`: the model of the run is the one of the epoch whose score is the best on the validation set, the lowest one for a loss or an error, and the run says so."""
@@ -519,6 +525,9 @@ def test_run_keeps_the_checkpoint_of_the_score_that_it_is_given(task_name, score
     assert score.replace("_", " ") in titles
     if task_name == "frenchmedmcqa-mcqa":
         assert titles == ["epoch", "train loss", "loss", "hamming score", "exact match", "accuracy"]
+    if task_name == "medexpqa-mcqa":
+        # The accuracy of the questions that have one right answer, then the score that the run is given
+        assert titles == ["epoch", "train loss", "loss", "accuracy", "hamming score"]
     lines = printed[printed.index(header) + 1:printed.index(header) + 1 + len(epochs)]
     so_far, starred = None, []
     for value in values:
@@ -537,7 +546,9 @@ def test_run_keeps_the_checkpoint_of_the_score_that_it_is_given(task_name, score
 
 def test_run_that_is_given_the_score_of_its_task_is_the_run_of_the_task(run_recipe, tiny_bert):
     """`--selection_metric` with the score that the task chooses its model on: the same run, under the same name, which keeps the same epoch."""
-    for task_name, score in (("cas-cls", "weighted_f1"), ("quaero-ner_emea", "overall_accuracy"), ("cas-pos", "overall_f1")):
+    # The accuracy of the questions that have one right answer is the score of their tasks
+    for task_name, score in (("cas-cls", "weighted_f1"), ("quaero-ner_emea", "overall_accuracy"), ("cas-pos", "overall_f1"), ("medexpqa-mcqa", "accuracy"),
+                             ("frbmedqa-mcqa", "accuracy")):
         of_the_task = run_recipe(task_name, tiny_bert, "--epochs", "2")
         given = run_recipe(task_name, tiny_bert, "--epochs", "2", "--selection_metric", score)
         assert given.run_files[0].name == of_the_task.run_files[0].name
@@ -581,6 +592,8 @@ def test_score_that_a_run_is_given_and_does_not_compute_stops_it_before_it_train
 @pytest.mark.parametrize("task_name, score, shown", [
     ("cas-cls", "accuracy", ["accuracy", "macro f1", "weighted f1"]), ("cas-cls", "weighted_f1", ["weighted f1", "macro f1"]),
     ("cas-pos", "overall_recall", ["overall recall", "overall f1", "overall accuracy"]), ("frenchmedmcqa-mcqa", "exact_match", ["exact match", "hamming score"]),
+    # Questions that have one right answer: one of the two scores of the other questions, before their accuracy
+    ("medexpqa-mcqa", "hamming_score", ["hamming score", "accuracy"]),
 ])
 def test_run_shows_the_main_score_of_its_task_first(task_name, score, shown, run_recipe, tiny_bert, synthetic_data):
     """`--main_metric`: the scores of the test set start with the main score of the task. The run is the one of the task: it computes the same scores, under the same name."""
@@ -702,10 +715,10 @@ def test_predictions_with_the_model_of_a_corpus_without_a_validation_set(run_rec
 
 @pytest.mark.parametrize("task, metric, said", [
     ("morfitt-cls", "f1_weighted", None), ("deft2021-cls", "f1_weighted", None),
-    ("frenchmedmcqa-mcqa", "hamming_score", "highest hamming_score"), ("mediqal-mcqa_mcqu", "hamming_score", None), ("frbmedqa-mcqa", "hamming_score", None),
+    ("frenchmedmcqa-mcqa", "hamming_score", "highest hamming_score"), ("mediqal-mcqa_mcqu", "accuracy", None), ("frbmedqa-mcqa", "accuracy", None),
 ])
 def test_tasks_that_are_not_a_classification_choose_their_epoch_on_their_own_score(task, metric, said, run_recipe, tiny_bert):
-    """Several labels for an example: the weighted F1 of the labels, as before. The questions that are answered as classes are: their Hamming score, and not the weighted F1 of their classes."""
+    """Several labels for an example: the weighted F1 of the labels, as before. The questions that are answered as classes are: their Hamming score, or their accuracy for the ones that have one right answer, and not the weighted F1 of their classes."""
     result = run_recipe(task, tiny_bert, "--epochs", "2").result
     assert result["validation"]["metric"] == metric and result["hyperparameters"]["kept_epoch"] == said
     assert result["validation"]["score"] == pytest.approx(max(log[f"eval_{metric}"] for log in result["trainer_state"]["log_history"] if f"eval_{metric}" in log))

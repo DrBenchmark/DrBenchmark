@@ -13,7 +13,9 @@ and `selection_metric`, among the arguments of a run. This module says which sco
 the ones of the test set that are kept, with a few more of them, and the ones that a training
 computes on its validation set.
 
-The kind of a task is read in its name: `ner` in `cas-ner_neg`.
+The kind of a task is read in its name: `ner` in `cas-ner_neg`. Its name does not say everything:
+the examples of a classification may have several labels, and questions one right answer or
+several. The tasks of the table of the tasks that are such ones are listed here.
 """
 
 import dataclasses
@@ -28,11 +30,22 @@ class Score:
     path: tuple
     # Its name where the runs are listed
     short: str
+    # Where it is in the metrics of a run that was computed before the score had its name, for a score that had another one
+    earlier: tuple = None
 
     def of(self, metrics):
-        """The score, in the metrics of a run."""
+        """The score, in the metrics of a run: under its name, or else under the one that it had before."""
+        try:
+            return self.read(metrics, self.path)
+        except (KeyError, TypeError):
+            if self.earlier is None:
+                raise
+            return self.read(metrics, self.earlier)
+
+    @staticmethod
+    def read(metrics, path):
         value = metrics
-        for key in self.path:
+        for key in path:
             value = value[key]
         return value
 
@@ -90,12 +103,16 @@ MULTI_LABEL_CLASSIFICATION = dataclasses.replace(
     CLASSIFICATION, words=(), checkpoint="f1_weighted", kept_epoch=None, computed=("f1_macro", "f1_micro", "f1_weighted", "accuracy", "roc"))
 # The tasks of the benchmark whose examples have several labels
 SEVERAL_LABELS = ("morfitt-cls", "deft2021-cls")
-# The tasks of the benchmark whose questions have one right answer. Their Hamming score is their exact match ratio, the
-# accuracy that chose their checkpoint: their runs keep the epoch that they kept, say nothing of it, and keep their names
+# The tasks of the benchmark whose questions have one right answer: the other questions of the benchmark, the ones of
+# `frenchmedmcqa-mcqa` and of `mediqal-mcqa_mcqm`, have several
 ONE_ANSWER = ("mediqal-mcqa_mcqu", "medexpqa-mcqa", "frbmedqa-mcqa")
-# The model that a run keeps is the one of the epoch whose Hamming score, the first score of the table, is the highest on
-# the validation set. It was chosen on the accuracy of the classes that a question is answered with, which is its exact match
-# ratio: a run says which epoch it keeps, and the runs of these two choices are other runs, under other names
+# The accuracy of questions: the proportion of the questions whose answer is the right one. It is the exact match ratio of the
+# questions, the name under which the results of the runs of before have it
+ACCURACY_OF_QUESTIONS = Score("accuracy", ("accuracy",), "accuracy", earlier=("exact_match",))
+# The questions that have several right answers. The model that a run keeps is the one of the epoch whose Hamming score, the
+# first score of the table, is the highest on the validation set. It was chosen on the accuracy of the classes that a question
+# is answered with, which is its exact match ratio: a run says which epoch it keeps, and the runs of these two choices are
+# other runs, under other names
 MULTIPLE_CHOICE = Kind(
     words=("mcqa",),
     scores=(Score("hamming_score", ("hamming_score",), "hamming"), Score("exact_match", ("exact_match",), "exact_match")),
@@ -106,6 +123,17 @@ MULTIPLE_CHOICE = Kind(
     # The scores of the questions, then the ones of the classes that they are answered with
     computed=("hamming_score", "exact_match") + CLASSIFICATION.computed,
 )
+# The questions that have one right answer, which the name of a task does not say: their score is their accuracy, on the test
+# set and for the checkpoint of a run. An encoder gives one answer to a question: its accuracy, its exact match ratio and its
+# Hamming score are one number, and its run keeps the epoch that the runs of these tasks always kept, and says nothing of it:
+# the runs of the tasks of the benchmark keep their names, and the ones of the tasks of the other languages, which said that
+# they kept the epoch of their highest Hamming score, have other ones. A decoder may name several answers to a question: it
+# is a wrong answer for the accuracy, and counts for a part in the Hamming score
+ONE_RIGHT_ANSWER = dataclasses.replace(
+    MULTIPLE_CHOICE, words=(), scores=(ACCURACY_OF_QUESTIONS,), table=("accuracy",), checkpoint="accuracy", kept_epoch=None, validation=("accuracy",),
+    # The accuracy of the questions comes first: it is the one of the classes that they are answered with, which a training computes after it
+    computed=("accuracy",) + tuple(score for score in MULTIPLE_CHOICE.computed if score != "accuracy"),
+    others=MULTIPLE_CHOICE.scores)
 # The model that a run keeps is the one of the epoch whose EDRM, the first score of the table, is the highest on the
 # validation set. It was chosen on the RMSE of this set before: the highest one, which the library that trains took for the
 # best, then the lowest one. A run says which epoch it keeps: the runs of these three choices are other runs, under other names
@@ -138,7 +166,8 @@ CHECKPOINTS = {
     **dict.fromkeys(ON_THE_ACCURACY, "overall_accuracy"),
     **dict.fromkeys(("cas-cls", "essai-cls", "diamed-cls", "frenchmedmcqa-cls", "deft2020-cls", "pxcorpus-cls", "parhaf-cls"), CLASSIFICATION.checkpoint),
     **dict.fromkeys(SEVERAL_LABELS, MULTI_LABEL_CLASSIFICATION.checkpoint),
-    **dict.fromkeys(("frenchmedmcqa-mcqa", "mediqal-mcqa_mcqm") + ONE_ANSWER, MULTIPLE_CHOICE.checkpoint),
+    **dict.fromkeys(("frenchmedmcqa-mcqa", "mediqal-mcqa_mcqm"), MULTIPLE_CHOICE.checkpoint),
+    **dict.fromkeys(ONE_ANSWER, ONE_RIGHT_ANSWER.checkpoint),
     **dict.fromkeys(("clister-regr", "deft2020-regr"), SIMILARITY.checkpoint),
 }
 # The tasks of the corpora of the other languages, which the table of the tasks has after the ones of the benchmark: their
@@ -151,7 +180,7 @@ OF_OTHER_CORPORA = {
         "grascco-ner", "gptnermed-ner"),
     MULTI_LABEL_CLASSIFICATION.checkpoint: (
         "codiesp-cls_diagnoses", "codiesp-cls_procedures", "clefehealth2019-cls"),
-    MULTIPLE_CHOICE.checkpoint: (
+    ONE_RIGHT_ANSWER.checkpoint: (
         "headqa-mcqa", "headqav2-mcqa", "medqait-mcqa", "medmcqait-mcqa", "medqadutch-mcqa"),
 }
 CHECKPOINTS.update({task: score for score, tasks in OF_OTHER_CORPORA.items() for task in tasks})
@@ -177,6 +206,21 @@ def kind_for(task):
     return MULTI_LABEL_CLASSIFICATION if of_the_benchmark(task) in several else kind_of(task)
 
 
+def one_answer(task):
+    """Whether the questions of a task of the table of the tasks have one right answer, whatever the language of the task: `medexpqa-mcqa@es` as `medexpqa-mcqa`."""
+    return of_the_benchmark(task) in ONE_ANSWER + OF_OTHER_CORPORA.get(ONE_RIGHT_ANSWER.checkpoint, ())
+
+
+def scored_as(task):
+    """The kind of a task by its scores: the one of `kind_of`, and the one of the questions that have one right answer for the tasks of the table whose questions do.
+
+    The name of a task does not say how many right answers its questions have. Questions of one's
+    own are scored as the ones that have several, by their Hamming score and their exact match
+    ratio, until the name of their task is in `ONE_ANSWER`.
+    """
+    return ONE_RIGHT_ANSWER if one_answer(task) else kind_of(task)
+
+
 def kept_epoch_of(task):
     """What a run that fine-tunes an encoder for a task says of the epoch whose model it keeps: None for a task whose runs always kept the same one.
 
@@ -184,10 +228,10 @@ def kept_epoch_of(task):
     several labels, which its name does not say, is taken for a classification: its runs say that they
     keep the epoch of their highest weighted F1, which is what they do. And the runs of questions of
     one's own say that they keep the epoch of their highest Hamming score, whatever the number of
-    their right answers.
+    their right answers: for questions that have one, it is the epoch of their highest accuracy.
     """
-    kind = kind_for(task)
-    return None if kind is None or of_the_benchmark(task) in ONE_ANSWER else kind.kept_epoch
+    kind = ONE_RIGHT_ANSWER if one_answer(task) else kind_for(task)
+    return None if kind is None else kind.kept_epoch
 
 
 def checkpoint_of(task):
@@ -199,9 +243,14 @@ def checkpoint_of(task):
     return CHECKPOINTS.get(of_the_benchmark(task))
 
 
-def same_score(one, other):
-    """Whether two names are the ones of one score of a validation set: the weighted F1 has another name for the tasks whose examples have several labels."""
-    return one == other or {one, other} == {CLASSIFICATION.checkpoint, MULTI_LABEL_CLASSIFICATION.checkpoint}
+def same_score(one, other, one_answer=False):
+    """Whether two names are the ones of one score of a validation set: the weighted F1 has another name for the tasks whose examples have several labels.
+
+    `one_answer`: the scores are the ones of questions that have one right answer, which an encoder
+    gives one answer to. Their accuracy and their Hamming score are then one number.
+    """
+    same = [{CLASSIFICATION.checkpoint, MULTI_LABEL_CLASSIFICATION.checkpoint}] + ([{MULTIPLE_CHOICE.checkpoint, ONE_RIGHT_ANSWER.checkpoint}] if one_answer else [])
+    return one == other or {one, other} in same
 
 
 def lower_is_better(score):
@@ -221,7 +270,7 @@ def selections_of(task):
     of a classification of one's own does not say whether its examples have one class or several
     labels: it may be given the scores of both, and its training says the ones that it computes.
     """
-    kind = kind_for(task)
+    kind = ONE_RIGHT_ANSWER if one_answer(task) else kind_for(task)
     if kind is None:
         return None
     computed = kind.computed
@@ -232,7 +281,7 @@ def selections_of(task):
 
 def may_be_main(task):
     """The scores of the test set that a task may have as its main score, by their names: the ones that are kept, then a few more. None for a name that does not say its kind."""
-    kind = kind_of(task)
+    kind = scored_as(task)
     return None if kind is None else tuple(score.name for score in kind.scores + kind.others)
 
 
@@ -240,7 +289,7 @@ def main_scores_of(task, chosen=None):
     """The main scores of a task, by their names: the one that is chosen for it, or the ones of the table of the benchmark for its kind."""
     if chosen is not None:
         return (chosen,)
-    kind = kind_of(task)
+    kind = scored_as(task)
     return () if kind is None else kind.table
 
 
@@ -250,7 +299,7 @@ def scores_of(task, metrics, main=None):
     `main` is the main score that is chosen for the task: it comes first, and is kept with the
     other ones when it is not one of them.
     """
-    kind = kind_of(task)
+    kind = scored_as(task)
     if kind is None:
         return {}
     kept = {score.name: score for score in kind.scores}
@@ -261,13 +310,16 @@ def scores_of(task, metrics, main=None):
 
 def every_score_of(task, metrics):
     """Every score of a run that may be the main one of its task: {name: score}, the ones that are kept then the other ones."""
-    kind = kind_of(task)
+    kind = scored_as(task)
     return {} if kind is None else {score.name: score.of(metrics) for score in kind.scores + kind.others}
 
 
-def shown_scores(metrics):
-    """The scores of a run that are kept, by their short names, from its metrics alone: None when they are not the ones of a kind."""
-    for kind in KINDS:
+def shown_scores(metrics, task=None):
+    """The scores of a run that are kept, by their short names: the ones of its task, or else the ones of the kind that its metrics are the ones of. None when they are the ones of no kind.
+
+    The metrics of questions do not say how many right answers the questions have: the task does.
+    """
+    for kind in ((scored_as(task),) if task and scored_as(task) is not None else ()) + KINDS:
         try:
             return {score.short: score.of(metrics) for score in kind.scores}
         except (KeyError, TypeError):

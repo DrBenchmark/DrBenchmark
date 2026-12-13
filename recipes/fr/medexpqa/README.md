@@ -28,13 +28,13 @@ Or with the launcher of the task, which can be run from any directory:
 bash recipes/fr/medexpqa/run_mcqa.sh "Dr-BERT/DrBERT-7GB"
 ```
 
-## Find the right answer of a question among the ones proposed. (Multiple-choice question answering - MCQA)
+## Find the right answer of a question among the ones proposed. (Multiple-choice question answering - MCQA, one answer)
 
 A model reads the question and its answers, in one text.
 
 - **Launcher**: `run_mcqa.sh` (configuration: `yaml/mcqa.yaml`)
 - **Classes**: the five answers, `a` to `e`
-- **Metrics**: Hamming score and Exact Match Ratio (EMR). With one right answer, both are the accuracy.
+- **Metric**: accuracy, the proportion of the questions whose answer is the right one. It is their Exact Match Ratio (EMR), and their Hamming score too for a model that gives one answer to a question, as an encoder does: a decoder that names several answers is wrong for the accuracy.
 
 ## Citing the dataset
 

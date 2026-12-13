@@ -29,10 +29,10 @@ Or with the launcher of the task, which can be run from any directory:
 bash recipes/it/medexpqa/run_mcqa.sh "IVN-RIN/bioBIT"
 ```
 
-## Multiple-Choice Question Answering (MCQA)
+## Multiple-Choice Question Answering (MCQA), one answer
 
 - **Launcher**: `run_mcqa.sh` (configuration: `yaml/mcqa.yaml`, subset `it`)
-- **Metric**: Hamming Score / EMR
+- **Metric**: Accuracy
 
 The task is the task `medexpqa-mcqa` of the benchmark in another language of its corpus: its name has this language, and `--tasks all` does not start it. Its script is a copy of the one of the task of the benchmark, and its prompts are in the language of its questions. A decoder is asked in Italian: `prompts/mcqa.yaml`.
 

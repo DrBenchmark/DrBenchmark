@@ -316,6 +316,32 @@ def test_list_of_the_runs(runs, predict):
     assert predict.list_runs(model="x/y") == f"No run in {runs.directory / '*'} for the model x/y."
 
 
+def test_list_shows_the_accuracy_of_the_questions_that_have_one_right_answer(runs, predict):
+    """The runs of questions are listed with the scores of their task: the accuracy of the ones that have one right answer, which the results of before have as their exact match ratio."""
+    today = {"accuracy": 0.5, "hamming_score": 0.5, "exact_match": 0.5}
+    runs.write(task="medexpqa-mcqa", seed=0, validation=0.25, metric="accuracy", metrics=today)
+    # A run of before, which wrote no accuracy: a decoder may have named several answers, and its two scores then differ
+    before = {"hamming_score": 0.625, "exact_match": 0.375}
+    runs.write(task="medexpqa-mcqa", seed=1, validation=0.25, metric="hamming_score", metrics=before)
+    runs.write(task="headqa-mcqa", seed=0, validation=0.25, metric="hamming_score", metrics=before)
+    # Questions that have several right answers, and questions of one's own
+    runs.write(task="frenchmedmcqa-mcqa", seed=0, validation=0.25, metric="hamming_score", metrics=before)
+    runs.write(task="mine-mcqa", seed=0, validation=0.25, metric="accuracy", metrics=today)
+    lines = predict.list_runs().splitlines()
+    table = [re.split(r"  +", line) for line in lines[:lines.index("")]]
+    assert [(row[0], row[2], row[4]) for row in table[1:]] == [
+        ("frenchmedmcqa-mcqa", "0", "hamming 0.6250, exact_match 0.3750"),
+        ("headqa-mcqa", "0", "accuracy 0.3750"),
+        ("medexpqa-mcqa", "0", "accuracy 0.5000"),
+        ("medexpqa-mcqa", "1", "accuracy 0.3750"),
+        ("mine-mcqa", "0", "hamming 0.5000, exact_match 0.5000"),
+    ]
+    # The scores of a run: the ones of its task, or else the ones of the kind that its metrics are the ones of
+    assert predict.main_scores(today, "medexpqa-mcqa") == {"accuracy": 0.5} and predict.main_scores(before, "medexpqa-mcqa@es") == {"accuracy": 0.375}
+    assert predict.main_scores(today) == predict.main_scores(today, "frenchmedmcqa-mcqa") == predict.main_scores(today, "mine-other") == {"hamming": 0.5, "exact_match": 0.5}
+    assert predict.main_scores({"one": 0.5, "other": "text"}, "medexpqa-mcqa") == {"one": 0.5}
+
+
 def test_evaluations_are_with_the_runs_of_the_task_that_is_tested_and_are_not_runs_of_it(runs, predict):
     """The results of the evaluation of a model that was trained for another task are with the runs of the task that is tested: they are listed, and no model is taken from them."""
     of_the_task = runs.write(task="essai-pos", seed=0, validation=0.5)

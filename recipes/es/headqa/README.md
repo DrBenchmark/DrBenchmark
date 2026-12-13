@@ -31,10 +31,10 @@ Or with the launcher of the task, which can be run from any directory:
 bash recipes/es/headqa/run_mcqa.sh "PlanTL-GOB-ES/bsc-bio-ehr-es"
 ```
 
-## Multiple-Choice Question Answering (MCQA)
+## Multiple-Choice Question Answering (MCQA), one answer
 
 - **Launcher**: `run_mcqa.sh` (configuration: `yaml/mcqa.yaml`)
-- **Metric**: Hamming Score / EMR
+- **Metric**: Accuracy
 
 The corpus is in Spanish: the task is not one of the benchmark, which is in French, and `--tasks all` does not start it. A decoder is asked in Spanish: `prompts/mcqa.yaml`.
 

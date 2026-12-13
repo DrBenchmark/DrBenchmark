@@ -39,16 +39,16 @@ class CandidateTask(sequence_classification.Task):
     """A question whose answer is one of its candidates, which are numbered: the model gives the number of the right one.
 
     A prediction is the number of a candidate, from 0. The scores are the ones of the questions
-    whose answers are chosen: with one right answer, both of them are the accuracy.
+    whose answers are chosen that have one right answer: their accuracy.
     """
 
     kind = "multiple-choice question answering"
-    # The score of the questions that chooses the checkpoint of a run: `validation` computes it
-    metric_for_best_model = registry.MULTIPLE_CHOICE.checkpoint
+    # The score of the questions that have one right answer, which chooses the checkpoint of a run: `validation` computes it
+    metric_for_best_model = registry.ONE_RIGHT_ANSWER.checkpoint
 
     def metrics(self, references, predictions, labels, identifiers=None):
         # An answer is one number, whatever its digits
-        return multiple_choice.scores([(reference,) for reference in references], [(prediction,) for prediction in predictions])
+        return multiple_choice.scores([(reference,) for reference in references], [(prediction,) for prediction in predictions], one_answer=True)
 
     def validation(self, labels):
         return validation_of_questions(self, labels)

@@ -32,12 +32,12 @@ Or with the launcher of the task, which can be run from any directory:
 bash recipes/fr/frbmedqa/run_mcqa.sh "Dr-BERT/DrBERT-7GB"
 ```
 
-## Find the entity that is missing in a sentence, among the entities of the example. (Multiple-choice question answering - MCQA)
+## Find the entity that is missing in a sentence, among the entities of the example. (Multiple-choice question answering - MCQA, one answer)
 
 A model reads the question, the candidates, each after its number, and the passage, in one text, and gives the number of the right candidate: one of 39 classes, since an example has from 2 to 39 candidates, and 6 on average. The missing entity is written as the token of a masked word of the model.
 
 - **Launcher**: `run_mcqa.sh` (configuration: `yaml/mcqa.yaml`)
-- **Metrics**: Hamming score and Exact Match Ratio (EMR). With one right answer, both are the accuracy.
+- **Metric**: accuracy, the proportion of the questions whose answer is the right one. A model gives one candidate to a question: it is also the Hamming score and the Exact Match Ratio (EMR) of these questions.
 
 The first candidates are the right ones more often than the other ones: a model that always gives the candidate 0 is right for 38.5% of the test set.
 

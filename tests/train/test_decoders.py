@@ -209,8 +209,13 @@ def test_decoder_answers_a_task(task, run_recipe, tiny_decoder, synthetic_data):
     # What the run shows: what it asks, then the scores of its test set, as a run that trains
     printed = run.log.splitlines()
     assert f"Zero-shot: {N_TEST} examples of the test set, prompt `default` of {prompt.file}" in printed
+    # The scores that are kept of the task, one on each line: two of them, or the accuracy alone for the questions that have one right answer
+    from drbenchmark.metrics import registry
+
+    shown = len(registry.scores_of(task.name, result["metrics"]))
+    assert shown == (1 if registry.one_answer(task.name) else 2)
     scores = printed.index(f"Test set: {N_TEST} examples")
-    assert printed[scores + 3:scores + 5] == [f"Answers that could not be read: {expected.count(None)} of {N_TEST}", f"Results: runs/{run.run_files[0].name}"]
+    assert printed[scores + 1 + shown:scores + 3 + shown] == [f"Answers that could not be read: {expected.count(None)} of {N_TEST}", f"Results: runs/{run.run_files[0].name}"]
     assert "Training: " not in run.log and "Traceback" not in run.log
 
 
@@ -227,6 +232,33 @@ def test_answers_are_read_as_the_predictions_of_the_task(task_name, answer, run_
     # Some examples have this class, or this answer: the scores are not the ones of a model that is always wrong
     assert predicted in references or any(predicted in reference for reference in references)
     assert all(value > 0 for value in (result["metrics"].get("accuracy"), result["metrics"].get("hamming_score")) if value is not None)
+
+
+def test_decoder_that_names_two_answers_to_a_question_that_has_one_is_wrong_for_the_accuracy(run_recipe, decoder_of, synthetic_data):
+    """A decoder writes the letters of its answers, and may write two where a question has one right answer: a wrong answer for the accuracy, the score of the task, and a part of the Hamming score."""
+    from drbenchmark.metrics import registry
+
+    task = Task("medexpqa-mcqa")
+    run = run_recipe(task.name, decoder_of("A, B\n"), *DECODER)
+    result, metrics = run.result, run.result["metrics"]
+    references, labels = references_of(task, synthetic_data)
+    assert result["predictions"]["system_predictions"] == ["ab"] * N_TEST and result["answers"]["unread"] == 0
+    # No question is right: its answer is one letter
+    assert list(metrics) == ["accuracy", "hamming_score", "exact_match"] and metrics["accuracy"] == metrics["exact_match"] == 0.0
+    assert all(len(reference) == 1 for reference in references) and labels == ["a", "b", "c", "d", "e"]
+    # The Hamming score counts half of each question whose right answer is one of the two letters
+    named = sum(reference in "ab" for reference in references)
+    assert 0 < named <= N_TEST and metrics["hamming_score"] == pytest.approx(named / 2 / N_TEST)
+    # The accuracy is what is kept of the run, and what it shows
+    assert registry.scores_of(task.name, metrics) == {"accuracy": 0.0}
+    printed = run.log.splitlines()
+    block = printed[printed.index(f"Test set: {N_TEST} examples"):]
+    assert block[1].split() == ["accuracy", "0.0000"] and block[2:4] == [f"Answers that could not be read: 0 of {N_TEST}", f"Results: runs/{run.run_files[0].name}"]
+    # A decoder that writes one letter is scored as an encoder is: the three scores of the questions are one number
+    one = run_recipe(task.name, decoder_of("B\n"), *DECODER).result
+    assert one["predictions"]["system_predictions"] == ["b"] * N_TEST
+    right = sum(reference == "b" for reference in references) / N_TEST
+    assert one["metrics"] == {"accuracy": pytest.approx(right), "hamming_score": pytest.approx(right), "exact_match": pytest.approx(right)}
 
 
 @pytest.mark.parametrize("task_name, answer, predicted", [

@@ -117,9 +117,13 @@ def test_scores_of_predictions_as_a_decoder_writes_them():
     twice = similarity.scores(["a", "a", "b"], np.asarray([0.0, 2.5, 5.0], dtype=np.float32), np.asarray([0.5, 2.5, 4.0], dtype=np.float32))
     assert stored.scores("clister-regr", ["a", "a", "b"], [0.0, 2.5, 5.0], [0.5, 2.5, 4.0])["edrm"] == pytest.approx(twice["EDRM"])
     assert stored.scores("clister-regr", ["a", "b", "c"], [0.0, 2.5, 5.0], [0.5, 2.5, 4.0])["edrm"] != pytest.approx(twice["EDRM"])
-    # A question whose answer is one of its candidates, by its number: `10` is one answer, and not two letters
-    assert stored.scores("frbmedqa-mcqa", None, ["10", "3"], ["1", "3"]) == {"hamming_score": 0.5, "exact_match": 0.5}
-    assert stored.scores("frbmedqa-mcqa", None, ["10", "3"], ["10", None]) == {"hamming_score": 0.5, "exact_match": 0.5}
+    # A question whose answer is one of its candidates, by its number: `10` is one answer, and not two letters. It has one right answer: its accuracy is what is kept of a run
+    assert stored.scores("frbmedqa-mcqa", None, ["10", "3"], ["1", "3"]) == {"accuracy": 0.5}
+    assert stored.scores("frbmedqa-mcqa", None, ["10", "3"], ["10", None]) == {"accuracy": 0.5}
+    assert stored.every_score("frbmedqa-mcqa", None, ["10", "3"], ["1", "3"]) == {"accuracy": 0.5, "hamming_score": 0.5, "exact_match": 0.5}
+    # The letters of questions that have one right answer: a decoder that names two answers is wrong for the accuracy, and has a part of the Hamming score
+    assert stored.every_score("medexpqa-mcqa", None, ["a", "c"], ["ab", "c"]) == {"accuracy": 0.5, "hamming_score": 0.75, "exact_match": 0.5}
+    assert stored.scores("medexpqa-mcqa", None, ["a", "c"], ["ab", None]) == {"accuracy": 0.0} and stored.scores("medexpqa-mcqa@es", None, ["a", "c"], ["a", "c"]) == {"accuracy": 1.0}
 
 
 @pytest.mark.parametrize("seed", range(4))
@@ -154,6 +158,9 @@ def test_scores_of_questions_and_of_pairs_are_averages_of_what_each_example_has(
     questions = ["".join(sorted(drawn.sample("abcde", drawn.randint(1, 3)))) for _ in range(30)]
     answers = [reference if drawn.random() > 0.4 else "".join(sorted(drawn.sample("abcde", drawn.randint(1, 3)))) for reference in questions]
     answers[4] = None
+    # The same questions with one right answer each, the first one: some of the answers name it alone, some name it with other ones, and some do not name it
+    one = [reference[0] for reference in questions]
+    assert {len(answer) for answer in answers if answer} == {1, 2, 3} and 0 < sum(answer == reference for answer, reference in zip(answers, one)) < 30
     pairs = [drawn.choice([0.0, 1.0, 2.5, 4.0, 5.0]) for _ in range(30)]
     predicted = [reference + drawn.uniform(-1.5, 1.5) for reference in pairs]
     predicted[2], predicted[9] = None, 5.6
@@ -162,6 +169,10 @@ def test_scores_of_questions_and_of_pairs_are_averages_of_what_each_example_has(
         for score in ("hamming_score", "exact_match"):
             expected = stored.scores("frenchmedmcqa-mcqa", None, [questions[index] for index in indices], [answers[index] for index in indices])[score]
             assert tool.score_of_a_draw("frenchmedmcqa-mcqa", score, questions, answers)(indices) == pytest.approx(expected, abs=1e-12)
+        # The accuracy of questions that have one right answer is such an average too, whatever the letters that a decoder wrote for a question
+        for score in ("accuracy", "hamming_score", "exact_match"):
+            expected = stored.every_score("medexpqa-mcqa", None, [one[index] for index in indices], [answers[index] for index in indices])[score]
+            assert tool.score_of_a_draw("medexpqa-mcqa", score, one, answers)(indices) == pytest.approx(expected, abs=1e-12)
         expected = stored.scores("clister-regr", range(len(indices)), [pairs[index] for index in indices], [predicted[index] for index in indices])
         # A run adds numbers of 32 bits: its EDRM is the one of the pairs to their precision
         assert tool.score_of_a_draw("clister-regr", "edrm", pairs, predicted)(indices) == pytest.approx(expected["edrm"], abs=1e-6)
@@ -298,7 +309,12 @@ def test_every_kind_of_task_has_its_intervals(results):
     answers = [value if drawn.random() > 0.3 else None for value in names]
     results.write("decoder", names, answers, task="diamed-cls", model="some/decoder", architecture="decoder", method="zero_shot", prompt="default", prompt_digest="0123456789abcdef")
 
-    expected = {"cas-cls": ["weighted_f1"], "morfitt-cls": ["weighted_f1"], "frenchmedmcqa-mcqa": ["hamming_score", "exact_match"], "clister-regr": ["edrm", "spearman_correlation_coef"]}
+    # Questions that have one right answer, as an encoder answers them: one letter
+    one = [drawn.choice("abcde") for _ in range(40)]
+    results.write("one", one, [value if drawn.random() > 0.4 else "a" for value in one], task="medexpqa-mcqa")
+
+    expected = {"cas-cls": ["weighted_f1"], "morfitt-cls": ["weighted_f1"], "frenchmedmcqa-mcqa": ["hamming_score", "exact_match"], "clister-regr": ["edrm", "spearman_correlation_coef"],
+                "medexpqa-mcqa": ["accuracy"]}
     for task, scores in expected.items():
         found = results.found("--task", task, "--samples", "100")
         assert list(found["scores"]) == scores

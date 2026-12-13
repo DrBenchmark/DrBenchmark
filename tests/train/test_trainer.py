@@ -28,6 +28,9 @@ def arguments_of(trainer, tmp_path, metric, devices="cpu", half_precision=None, 
     # The splits of the corpus of the run: it has a validation set, unless a test takes it away
     splits = more.pop("splits", ("train", "validation", "test"))
     run = types.SimpleNamespace(args=args, checkpoints=str(tmp_path / "models" / "run.checkpoints"), dataset=dict.fromkeys(splits))
+    if "of_the_task" in more:
+        # The task of the run, as its script defines it: the earlier tests gave none
+        run.task = more.pop("of_the_task")
     return trainer.training_arguments(run, metric, **more)
 
 
@@ -169,6 +172,29 @@ def test_run_that_would_have_the_name_of_the_run_of_its_task_stops(trainer, tmp_
     # The weighted F1 of a task of one's own that has several labels, under the name of the one of one class: the same score, which its training does not
     # compute under this name. The run is not stopped for its name: its training says what it computes
     assert arguments_of(trainer, tmp_path, "f1_weighted", selection_metric="weighted_f1", task="mine-cls", kept_epoch="highest weighted_f1").metric_for_best_model == "weighted_f1"
+    # Questions of one's own that have one right answer: their task chooses on their accuracy, and their runs are named as the ones of questions, which keep the
+    # epoch of their highest Hamming score. An encoder gives one answer to a question, and the two are one number: a run that is given it is the run of the task
+    from drbenchmark.task import multiple_choice
+
+    def questions(labels):
+        return multiple_choice.Task(dataset="Some/Dataset", build_text=None, inputs={}, labels=labels)
+
+    of_questions = {"selection_metric": "hamming_score", "task": "mine-mcqa", "kept_epoch": "highest hamming_score"}
+    one = questions(multiple_choice.LETTERS)
+    assert one.metric_for_best_model == "accuracy"
+    assert arguments_of(trainer, tmp_path, one.metric_for_best_model, of_the_task=one, **of_questions).metric_for_best_model == "hamming_score"
+    # Questions that have several: the accuracy of their classes is their exact match ratio, another score than their Hamming score. And a task that does not
+    # say how many right answers its questions have is not taken for one whose questions have one
+    for of_the_task in (questions(multiple_choice.sets_of_answers()), types.SimpleNamespace(), None):
+        with pytest.raises(SystemExit, match="the script of mine-mcqa chooses its checkpoint on `accuracy`, and a run that is given `hamming_score` has the name"):
+            arguments_of(trainer, tmp_path, "accuracy", of_the_task=of_the_task, **of_questions)
+    with pytest.raises(SystemExit, match="the script of mine-mcqa chooses its checkpoint on `accuracy`"):
+        arguments_of(trainer, tmp_path, "accuracy", **of_questions)
+    # The exact match ratio is not said to be the accuracy: a run that is given it says the epoch of this score, and is another run
+    assert arguments_of(trainer, tmp_path, "accuracy", of_the_task=one, selection_metric="exact_match", task="mine-mcqa", kept_epoch="highest exact_match").metric_for_best_model == "exact_match"
+    # A script of questions that have one right answer which names another score than their accuracy: a run that is given the Hamming score is stopped
+    with pytest.raises(SystemExit, match="the script of mine-mcqa chooses its checkpoint on `weighted_f1`, and a run that is given `hamming_score` has the name"):
+        arguments_of(trainer, tmp_path, "weighted_f1", of_the_task=one, **of_questions)
     # A run that was given no task, as the ones of the tests of before, is stopped by nothing
     assert arguments_of(trainer, tmp_path, "accuracy", selection_metric="recall").metric_for_best_model == "recall"
 

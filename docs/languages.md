@@ -27,31 +27,31 @@ The tables below give, for each language, the tasks and the sizes of their split
 
 **Several Spanish corpora annotate the same clinical cases, with other splits.** PharmaCoNER, MEDDOCAN, CodiEsp, DisTEMIST, SympTEMIST and MedProcNER have the same 1,000 cases, the ones of the Spanish Clinical Case Corpus (SPACCC): the three last ones split them in the same way, and the three first ones each in their own. These 1,000 cases are the training set of MultiCardioNER, and 750 of them are cases of MultiClinAI. LivingNER, MEDDOPROF, MEDDOPLACE and CANTEMIST share cases too, with them or with one another. A case of the test set of one corpus is then a case of the training set of another one: a model that was trained on one of these corpora has read texts of the test sets of the other ones.
 
-| Dataset        | Task name                    |  Train | Validation |   Test | Task                                      | Metrics             | Source                                                            |
-|:---------------|:-----------------------------|-------:|-----------:|-------:|:------------------------------------------|:--------------------|:------------------------------------------------------------------|
-| PharmaCoNER    | `pharmaconer-ner`            |  8,459 |      3,940 |  4,138 | Named Entity Recognition (NER)            | F1                  | [Zenodo](https://zenodo.org/records/4270158)                      |
-| CANTEMIST      | `cantemist-ner`              | 22,416 |     21,160 | 12,978 | Named Entity Recognition (NER)            | F1                  | [Zenodo](https://zenodo.org/records/3978041)                      |
-| DisTEMIST      | `distemist-ner`              | 12,395 |          - |  4,146 | Named Entity Recognition (NER)            | F1                  | [Zenodo](https://zenodo.org/records/7614764)                      |
-| MedProcNER     | `medprocner-ner`             | 12,343 |          - |  4,136 | Named Entity Recognition (NER)            | F1                  | [Zenodo](https://zenodo.org/records/8224056)                      |
-| MEDDOCAN       | `meddocan-ner`               | 16,796 |      8,843 |  8,470 | Named Entity Recognition (NER)            | F1                  | [Zenodo](https://zenodo.org/records/4279323)                      |
-| MEDDOPROF      | `meddoprof-ner`              | 59,119 |          - |  7,941 | Named Entity Recognition (NER)            | F1                  | [Zenodo](https://zenodo.org/records/6355644)                      |
-| MEDDOPROF      | `meddoprof-ner_class`        | 59,119 |          - |  7,941 | Named Entity Recognition (NER)            | F1                  | [Zenodo](https://zenodo.org/records/6355644)                      |
-| MEDDOPLACE     | `meddoplace-ner`             | 26,232 |          - | 10,457 | Named Entity Recognition (NER)            | F1                  | [Zenodo](https://zenodo.org/records/8403498)                      |
-| CT-EBM-SP      | `ctebmsp-ner_umls`           | 12,644 |      4,200 |  4,183 | Named Entity Recognition (NER)            | F1                  | [Zenodo](https://zenodo.org/records/18048413)                     |
-| CT-EBM-SP      | `ctebmsp-ner_cues`           | 12,711 |      4,214 |  4,201 | Named Entity Recognition (NER)            | F1                  | [Zenodo](https://zenodo.org/records/18048413)                     |
-| SympTEMIST     | `symptemist-ner`             | 12,353 |          - |  4,144 | Named Entity Recognition (NER)            | F1                  | [Zenodo](https://zenodo.org/records/10635215)                     |
-| LivingNER      | `livingner-ner`              | 32,211 |     14,344 | 15,067 | Named Entity Recognition (NER)            | F1                  | [Zenodo](https://zenodo.org/records/7684093)                      |
-| MultiCardioNER | `multicardioner-ner_disease` | 16,541 |     19,730 | 16,217 | Named Entity Recognition (NER)            | F1                  | [Zenodo](https://zenodo.org/records/11368861)                     |
-| MultiCardioNER | `multicardioner-ner_drug`    | 16,555 |     19,751 | 16,231 | Named Entity Recognition (NER)            | F1                  | [Zenodo](https://zenodo.org/records/11368861)                     |
-| WL             | `wl-ner`                     |  7,987 |        887 |    987 | Named Entity Recognition (NER)            | F1                  | [HuggingFace](https://huggingface.co/datasets/plncmm/wl)          |
-| CodiEsp        | `codiesp-cls_diagnoses`      |    500 |        250 |    250 | Multi-label Classification (CLS)          | weighted F1         | [Zenodo](https://zenodo.org/records/3837305)                      |
-| CodiEsp        | `codiesp-cls_procedures`     |    500 |        250 |    250 | Multi-label Classification (CLS)          | weighted F1         | [Zenodo](https://zenodo.org/records/3837305)                      |
-| MultiClinAI    | `multiclinai-ner_disease`    | 33,713 |      5,033 |  9,596 | Named Entity Recognition (NER)            | F1                  | [Zenodo](https://zenodo.org/records/19334278)                     |
-| MultiClinAI    | `multiclinai-ner_symptom`    | 33,651 |      5,030 |  9,586 | Named Entity Recognition (NER)            | F1                  | [Zenodo](https://zenodo.org/records/19334278)                     |
-| MultiClinAI    | `multiclinai-ner_procedure`  | 33,691 |      5,024 |  9,584 | Named Entity Recognition (NER)            | F1                  | [Zenodo](https://zenodo.org/records/19334278)                     |
-| HEAD-QA        | `headqa-mcqa`                |  2,657 |      1,366 |  2,742 | Multiple-Choice Question Answering (MCQA) | Hamming Score / EMR | [HuggingFace](https://huggingface.co/datasets/dvilares/head_qa)   |
-| HEAD-QA-v2     | `headqav2-mcqa`              |  8,905 |      1,257 |  2,561 | Multiple-Choice Question Answering (MCQA) | Hamming Score / EMR | [HuggingFace](https://huggingface.co/datasets/alesi12/head_qa_v2) |
-| MedExpQA       | `medexpqa-mcqa@es`           |    434 |         63 |    125 | Multiple-Choice Question Answering (MCQA) | Hamming Score / EMR | [HuggingFace](https://huggingface.co/datasets/HiTZ/MedExpQA)      |
+| Dataset        | Task name                    |  Train | Validation |   Test | Task                                                  | Metrics     | Source                                                            |
+|:---------------|:-----------------------------|-------:|-----------:|-------:|:------------------------------------------------------|:------------|:------------------------------------------------------------------|
+| PharmaCoNER    | `pharmaconer-ner`            |  8,459 |      3,940 |  4,138 | Named Entity Recognition (NER)                        | F1          | [Zenodo](https://zenodo.org/records/4270158)                      |
+| CANTEMIST      | `cantemist-ner`              | 22,416 |     21,160 | 12,978 | Named Entity Recognition (NER)                        | F1          | [Zenodo](https://zenodo.org/records/3978041)                      |
+| DisTEMIST      | `distemist-ner`              | 12,395 |          - |  4,146 | Named Entity Recognition (NER)                        | F1          | [Zenodo](https://zenodo.org/records/7614764)                      |
+| MedProcNER     | `medprocner-ner`             | 12,343 |          - |  4,136 | Named Entity Recognition (NER)                        | F1          | [Zenodo](https://zenodo.org/records/8224056)                      |
+| MEDDOCAN       | `meddocan-ner`               | 16,796 |      8,843 |  8,470 | Named Entity Recognition (NER)                        | F1          | [Zenodo](https://zenodo.org/records/4279323)                      |
+| MEDDOPROF      | `meddoprof-ner`              | 59,119 |          - |  7,941 | Named Entity Recognition (NER)                        | F1          | [Zenodo](https://zenodo.org/records/6355644)                      |
+| MEDDOPROF      | `meddoprof-ner_class`        | 59,119 |          - |  7,941 | Named Entity Recognition (NER)                        | F1          | [Zenodo](https://zenodo.org/records/6355644)                      |
+| MEDDOPLACE     | `meddoplace-ner`             | 26,232 |          - | 10,457 | Named Entity Recognition (NER)                        | F1          | [Zenodo](https://zenodo.org/records/8403498)                      |
+| CT-EBM-SP      | `ctebmsp-ner_umls`           | 12,644 |      4,200 |  4,183 | Named Entity Recognition (NER)                        | F1          | [Zenodo](https://zenodo.org/records/18048413)                     |
+| CT-EBM-SP      | `ctebmsp-ner_cues`           | 12,711 |      4,214 |  4,201 | Named Entity Recognition (NER)                        | F1          | [Zenodo](https://zenodo.org/records/18048413)                     |
+| SympTEMIST     | `symptemist-ner`             | 12,353 |          - |  4,144 | Named Entity Recognition (NER)                        | F1          | [Zenodo](https://zenodo.org/records/10635215)                     |
+| LivingNER      | `livingner-ner`              | 32,211 |     14,344 | 15,067 | Named Entity Recognition (NER)                        | F1          | [Zenodo](https://zenodo.org/records/7684093)                      |
+| MultiCardioNER | `multicardioner-ner_disease` | 16,541 |     19,730 | 16,217 | Named Entity Recognition (NER)                        | F1          | [Zenodo](https://zenodo.org/records/11368861)                     |
+| MultiCardioNER | `multicardioner-ner_drug`    | 16,555 |     19,751 | 16,231 | Named Entity Recognition (NER)                        | F1          | [Zenodo](https://zenodo.org/records/11368861)                     |
+| WL             | `wl-ner`                     |  7,987 |        887 |    987 | Named Entity Recognition (NER)                        | F1          | [HuggingFace](https://huggingface.co/datasets/plncmm/wl)          |
+| CodiEsp        | `codiesp-cls_diagnoses`      |    500 |        250 |    250 | Multi-label Classification (CLS)                      | weighted F1 | [Zenodo](https://zenodo.org/records/3837305)                      |
+| CodiEsp        | `codiesp-cls_procedures`     |    500 |        250 |    250 | Multi-label Classification (CLS)                      | weighted F1 | [Zenodo](https://zenodo.org/records/3837305)                      |
+| MultiClinAI    | `multiclinai-ner_disease`    | 33,713 |      5,033 |  9,596 | Named Entity Recognition (NER)                        | F1          | [Zenodo](https://zenodo.org/records/19334278)                     |
+| MultiClinAI    | `multiclinai-ner_symptom`    | 33,651 |      5,030 |  9,586 | Named Entity Recognition (NER)                        | F1          | [Zenodo](https://zenodo.org/records/19334278)                     |
+| MultiClinAI    | `multiclinai-ner_procedure`  | 33,691 |      5,024 |  9,584 | Named Entity Recognition (NER)                        | F1          | [Zenodo](https://zenodo.org/records/19334278)                     |
+| HEAD-QA        | `headqa-mcqa`                |  2,657 |      1,366 |  2,742 | Multiple-Choice Question Answering (MCQA), one answer | Accuracy    | [HuggingFace](https://huggingface.co/datasets/dvilares/head_qa)   |
+| HEAD-QA-v2     | `headqav2-mcqa`              |  8,905 |      1,257 |  2,561 | Multiple-Choice Question Answering (MCQA), one answer | Accuracy    | [HuggingFace](https://huggingface.co/datasets/alesi12/head_qa_v2) |
+| MedExpQA       | `medexpqa-mcqa@es`           |    434 |         63 |    125 | Multiple-Choice Question Answering (MCQA), one answer | Accuracy    | [HuggingFace](https://huggingface.co/datasets/HiTZ/MedExpQA)      |
 
 [PharmaCoNER](https://zenodo.org/records/4270158) is a corpus of 1,000 clinical cases in Spanish, annotated by hand with the mentions of chemical compounds, drugs and proteins: the corpus of the track of this name of the BioNLP Open Shared Tasks 2019. The task is the recognition of its three evaluated entities in the sentences of the cases, with the splits of the track. Recipe: [recipes/es/pharmaconer/](../recipes/es/pharmaconer/).
 
@@ -91,17 +91,17 @@ MedExpQA, a corpus of the benchmark, has its questions in Spanish too, the ones 
 
 ## `it`
 
-| Dataset        | Task name                      |   Train | Validation |   Test | Task                                      | Metrics             | Source                                                            |
-|:---------------|:-------------------------------|--------:|-----------:|-------:|:------------------------------------------|:--------------------|:------------------------------------------------------------------|
-| PsyNIT         | `psynit-ner`                   |   3,911 |        495 |  1,084 | Named Entity Recognition (NER)            | F1                  | [HuggingFace](https://huggingface.co/datasets/IVN-RIN/PsyNIT)     |
-| MultiCardioNER | `multicardioner-ner_drug@it`   |  16,405 |     19,748 | 16,234 | Named Entity Recognition (NER)            | F1                  | [Zenodo](https://zenodo.org/records/11368861)                     |
-| HEAD-QA-v2     | `headqav2-mcqa@it`             |   8,905 |      1,257 |  2,561 | Multiple-Choice Question Answering (MCQA) | Hamming Score / EMR | [HuggingFace](https://huggingface.co/datasets/alesi12/head_qa_v2) |
-| MedExpQA       | `medexpqa-mcqa@it`             |     434 |         63 |    125 | Multiple-Choice Question Answering (MCQA) | Hamming Score / EMR | [HuggingFace](https://huggingface.co/datasets/HiTZ/MedExpQA)      |
-| MedQA-it       | `medqait-mcqa`                 |  10,178 |      1,272 |  1,273 | Multiple-Choice Question Answering (MCQA) | Hamming Score / EMR | [HuggingFace](https://huggingface.co/datasets/NLP-FBK/medqa-it)   |
-| MedMCQA-it     | `medmcqait-mcqa`               | 182,822 |          - |  4,183 | Multiple-Choice Question Answering (MCQA) | Hamming Score / EMR | [HuggingFace](https://huggingface.co/datasets/NLP-FBK/medmcqa-it) |
-| MultiClinAI    | `multiclinai-ner_disease@it`   |  33,608 |      5,006 |  9,611 | Named Entity Recognition (NER)            | F1                  | [Zenodo](https://zenodo.org/records/19334278)                     |
-| MultiClinAI    | `multiclinai-ner_symptom@it`   |  33,562 |      5,003 |  9,598 | Named Entity Recognition (NER)            | F1                  | [Zenodo](https://zenodo.org/records/19334278)                     |
-| MultiClinAI    | `multiclinai-ner_procedure@it` |  33,581 |      5,002 |  9,596 | Named Entity Recognition (NER)            | F1                  | [Zenodo](https://zenodo.org/records/19334278)                     |
+| Dataset        | Task name                      |   Train | Validation |   Test | Task                                                  | Metrics  | Source                                                            |
+|:---------------|:-------------------------------|--------:|-----------:|-------:|:------------------------------------------------------|:---------|:------------------------------------------------------------------|
+| PsyNIT         | `psynit-ner`                   |   3,911 |        495 |  1,084 | Named Entity Recognition (NER)                        | F1       | [HuggingFace](https://huggingface.co/datasets/IVN-RIN/PsyNIT)     |
+| MultiCardioNER | `multicardioner-ner_drug@it`   |  16,405 |     19,748 | 16,234 | Named Entity Recognition (NER)                        | F1       | [Zenodo](https://zenodo.org/records/11368861)                     |
+| HEAD-QA-v2     | `headqav2-mcqa@it`             |   8,905 |      1,257 |  2,561 | Multiple-Choice Question Answering (MCQA), one answer | Accuracy | [HuggingFace](https://huggingface.co/datasets/alesi12/head_qa_v2) |
+| MedExpQA       | `medexpqa-mcqa@it`             |     434 |         63 |    125 | Multiple-Choice Question Answering (MCQA), one answer | Accuracy | [HuggingFace](https://huggingface.co/datasets/HiTZ/MedExpQA)      |
+| MedQA-it       | `medqait-mcqa`                 |  10,178 |      1,272 |  1,273 | Multiple-Choice Question Answering (MCQA), one answer | Accuracy | [HuggingFace](https://huggingface.co/datasets/NLP-FBK/medqa-it)   |
+| MedMCQA-it     | `medmcqait-mcqa`               | 182,822 |          - |  4,183 | Multiple-Choice Question Answering (MCQA), one answer | Accuracy | [HuggingFace](https://huggingface.co/datasets/NLP-FBK/medmcqa-it) |
+| MultiClinAI    | `multiclinai-ner_disease@it`   |  33,608 |      5,006 |  9,611 | Named Entity Recognition (NER)                        | F1       | [Zenodo](https://zenodo.org/records/19334278)                     |
+| MultiClinAI    | `multiclinai-ner_symptom@it`   |  33,562 |      5,003 |  9,598 | Named Entity Recognition (NER)                        | F1       | [Zenodo](https://zenodo.org/records/19334278)                     |
+| MultiClinAI    | `multiclinai-ner_procedure@it` |  33,581 |      5,002 |  9,596 | Named Entity Recognition (NER)                        | F1       | [Zenodo](https://zenodo.org/records/19334278)                     |
 
 [PsyNIT](https://huggingface.co/datasets/IVN-RIN/PsyNIT) is a corpus of 100 neuropsychiatric medical reports in Italian, anonymised and annotated by hand with five types of entities: drugs, tests, diagnoses, cognitive symptoms and neuropsychiatric symptoms. The task is their recognition in the sentences of the reports. The corpus has no splits: the toolkit splits its reports, always in the same way. Recipe: [recipes/it/psynit/](../recipes/it/psynit/).
 
@@ -137,12 +137,12 @@ MultiClinAI, a Spanish corpus of the catalogue, has its 1,258 clinical cases in 
 
 ## `nl`
 
-| Dataset     | Task name                      |  Train | Validation |  Test | Task                                      | Metrics             | Source                                                          |
-|:------------|:-------------------------------|-------:|-----------:|------:|:------------------------------------------|:--------------------|:----------------------------------------------------------------|
-| MedQA-Dutch | `medqadutch-mcqa`              |  6,800 |        972 | 1,943 | Multiple-Choice Question Answering (MCQA) | Hamming Score / EMR | [HuggingFace](https://huggingface.co/datasets/UMCU/MedQA_Dutch) |
-| MultiClinAI | `multiclinai-ner_disease@nl`   | 33,714 |      5,033 | 9,626 | Named Entity Recognition (NER)            | F1                  | [Zenodo](https://zenodo.org/records/19334278)                   |
-| MultiClinAI | `multiclinai-ner_symptom@nl`   | 33,673 |      5,029 | 9,621 | Named Entity Recognition (NER)            | F1                  | [Zenodo](https://zenodo.org/records/19334278)                   |
-| MultiClinAI | `multiclinai-ner_procedure@nl` | 33,676 |      5,028 | 9,615 | Named Entity Recognition (NER)            | F1                  | [Zenodo](https://zenodo.org/records/19334278)                   |
+| Dataset     | Task name                      |  Train | Validation |  Test | Task                                                  | Metrics  | Source                                                          |
+|:------------|:-------------------------------|-------:|-----------:|------:|:------------------------------------------------------|:---------|:----------------------------------------------------------------|
+| MedQA-Dutch | `medqadutch-mcqa`              |  6,800 |        972 | 1,943 | Multiple-Choice Question Answering (MCQA), one answer | Accuracy | [HuggingFace](https://huggingface.co/datasets/UMCU/MedQA_Dutch) |
+| MultiClinAI | `multiclinai-ner_disease@nl`   | 33,714 |      5,033 | 9,626 | Named Entity Recognition (NER)                        | F1       | [Zenodo](https://zenodo.org/records/19334278)                   |
+| MultiClinAI | `multiclinai-ner_symptom@nl`   | 33,673 |      5,029 | 9,621 | Named Entity Recognition (NER)                        | F1       | [Zenodo](https://zenodo.org/records/19334278)                   |
+| MultiClinAI | `multiclinai-ner_procedure@nl` | 33,676 |      5,028 | 9,615 | Named Entity Recognition (NER)                        | F1       | [Zenodo](https://zenodo.org/records/19334278)                   |
 
 [MedQA-Dutch](https://huggingface.co/datasets/UMCU/MedQA_Dutch), which its authors write MedQA_Dutch, is a Dutch translation of the questions of MedQA, the clinical cases of the United States medical licensing examinations, made by a language model. Its file lists the answers of a question in a sentence: the task reads the 9,715 questions, of 14,368, whose five answers are told apart with certainty. The corpus has no splits, and its card names a CC BY licence without a version. Recipe: [recipes/nl/medqadutch/](../recipes/nl/medqadutch/).
 

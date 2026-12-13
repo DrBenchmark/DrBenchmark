@@ -35,8 +35,8 @@ from ...metrics import registry
 from ...model.store import ModelsFileError, model_of_short_name, models_to_evaluate, short_name
 from ...task.registry import IN, by_language
 from ... import paths
-from .build_excel_table_of_scores import dataset2pretty, order, task2pretty
-from .collect_and_average_scores import main_metrics, of_an_evaluation
+from .build_excel_table_of_scores import dataset2pretty, order, pretty_task
+from .collect_and_average_scores import main_metrics, of_an_evaluation, score_to_collect
 
 
 # The characters that LaTeX reads as commands, and what writes them in a text
@@ -54,11 +54,14 @@ BETWEEN_0_AND_1 = registry.SIMILARITY.table
 # The table of the benchmark names `mcls` the classification of a dataset whose examples have several labels
 SEVERAL_LABELS = "mcls"
 
-# The kinds of tasks, as the caption names their tasks, and the scores, as the table names them
+# The kinds of tasks, as the caption names their tasks, and the scores, as the table names them. The questions are two kinds
+# by their scores, which the table names as its rows do: the ones of one's own are counted with the ones that have several
+# right answers, as they are scored
 IN_THE_CAPTION = (
     (registry.TOKEN_CLASSIFICATION, "POS and NER"),
     (registry.CLASSIFICATION, "CLS"),
-    (registry.MULTIPLE_CHOICE, "MCQA"),
+    (registry.MULTIPLE_CHOICE, "MCQA, several answers"),
+    (registry.ONE_RIGHT_ANSWER, "MCQA, one answer"),
     (registry.SIMILARITY, "STS"),
 )
 IN_WORDS = {
@@ -200,7 +203,7 @@ def label_of_task(dataset, task):
     """The name of a task in the table: the one of the table of the benchmark, or else its own in capital letters. A task in another language than the one of its corpus is followed by its language: `NER Clinical (en)`."""
     task, _, language = task.partition(IN)
     several_labels = task == "cls" and (dataset, SEVERAL_LABELS) in [(row[0], row[1]) for row in order]
-    return escaped(task2pretty.get(SEVERAL_LABELS if several_labels else task, task.upper()) + (f" ({language})" if language else ""))
+    return escaped((pretty_task(dataset, SEVERAL_LABELS if several_labels else task) or task.upper()) + (f" ({language})" if language else ""))
 
 
 def title_of(name):
@@ -235,7 +238,7 @@ def scores_of_the_kinds(rows, main=None):
     """
     shown = {}
     for dataset, task in rows:
-        kind = registry.kind_of(f"{dataset}-{task}")
+        kind = registry.scored_as(f"{dataset}-{task}")
         if kind is not None:
             shown.setdefault(kind, set()).add(registry.main_scores_of(f"{dataset}-{task}", (main or {}).get(f"{dataset}-{task}")))
     said = {kind: next(iter(of_the_rows)) if len(of_the_rows) == 1 else kind.table for kind, of_the_rows in shown.items()}
@@ -318,7 +321,7 @@ def table(data, deviations, columns, rows, main=None):
             scores = scores_of_a_row(dataset, task, key, data, columns, main)
             cells = cells_of(key, scores, data, deviations, columns)
             # A row whose scores are not the ones that the caption says for its kind of task names them
-            kind = registry.kind_of(f"{dataset}-{task}")
+            kind = registry.scored_as(f"{dataset}-{task}")
             named = f" ({escaped(in_words(scores))})" if kind is not None and scores != of_the_kinds.get(kind) else ""
             lines.append(f"{first} & {label_of_task(dataset, task)}{named} & " + " & ".join(cells) + " \\\\")
     return lines + [
@@ -339,9 +342,9 @@ def lines_of(args):
     # The main score that a file gives to a task of the table: the tool that collected the scores read the same files
     main = main_metrics(f"{dataset}-{task}" for dataset, task in rows)
     for (dataset, task), key in rows.items():
-        score = main.get(f"{dataset}-{task}")
+        score, why = score_to_collect(f"{dataset}-{task}", main)
         if score is not None and not any(data[column].get(key, {}).get(score) is not None for column in columns):
-            print(f"{shown(args.results)} has no {score} for {dataset}-{task}, the main score that a file gives to this task: "
+            print(f"{shown(args.results)} has no {score} for {dataset}-{task}, {why}: "
                   "`python -m drbenchmark.tools.cli collect-and-average-scores` collects it.", file=sys.stderr)
     return table(data, deviations, columns, rows, main)
 

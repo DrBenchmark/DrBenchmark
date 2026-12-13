@@ -143,6 +143,15 @@ def test_scores_that_are_shown_are_the_ones_of_the_kind_of_the_task():
         epochs, written = epochs_of(shown=registry.MULTIPLE_CHOICE.validation)
         epochs.on_evaluate(arguments(chosen_by=chosen_by), state_of(), None, metrics=evaluation(1, 2.5, **scores))
         assert written[2:] == [" epoch  train loss    loss  hamming score  exact match  accuracy", "     1           -  2.5000         0.3227       0.1399    0.1399  *"]
+    # The questions that have one right answer show their accuracy, which chooses the model of their runs
+    assert registry.ONE_RIGHT_ANSWER.validation == ("accuracy",)
+    epochs, written = epochs_of(shown=registry.ONE_RIGHT_ANSWER.validation)
+    epochs.on_evaluate(arguments(chosen_by="accuracy"), state_of(), None, metrics=evaluation(1, 2.5, **scores))
+    assert written[2:] == [" epoch  train loss    loss  accuracy", "     1           -  2.5000    0.1399  *"]
+    # A run of theirs that is given the Hamming score shows it after their accuracy
+    epochs, written = epochs_of(shown=registry.ONE_RIGHT_ANSWER.validation)
+    epochs.on_evaluate(arguments(chosen_by="hamming_score"), state_of(), None, metrics=evaluation(1, 2.5, **scores))
+    assert written[2:] == [" epoch  train loss    loss  accuracy  hamming score", "     1           -  2.5000    0.1399         0.3227  *"]
     # The loss has its column already. A score that the training does not compute has none, and a run that keeps its last model chooses on nothing
     for chosen_by, starred in (("loss", True), ("eval_loss", True), ("edrm", False), (None, False)):
         epochs, written = epochs_of(shown=registry.MULTIPLE_CHOICE.validation)
@@ -444,7 +453,8 @@ def test_run_shows_a_line_for_its_epoch_then_the_scores_of_its_test_set(task, ru
     assert all(origin == "command line" or origin.startswith("implicit: ") or origin.endswith(".yaml") for _, origin in cells.values())
     state = result["trainer_state"]
     evaluation = next(entry for entry in state["log_history"] if "eval_loss" in entry)
-    kind = registry.kind_of(task.name)
+    # The kind of the task by its scores: the questions that have one right answer show their accuracy, which the name of their task does not say
+    kind = registry.scored_as(task.name)
 
     assert f"Training: 12 examples, 1 epochs, {state['max_steps']} steps" in printed
     header = next(line for line in printed if line.startswith(" epoch  train loss    loss"))
@@ -475,9 +485,9 @@ def test_run_shows_a_line_for_its_epoch_then_the_scores_of_its_test_set(task, ru
 
 
 @pytest.mark.e2e
-@pytest.mark.parametrize("task_name", ["frenchmedmcqa-mcqa", "frbmedqa-mcqa", "mediqal-mcqa_mcqm"])
+@pytest.mark.parametrize("task_name", ["frenchmedmcqa-mcqa", "mediqal-mcqa_mcqm"])
 def test_scores_of_the_questions_are_computed_on_the_validation_set(task_name, run_recipe, tiny_bert):
-    """A task of questions shows the scores that its run has on the test set, at each epoch: the model that is kept is chosen by the first one, the Hamming score."""
+    """A task of questions that have several right answers shows the scores that its run has on the test set, at each epoch: the model that is kept is chosen by the first one, the Hamming score."""
     run = run_recipe(task_name, tiny_bert, "--epochs", "3")
     result, printed = run.result, run.log.splitlines()
     header = " epoch  train loss    loss  hamming score  exact match"
@@ -497,13 +507,44 @@ def test_scores_of_the_questions_are_computed_on_the_validation_set(task_name, r
     assert result["validation"]["score"] == pytest.approx(max(entry["eval_hamming_score"] for entry in evaluations))
     best = [entry["eval_hamming_score"] for entry in evaluations].index(max(entry["eval_hamming_score"] for entry in evaluations)) + 1
     assert f"* The model of epoch {best} is kept: hamming score {result['validation']['score']:.4f} on the validation set." in printed
-    # A question that has one right answer is right or wrong: the two scores are one number, and the run says nothing of the epoch that it keeps
-    several = task_name in ("frenchmedmcqa-mcqa", "mediqal-mcqa_mcqm")
-    assert result["hyperparameters"]["kept_epoch"] == ("highest hamming_score" if several else None)
-    if not several:
-        assert all(entry["eval_hamming_score"] == entry["eval_exact_match"] for entry in evaluations)
+    # The run says which epoch it keeps: it is not a run of before, which chose it on the accuracy of its classes
+    assert result["hyperparameters"]["kept_epoch"] == "highest hamming_score"
     # The scores are written once, with the ones of the test set: computing them logs nothing
     assert "Hamming Score" not in run.log and "Exact Match Ratio" not in run.log
+    # The questions have no accuracy: the one of their classes is their exact match ratio
+    assert list(result["metrics"]) == ["hamming_score", "exact_match"]
+
+
+@pytest.mark.e2e
+@pytest.mark.parametrize("task_name", ["mediqal-mcqa_mcqu", "medexpqa-mcqa", "frbmedqa-mcqa"])
+def test_accuracy_of_the_questions_that_have_one_right_answer_is_computed_on_the_validation_set(task_name, run_recipe, tiny_bert):
+    """A task whose questions have one right answer shows their accuracy at each epoch: it is the score of the task, and the one that chooses the model that is kept."""
+    run = run_recipe(task_name, tiny_bert, "--epochs", "3")
+    result, printed = run.result, run.log.splitlines()
+    header = " epoch  train loss    loss  accuracy"
+    rows = printed[printed.index(header) + 1:printed.index(header) + 4]
+    evaluations = [entry for entry in result["trainer_state"]["log_history"] if "eval_loss" in entry][:3]
+    assert [row.split()[:4] for row in rows] == [
+        [str(epoch), display.number(loss["loss"]), display.number(entry["eval_loss"]), display.number(entry["eval_accuracy"])]
+        for epoch, (entry, loss) in enumerate(zip(evaluations, [entry for entry in result["trainer_state"]["log_history"] if "loss" in entry]), start=1)
+    ]
+    # The accuracy of the questions comes first in what an evaluation logs, then their two other scores, and the ones of the classes are still there
+    assert all(list(entry)[:4] == ["eval_loss", "eval_accuracy", "eval_hamming_score", "eval_exact_match"] for entry in evaluations)
+    assert all({"eval_weighted_f1", "eval_precision", "eval_recall"} <= set(entry) for entry in evaluations)
+    # An encoder gives one answer to a question, which is right or wrong: the three scores of the questions are one number
+    assert all(entry["eval_hamming_score"] == entry["eval_exact_match"] == pytest.approx(entry["eval_accuracy"]) for entry in evaluations)
+    assert result["validation"]["metric"] == "accuracy"
+    assert result["validation"]["score"] == pytest.approx(max(entry["eval_accuracy"] for entry in evaluations))
+    best = [entry["eval_accuracy"] for entry in evaluations].index(max(entry["eval_accuracy"] for entry in evaluations)) + 1
+    assert f"* The model of epoch {best} is kept: accuracy {result['validation']['score']:.4f} on the validation set." in printed
+    # The epoch is the one that the runs of these tasks always kept: the run says nothing of it
+    assert result["hyperparameters"]["kept_epoch"] is None and result["hyperparameters"]["selection_metric"] is None
+    # The test set: the results have the accuracy first, with the two scores of the questions, and the run shows the accuracy
+    metrics = result["metrics"]
+    assert list(metrics) == ["accuracy", "hamming_score", "exact_match"] and metrics["accuracy"] == metrics["exact_match"] == metrics["hamming_score"]
+    block = printed[printed.index(f"Test set: {len(result['predictions']['real_labels'])} examples"):]
+    assert block[1].split() == ["accuracy", display.number(metrics["accuracy"])] and block[2].startswith("Results: ")
+    assert "hamming score" not in run.log and "exact match" not in run.log
 
 
 @pytest.mark.e2e

@@ -531,7 +531,11 @@ def test_task_of_frbmedqa_gives_the_number_of_the_right_candidate(tmp_path):
     assert labels == [str(number) for number in range(39)] and task.labels is None
     assert [task.target(row, labels, features) for row in dataset["train"]] == [1, 2, 0]
     assert task.reference(dataset["test"][0], labels, features) == "11"
-    # An answer is one number: `11` is neither `1` nor two answers
-    assert task.metrics(["11", "1", "0"], ["1", "1", "10"], labels) == {"hamming_score": pytest.approx(1 / 3), "exact_match": pytest.approx(1 / 3)}
+    # An answer is one number: `11` is neither `1` nor two answers. A question has one right answer: its accuracy comes first, and is the score of the task
+    third = pytest.approx(1 / 3)
+    assert task.metrics(["11", "1", "0"], ["1", "1", "10"], labels) == {"accuracy": third, "hamming_score": third, "exact_match": third}
+    assert list(task.metrics(["11"], ["11"], labels)) == ["accuracy", "hamming_score", "exact_match"]
     scores, references, predictions = task.results([11, 1], [11, 0], labels)
-    assert (scores, references, predictions) == ({"hamming_score": 0.5, "exact_match": 0.5}, ["11", "1"], ["11", "0"])
+    assert (scores, references, predictions) == ({"accuracy": 0.5, "hamming_score": 0.5, "exact_match": 0.5}, ["11", "1"], ["11", "0"])
+    # The accuracy chooses the checkpoint of a run too
+    assert task.metric_for_best_model == "accuracy"

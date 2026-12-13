@@ -373,6 +373,20 @@ def main_metrics(tasks):
     return chosen
 
 
+def score_to_collect(name, main):
+    """The score of a task that scores which were collected before may not have, and what it is: (score, words). (None, None) for a task that has none.
+
+    The main score that a file gives to the task, which the tool that collects reads in this file. Or
+    the accuracy of questions that have one right answer: it was collected as their exact match
+    ratio, with their Hamming score, before it was their score.
+    """
+    if main.get(name) is not None:
+        return main[name], "the main score that a file gives to this task"
+    if registry.one_answer(name):
+        return registry.ONE_RIGHT_ANSWER.table[0], "the score of the questions that have one right answer"
+    return None, None
+
+
 def scores_of(file_path, task, metrics, main=None):
     """The scores of a run that are collected: the ones that are kept of its kind of task, with the main score of its task when it has another one.
 

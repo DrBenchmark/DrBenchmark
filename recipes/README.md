@@ -34,7 +34,7 @@ A recipe has nothing else. What the runs read and write is at the root of the re
 | [E3C](./fr/e3c/)                     | Task 1 - Named Entity Recognition (NER), clinical entities    | `e3c-ner_clinical`      | `./run_ner.sh <model> French_clinical` |
 |                                      | Task 2 - Named Entity Recognition (NER), temporal information | `e3c-ner_temporal`      | `./run_ner.sh <model> French_temporal` |
 | [MorFITT](./fr/morfitt/)             | Multi-label Classification (CLS)                              | `morfitt-cls`           | `./run_cls.sh <model>`             |
-| [FrenchMedMCQA](./fr/frenchmedmcqa/) | Task 1 - Multiple-Choice Question Answering (MCQA)            | `frenchmedmcqa-mcqa`    | `./run_mcqa.sh <model>`            |
+| [FrenchMedMCQA](./fr/frenchmedmcqa/) | Task 1 - Multiple-Choice Question Answering (MCQA), several answers | `frenchmedmcqa-mcqa`    | `./run_mcqa.sh <model>`            |
 |                                      | Task 2 - Multi-class Classification (CLS)                     | `frenchmedmcqa-cls`     | `./run_cls.sh <model>`             |
 | [MantraGSC](./fr/mantragsc/)         | Named Entity Recognition (NER), EMEA                          | `mantragsc-ner_emea`    | `./run_ner.sh <model> fr_emea`     |
 |                                      | Named Entity Recognition (NER), MEDLINE                       | `mantragsc-ner_medline` | `./run_ner.sh <model> fr_medline`  |
@@ -48,13 +48,13 @@ A recipe has nothing else. What the runs read and write is at the root of the re
 | [DiaMED](./fr/diamed/)               | Multi-class Classification (CLS)                              | `diamed-cls`            | `./run_cls.sh <model>`             |
 | [PxCorpus](./fr/pxcorpus/)           | Task 1 - Named Entity Recognition (NER)                       | `pxcorpus-ner`          | `./run_ner.sh <model>`             |
 |                                      | Task 2 - Multi-class Classification (CLS)                     | `pxcorpus-cls`          | `./run_cls.sh <model>`             |
-| [MediQAl](./fr/mediqal/)             | Task 1 - Multiple-Choice Question Answering (MCQA), one right answer | `mediqal-mcqa_mcqu` | `./run_mcqu.sh <model>`            |
-|                                      | Task 2 - Multiple-Choice Question Answering (MCQA), several right answers | `mediqal-mcqa_mcqm` | `./run_mcqm.sh <model>`       |
-| [MedExpQA](./fr/medexpqa/)           | Multiple-Choice Question Answering (MCQA)                     | `medexpqa-mcqa`         | `./run_mcqa.sh <model>`            |
+| [MediQAl](./fr/mediqal/)             | Task 1 - Multiple-Choice Question Answering (MCQA), one answer | `mediqal-mcqa_mcqu` | `./run_mcqu.sh <model>`            |
+|                                      | Task 2 - Multiple-Choice Question Answering (MCQA), several answers | `mediqal-mcqa_mcqm` | `./run_mcqm.sh <model>`       |
+| [MedExpQA](./fr/medexpqa/)           | Multiple-Choice Question Answering (MCQA), one answer         | `medexpqa-mcqa`         | `./run_mcqa.sh <model>`            |
 | [PARHAF](./fr/parhaf/)               | Multi-class Classification (CLS)                              | `parhaf-cls`            | `./run_cls.sh <model>`             |
 | [FRACCO](./fr/fracco/)               | Named Entity Recognition (NER), oncology                      | `fracco-ner`            | `./run_ner.sh <model>`             |
 | [FRASIMED](./fr/frasimed/)           | Named Entity Recognition (NER), diseases                      | `frasimed-ner`          | `./run_ner.sh <model>`             |
-| [FrBMedQA](./fr/frbmedqa/)           | Multiple-Choice Question Answering (MCQA), missing entity     | `frbmedqa-mcqa`         | `./run_mcqa.sh <model>`            |
+| [FrBMedQA](./fr/frbmedqa/)           | Multiple-Choice Question Answering (MCQA), one answer, missing entity | `frbmedqa-mcqa`         | `./run_mcqa.sh <model>`            |
 
 The tasks 2, 3 and 4 of CAS and ESSAI, and DEFT 2019, are not part of the 20 tasks evaluated in the [DrBenchmark paper](https://hal.science/hal-04470938). Neither are the tasks of the corpora that were added since: MediQAl, MedExpQA, PARHAF, FRACCO, FRASIMED and FrBMedQA.
 
@@ -67,45 +67,45 @@ The catalogue of the corpora also has corpora in other languages than French: `p
 
 ### `es`
 
-| Dataset                                | Task                                                                         | Task name                    | Launcher (from its recipe)        |
-|:---------------------------------------|:-----------------------------------------------------------------------------|:-----------------------------|:----------------------------------|
-| [PharmaCoNER](./es/pharmaconer/)       | Named Entity Recognition (NER), chemical compounds, drugs and proteins       | `pharmaconer-ner`            | `./run_ner.sh <model>`            |
-| [CANTEMIST](./es/cantemist/)           | Named Entity Recognition (NER), morphology of tumours                        | `cantemist-ner`              | `./run_ner.sh <model>`            |
-| [DisTEMIST](./es/distemist/)           | Named Entity Recognition (NER), diseases                                     | `distemist-ner`              | `./run_ner.sh <model>`            |
-| [MedProcNER](./es/medprocner/)         | Named Entity Recognition (NER), clinical procedures                          | `medprocner-ner`             | `./run_ner.sh <model>`            |
-| [MEDDOCAN](./es/meddocan/)             | Named Entity Recognition (NER), personal data to anonymise                   | `meddocan-ner`               | `./run_ner.sh <model>`            |
-| [MEDDOPROF](./es/meddoprof/)           | Task 1 - Named Entity Recognition (NER), occupations                         | `meddoprof-ner`              | `./run_ner.sh <model>`            |
-|                                        | Task 2 - Named Entity Recognition (NER), whose occupation it is              | `meddoprof-ner_class`        | `./run_ner_class.sh <model>`      |
-| [MEDDOPLACE](./es/meddoplace/)         | Named Entity Recognition (NER), places                                       | `meddoplace-ner`             | `./run_ner.sh <model>`            |
-| [CT-EBM-SP](./es/ctebmsp/)             | Task 1 - Named Entity Recognition (NER), semantic groups of the UMLS         | `ctebmsp-ner_umls`           | `./run_ner_umls.sh <model>`       |
-|                                        | Task 2 - Named Entity Recognition (NER), cues of negation and of speculation | `ctebmsp-ner_cues`           | `./run_ner_cues.sh <model>`       |
-| [SympTEMIST](./es/symptemist/)         | Named Entity Recognition (NER), symptoms, signs and findings                 | `symptemist-ner`             | `./run_ner.sh <model>`            |
-| [LivingNER](./es/livingner/)           | Named Entity Recognition (NER), species and humans                           | `livingner-ner`              | `./run_ner.sh <model>`            |
-| [MultiCardioNER](./es/multicardioner/) | Track 1 - Named Entity Recognition (NER), diseases                           | `multicardioner-ner_disease` | `./run_ner_disease.sh <model>`    |
-|                                        | Track 2 - Named Entity Recognition (NER), drugs                              | `multicardioner-ner_drug`    | `./run_ner_drug.sh <model>`       |
-| [WL](./es/wl/)                         | Named Entity Recognition (NER), referrals                                    | `wl-ner`                     | `./run_ner.sh <model>`            |
-| [CodiEsp](./es/codiesp/)               | Task 1 - Multi-label Classification (CLS), codes of diagnoses                | `codiesp-cls_diagnoses`      | `./run_cls_diagnoses.sh <model>`  |
-|                                        | Task 2 - Multi-label Classification (CLS), codes of procedures               | `codiesp-cls_procedures`     | `./run_cls_procedures.sh <model>` |
-| [MultiClinAI](./es/multiclinai/)       | Task 1 - Named Entity Recognition (NER), diseases                            | `multiclinai-ner_disease`    | `./run_ner_disease.sh <model>`    |
-|                                        | Task 2 - Named Entity Recognition (NER), symptoms, signs and findings        | `multiclinai-ner_symptom`    | `./run_ner_symptom.sh <model>`    |
-|                                        | Task 3 - Named Entity Recognition (NER), clinical procedures                 | `multiclinai-ner_procedure`  | `./run_ner_procedure.sh <model>`  |
-| [HEAD-QA](./es/headqa/)                | Multiple-Choice Question Answering (MCQA), examinations of 2013 to 2017      | `headqa-mcqa`                | `./run_mcqa.sh <model>`           |
-| [HEAD-QA-v2](./es/headqav2/)           | Multiple-Choice Question Answering (MCQA), examinations of 2013 to 2022      | `headqav2-mcqa`              | `./run_mcqa.sh <model>`           |
-| [MedExpQA](./es/medexpqa/)             | Multiple-Choice Question Answering (MCQA), in Spanish                        | `medexpqa-mcqa@es`           | `./run_mcqa.sh <model>`           |
+| Dataset                                | Task                                                                                | Task name                    | Launcher (from its recipe)        |
+|:---------------------------------------|:------------------------------------------------------------------------------------|:-----------------------------|:----------------------------------|
+| [PharmaCoNER](./es/pharmaconer/)       | Named Entity Recognition (NER), chemical compounds, drugs and proteins              | `pharmaconer-ner`            | `./run_ner.sh <model>`            |
+| [CANTEMIST](./es/cantemist/)           | Named Entity Recognition (NER), morphology of tumours                               | `cantemist-ner`              | `./run_ner.sh <model>`            |
+| [DisTEMIST](./es/distemist/)           | Named Entity Recognition (NER), diseases                                            | `distemist-ner`              | `./run_ner.sh <model>`            |
+| [MedProcNER](./es/medprocner/)         | Named Entity Recognition (NER), clinical procedures                                 | `medprocner-ner`             | `./run_ner.sh <model>`            |
+| [MEDDOCAN](./es/meddocan/)             | Named Entity Recognition (NER), personal data to anonymise                          | `meddocan-ner`               | `./run_ner.sh <model>`            |
+| [MEDDOPROF](./es/meddoprof/)           | Task 1 - Named Entity Recognition (NER), occupations                                | `meddoprof-ner`              | `./run_ner.sh <model>`            |
+|                                        | Task 2 - Named Entity Recognition (NER), whose occupation it is                     | `meddoprof-ner_class`        | `./run_ner_class.sh <model>`      |
+| [MEDDOPLACE](./es/meddoplace/)         | Named Entity Recognition (NER), places                                              | `meddoplace-ner`             | `./run_ner.sh <model>`            |
+| [CT-EBM-SP](./es/ctebmsp/)             | Task 1 - Named Entity Recognition (NER), semantic groups of the UMLS                | `ctebmsp-ner_umls`           | `./run_ner_umls.sh <model>`       |
+|                                        | Task 2 - Named Entity Recognition (NER), cues of negation and of speculation        | `ctebmsp-ner_cues`           | `./run_ner_cues.sh <model>`       |
+| [SympTEMIST](./es/symptemist/)         | Named Entity Recognition (NER), symptoms, signs and findings                        | `symptemist-ner`             | `./run_ner.sh <model>`            |
+| [LivingNER](./es/livingner/)           | Named Entity Recognition (NER), species and humans                                  | `livingner-ner`              | `./run_ner.sh <model>`            |
+| [MultiCardioNER](./es/multicardioner/) | Track 1 - Named Entity Recognition (NER), diseases                                  | `multicardioner-ner_disease` | `./run_ner_disease.sh <model>`    |
+|                                        | Track 2 - Named Entity Recognition (NER), drugs                                     | `multicardioner-ner_drug`    | `./run_ner_drug.sh <model>`       |
+| [WL](./es/wl/)                         | Named Entity Recognition (NER), referrals                                           | `wl-ner`                     | `./run_ner.sh <model>`            |
+| [CodiEsp](./es/codiesp/)               | Task 1 - Multi-label Classification (CLS), codes of diagnoses                       | `codiesp-cls_diagnoses`      | `./run_cls_diagnoses.sh <model>`  |
+|                                        | Task 2 - Multi-label Classification (CLS), codes of procedures                      | `codiesp-cls_procedures`     | `./run_cls_procedures.sh <model>` |
+| [MultiClinAI](./es/multiclinai/)       | Task 1 - Named Entity Recognition (NER), diseases                                   | `multiclinai-ner_disease`    | `./run_ner_disease.sh <model>`    |
+|                                        | Task 2 - Named Entity Recognition (NER), symptoms, signs and findings               | `multiclinai-ner_symptom`    | `./run_ner_symptom.sh <model>`    |
+|                                        | Task 3 - Named Entity Recognition (NER), clinical procedures                        | `multiclinai-ner_procedure`  | `./run_ner_procedure.sh <model>`  |
+| [HEAD-QA](./es/headqa/)                | Multiple-Choice Question Answering (MCQA), one answer, examinations of 2013 to 2017 | `headqa-mcqa`                | `./run_mcqa.sh <model>`           |
+| [HEAD-QA-v2](./es/headqav2/)           | Multiple-Choice Question Answering (MCQA), one answer, examinations of 2013 to 2022 | `headqav2-mcqa`              | `./run_mcqa.sh <model>`           |
+| [MedExpQA](./es/medexpqa/)             | Multiple-Choice Question Answering (MCQA), one answer, in Spanish                   | `medexpqa-mcqa@es`           | `./run_mcqa.sh <model>`           |
 
 ### `it`
 
-| Dataset                                | Task                                                                               | Task name                      | Launcher (from its recipe)       |
-|:---------------------------------------|:-----------------------------------------------------------------------------------|:-------------------------------|:---------------------------------|
-| [PsyNIT](./it/psynit/)                 | Named Entity Recognition (NER), neuropsychiatry                                    | `psynit-ner`                   | `./run_ner.sh <model>`           |
-| [MultiCardioNER](./it/multicardioner/) | Named Entity Recognition (NER), drugs, in Italian                                  | `multicardioner-ner_drug@it`   | `./run_ner_drug.sh <model>`      |
-| [HEAD-QA-v2](./it/headqav2/)           | Multiple-Choice Question Answering (MCQA), in Italian                              | `headqav2-mcqa@it`             | `./run_mcqa.sh <model>`          |
-| [MedExpQA](./it/medexpqa/)             | Multiple-Choice Question Answering (MCQA), in Italian                              | `medexpqa-mcqa@it`             | `./run_mcqa.sh <model>`          |
-| [MedQA-it](./it/medqait/)              | Multiple-Choice Question Answering (MCQA), USMLE questions in Italian              | `medqait-mcqa`                 | `./run_mcqa.sh <model>`          |
-| [MedMCQA-it](./it/medmcqait/)          | Multiple-Choice Question Answering (MCQA), Indian entrance examinations in Italian | `medmcqait-mcqa`               | `./run_mcqa.sh <model>`          |
-| [MultiClinAI](./it/multiclinai/)       | Task 1 - Named Entity Recognition (NER), diseases, in Italian                      | `multiclinai-ner_disease@it`   | `./run_ner_disease.sh <model>`   |
-|                                        | Task 2 - Named Entity Recognition (NER), symptoms, signs and findings, in Italian  | `multiclinai-ner_symptom@it`   | `./run_ner_symptom.sh <model>`   |
-|                                        | Task 3 - Named Entity Recognition (NER), clinical procedures, in Italian           | `multiclinai-ner_procedure@it` | `./run_ner_procedure.sh <model>` |
+| Dataset                                | Task                                                                                           | Task name                      | Launcher (from its recipe)       |
+|:---------------------------------------|:-----------------------------------------------------------------------------------------------|:-------------------------------|:---------------------------------|
+| [PsyNIT](./it/psynit/)                 | Named Entity Recognition (NER), neuropsychiatry                                                | `psynit-ner`                   | `./run_ner.sh <model>`           |
+| [MultiCardioNER](./it/multicardioner/) | Named Entity Recognition (NER), drugs, in Italian                                              | `multicardioner-ner_drug@it`   | `./run_ner_drug.sh <model>`      |
+| [HEAD-QA-v2](./it/headqav2/)           | Multiple-Choice Question Answering (MCQA), one answer, in Italian                              | `headqav2-mcqa@it`             | `./run_mcqa.sh <model>`          |
+| [MedExpQA](./it/medexpqa/)             | Multiple-Choice Question Answering (MCQA), one answer, in Italian                              | `medexpqa-mcqa@it`             | `./run_mcqa.sh <model>`          |
+| [MedQA-it](./it/medqait/)              | Multiple-Choice Question Answering (MCQA), one answer, USMLE questions in Italian              | `medqait-mcqa`                 | `./run_mcqa.sh <model>`          |
+| [MedMCQA-it](./it/medmcqait/)          | Multiple-Choice Question Answering (MCQA), one answer, Indian entrance examinations in Italian | `medmcqait-mcqa`               | `./run_mcqa.sh <model>`          |
+| [MultiClinAI](./it/multiclinai/)       | Task 1 - Named Entity Recognition (NER), diseases, in Italian                                  | `multiclinai-ner_disease@it`   | `./run_ner_disease.sh <model>`   |
+|                                        | Task 2 - Named Entity Recognition (NER), symptoms, signs and findings, in Italian              | `multiclinai-ner_symptom@it`   | `./run_ner_symptom.sh <model>`   |
+|                                        | Task 3 - Named Entity Recognition (NER), clinical procedures, in Italian                       | `multiclinai-ner_procedure@it` | `./run_ner_procedure.sh <model>` |
 
 ### `de`
 
@@ -119,7 +119,7 @@ The catalogue of the corpora also has corpora in other languages than French: `p
 
 | Dataset                          | Task                                                                            | Task name                      | Launcher (from its recipe)       |
 |:---------------------------------|:--------------------------------------------------------------------------------|:-------------------------------|:---------------------------------|
-| [MedQA-Dutch](./nl/medqadutch/)  | Multiple-Choice Question Answering (MCQA), USMLE questions in Dutch             | `medqadutch-mcqa`              | `./run_mcqa.sh <model>`          |
+| [MedQA-Dutch](./nl/medqadutch/)  | Multiple-Choice Question Answering (MCQA), one answer, USMLE questions in Dutch | `medqadutch-mcqa`              | `./run_mcqa.sh <model>`          |
 | [MultiClinAI](./nl/multiclinai/) | Task 1 - Named Entity Recognition (NER), diseases, in Dutch                     | `multiclinai-ner_disease@nl`   | `./run_ner_disease.sh <model>`   |
 |                                  | Task 2 - Named Entity Recognition (NER), symptoms, signs and findings, in Dutch | `multiclinai-ner_symptom@nl`   | `./run_ner_symptom.sh <model>`   |
 |                                  | Task 3 - Named Entity Recognition (NER), clinical procedures, in Dutch          | `multiclinai-ner_procedure@nl` | `./run_ner_procedure.sh <model>` |

@@ -62,8 +62,8 @@ def fine_tune(task, args=None):
 
     dataset_train, dataset_val, dataset_test = training.as_tensors(training.prepare_splits(run, preprocess_function, batched=False), ["text"])
 
-    # The score that the task names, among the ones that its validation computes: the weighted F1 of a classification, and the
-    # Hamming score of the questions that are answered as classes are
+    # The score that the task names, among the ones that its validation computes: the weighted F1 of a classification, and for
+    # the questions, which are answered as classes are, their Hamming score, or their accuracy when they have one right answer
     training_args = training.training_arguments(run, task.metric_for_best_model)
 
     trainer = training.create_trainer(model, training_args, dataset_train, dataset_val, tokenizer, task.validation(labels_list))

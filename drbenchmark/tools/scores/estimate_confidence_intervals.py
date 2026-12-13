@@ -215,7 +215,7 @@ def score_of_a_draw(task, score, references, predictions):
         return lambda indices: float(counts[indices, 3].sum() / counts[indices, 4].sum()) if counts[indices, 4].sum() else 0.0
     if kind is registry.MULTIPLE_CHOICE:
         # What its task gives to each question alone: the scores of several questions are their averages
-        values = np.asarray([stored.scores(task, None, [reference], [prediction])[score] for reference, prediction in zip(references, predictions)], dtype=float)
+        values = np.asarray([stored.every_score(task, None, [reference], [prediction])[score] for reference, prediction in zip(references, predictions)], dtype=float)
         return lambda indices: float(values[indices].mean())
     if kind is registry.SIMILARITY and score == "edrm":
         expected = np.asarray(references, dtype=np.float32)

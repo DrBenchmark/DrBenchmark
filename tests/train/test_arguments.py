@@ -1554,8 +1554,9 @@ def test_run_of_questions_says_that_it_keeps_the_epoch_of_its_highest_hamming_sc
         assert args.kept_epoch == "highest hamming_score"
         earlier = run_module.create_run_name({**vars(args), "kept_epoch": None})
         assert run_module.create_run_name(args) != earlier and earlier == run_module.create_run_name(but(args, "kept_epoch"))
-    # One right answer: the two scores are the same number, and the run keeps the epoch that it kept, under the name that it had
-    for task in ("mediqal-mcqa_mcqu", "medexpqa-mcqa", "frbmedqa-mcqa"):
+    # One right answer: the run is chosen on the accuracy of its questions, their score. An encoder gives one answer to a question, and this accuracy is its
+    # Hamming score: the run keeps the epoch that it kept, under the name that it had. The questions of the corpora of the other languages have one too
+    for task in ("mediqal-mcqa_mcqu", "medexpqa-mcqa", "frbmedqa-mcqa", "headqa-mcqa", "medqadutch-mcqa"):
         args = parse(task, "--seed", "1")
         assert args.kept_epoch is None and run_module.create_run_name(args) == run_module.create_run_name(but(args, "kept_epoch"))
     # A decoder is asked its answers, or trained on its loss
@@ -1729,8 +1730,12 @@ def test_run_is_given_the_score_that_chooses_its_model(models_file, monkeypatch)
         ("cas-pos", "loss"): "lowest loss", ("quaero-ner_emea", "overall_accuracy"): None, ("quaero-ner_emea", "overall_f1"): "highest overall_f1",
         ("clister-regr", "edrm"): "highest edrm", ("clister-regr", "rmse"): "lowest rmse", ("clister-regr", "loss"): "lowest loss",
         ("morfitt-cls", "f1_weighted"): None, ("morfitt-cls", "accuracy"): "highest accuracy", ("morfitt-cls", "roc"): "highest roc",
-        ("frbmedqa-mcqa", "hamming_score"): None, ("frbmedqa-mcqa", "exact_match"): "highest exact_match",
         ("frenchmedmcqa-mcqa", "hamming_score"): "highest hamming_score", ("frenchmedmcqa-mcqa", "accuracy"): "highest accuracy",
+        # The questions that have one right answer are chosen on their accuracy: a run that is given it is the run of the task, and says nothing
+        ("frbmedqa-mcqa", "accuracy"): None, ("frbmedqa-mcqa", "hamming_score"): "highest hamming_score", ("frbmedqa-mcqa", "exact_match"): "highest exact_match",
+        ("medexpqa-mcqa", "accuracy"): None, ("mediqal-mcqa_mcqu", "accuracy"): None, ("mediqal-mcqa_mcqu", "hamming_score"): "highest hamming_score",
+        ("mediqal-mcqa_mcqm", "hamming_score"): "highest hamming_score", ("mediqal-mcqa_mcqm", "accuracy"): "highest accuracy",
+        ("headqa-mcqa", "accuracy"): None, ("headqa-mcqa", "loss"): "lowest loss",
     }
     for (task, score), kept_epoch in said.items():
         of_the_task, _ = origins_of(task, "--seed", "1")
@@ -1749,7 +1754,10 @@ def test_score_that_a_run_cannot_choose_its_model_on_is_refused(models_file, mon
             ("cas-cls", "overall_f1", "accuracy, weighted_f1, precision, recall, loss"), ("cas-cls", "macro_f1", "accuracy, weighted_f1, precision, recall, loss"),
             ("cas-pos", "f1", "overall_precision, overall_recall, overall_f1, overall_accuracy, macro_f1, loss"),
             ("morfitt-cls", "weighted_f1", "f1_macro, f1_micro, f1_weighted, accuracy, roc, loss"), ("clister-regr", "spearman_correlation_coef", "edrm, rmse, loss"),
-            ("frbmedqa-mcqa", "hamming", "hamming_score, exact_match, accuracy, weighted_f1, precision, recall, loss")):
+            ("frenchmedmcqa-mcqa", "hamming", "hamming_score, exact_match, accuracy, weighted_f1, precision, recall, loss"),
+            # One right answer: the accuracy of the questions comes first
+            ("frbmedqa-mcqa", "hamming", "accuracy, hamming_score, exact_match, weighted_f1, precision, recall, loss"),
+            ("medexpqa-mcqa", "f1_weighted", "accuracy, hamming_score, exact_match, weighted_f1, precision, recall, loss")):
         with pytest.raises(script_arguments.Refused) as refused:
             origins_of(task, "--seed", "1", "--selection_metric", score)
         assert str(refused.value) == (f"`selection_metric`: {score!r} is not a score that the training of {task} computes on its validation set. "
@@ -1775,7 +1783,9 @@ def test_score_of_a_file_chooses_the_model_of_the_runs_that_compute_it(models_fi
     config.write_text("offline: True\nmax_position_embeddings: 512\nselection_metric: accuracy\n")
     monkeypatch.setattr(paths, "CONFIG_FILE", str(config))
     monkeypatch.chdir(REPO)
-    for task, kept_epoch in (("cas-cls", "highest accuracy"), ("morfitt-cls", "highest accuracy"), ("frbmedqa-mcqa", "highest accuracy")):
+    # The questions that have one right answer are chosen on it without the file: their runs are the runs of their task, and say nothing
+    for task, kept_epoch in (("cas-cls", "highest accuracy"), ("morfitt-cls", "highest accuracy"), ("frenchmedmcqa-mcqa", "highest accuracy"), ("frbmedqa-mcqa", None),
+                             ("medexpqa-mcqa", None)):
         args, origins = origins_of(task, "--seed", "1")
         assert (args["selection_metric"], origins["selection_metric"], args["kept_epoch"]) == ("accuracy", str(config), kept_epoch), task
     # The tasks whose training does not compute it leave it, as a decoder and a run that trains nothing: they are the runs that they were
@@ -1900,10 +1910,12 @@ def test_task_is_given_its_main_score(models_file, tmp_path, monkeypatch):
     for options in ((), ("--shots", "3"), ("--method", "lora")):
         args, _ = origins_of("cas-cls", "--seed", "1", *options, "--main_metric", "accuracy", model="Writer")
         assert args["main_metric"] == "accuracy" and name_with(args) == name_with(args, main_metric=None)
-    for task, score in (("cas-pos", "overall_recall"), ("quaero-ner_emea", "overall_accuracy"), ("frbmedqa-mcqa", "exact_match"), ("clister-regr", "spearman_correlation_coef")):
+    for task, score in (("cas-pos", "overall_recall"), ("quaero-ner_emea", "overall_accuracy"), ("frbmedqa-mcqa", "exact_match"), ("clister-regr", "spearman_correlation_coef"),
+                        ("frbmedqa-mcqa", "accuracy"), ("medexpqa-mcqa", "hamming_score"), ("frenchmedmcqa-mcqa", "exact_match"), ("headqa-mcqa", "accuracy")):
         assert origins_of(task, "--seed", "1", "--main_metric", score)[0]["main_metric"] == score
     for task, score, scores in (("cas-cls", "overall_f1", "macro_f1, weighted_f1, accuracy"), ("cas-pos", "f1", "overall_f1, overall_accuracy, overall_precision, overall_recall"),
-                                ("clister-regr", "rmse", "edrm, spearman_correlation_coef"), ("frbmedqa-mcqa", "accuracy", "hamming_score, exact_match")):
+                                ("clister-regr", "rmse", "edrm, spearman_correlation_coef"), ("frenchmedmcqa-mcqa", "accuracy", "hamming_score, exact_match"),
+                                ("mediqal-mcqa_mcqm", "accuracy", "hamming_score, exact_match"), ("frbmedqa-mcqa", "weighted_f1", "accuracy, hamming_score, exact_match")):
         with pytest.raises(script_arguments.Refused) as refused:
             origins_of(task, "--seed", "1", "--main_metric", score)
         assert str(refused.value) == f"`main_metric`: {score!r} is not a score of {task}. The main score of this task is one of the scores of its test set: {scores}."
