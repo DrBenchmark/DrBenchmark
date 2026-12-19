@@ -384,6 +384,70 @@ def test_flaubert_token_classification(task_name, run_recipe, tiny_flaubert, tin
     assert other.result["hyperparameters"].get("label_of_a_word") is None and "label_of_a_word" not in other.log
 
 
+def test_run_of_another_optimizer_says_what_updated_its_weights(run_recipe, tiny_bert):
+    """`--optimizer muon`: another run than the one that AdamW trains alone, which says what updated its weights where a run and the model that it keeps say how it was trained."""
+    import torch
+
+    plain = run_recipe("cas-cls", tiny_bert)
+    assert plain.result["hyperparameters"]["optimizer"] is None and "Muon" not in plain.log
+    assert "optimizer" not in read_json(plain.model_dir / "drbenchmark.json")["hyperparameters"] and "optimizer" not in (plain.model_dir / "README.md").read_text()
+
+    muon = run_recipe("cas-cls", tiny_bert, "--optimizer", "muon")
+    if not hasattr(torch.optim, "Muon"):
+        # An earlier torch than the one that Muon came with: nothing is trained, and nothing is written
+        assert muon.returncode != 0 and muon.run_files == [] and "Traceback" not in muon.log
+        assert muon.log.strip().splitlines()[-1] == (f"`--optimizer muon`: torch {torch.__version__} has no Muon, which came with torch 2.9 (`pip install -U \"torch<3\"`). "
+                                                     "Without the option, the weights of the run are updated by AdamW.")
+        return
+    result = muon.result
+    assert result["hyperparameters"]["optimizer"] == "muon" and muon.run_files[0].name != plain.run_files[0].name
+    # The values of the run are the ones of the run of AdamW: Muon is given its learning rate and its weight decay
+    for name in ("learning_rate", "weight_decay", "epochs", "batch_size", "gradient_accumulation_steps", "seed"):
+        assert result["hyperparameters"][name] == plain.result["hyperparameters"][name], name
+    assert_score(result["metrics"]["weighted avg"]["f1-score"])
+    assert result["trainer_state"]["global_step"] == plain.result["trainer_state"]["global_step"] > 0
+    shown = [line.split() for line in muon.log.splitlines() if line.startswith("    optimizer ")]
+    assert shown == [["optimizer", "muon", "command", "line"]]
+
+    # The run says, once, which weights each optimizer updates: the matrices of the two layers of the model and of its pooler are the ones of Muon
+    from transformers import AutoModelForSequenceClassification
+    kept = AutoModelForSequenceClassification.from_pretrained(muon.model_dir)
+    matrices = [weight for name, weight in kept.named_parameters() if weight.ndim == 2 and name.startswith(("bert.encoder.", "bert.pooler."))]
+    weights = sum(weight.numel() for weight in kept.parameters())
+    in_matrices = sum(weight.numel() for weight in matrices)
+    said = (f"`muon`: Muon updates {len(matrices)} matrices of the hidden layers of the model ({in_matrices:,} weights), "
+            f"and AdamW its {len(list(kept.parameters())) - len(matrices)} other tensors of weights ({weights - in_matrices:,} weights).")
+    assert len(matrices) == 13 and muon.log.count("Muon updates") == 1 and said in muon.log and "Traceback" not in muon.log
+    # And that Muon is slow, when the run is trained on the CPU
+    assert muon.log.count("this run is trained on the CPU, where the updates of Muon are slow") == (result["hardware"]["device"] == "cpu")
+    # The model that the run keeps says what updated its weights
+    assert read_json(muon.model_dir / "drbenchmark.json")["hyperparameters"]["optimizer"] == "muon"
+    assert "\n- optimizer: muon\n" in (muon.model_dir / "README.md").read_text()
+
+
+def test_processes_that_share_a_training_each_have_the_optimizer_of_the_run(run_recipe, tiny_bert, monkeypatch):
+    """`--optimizer muon --devices 2 --strategy ddp`: each process updates its copy of the weights with Muon and AdamW, and the first one says so for both."""
+    import torch
+
+    if not hasattr(torch.optim, "Muon"):
+        pytest.skip("the torch that is installed has no Muon, which came with torch 2.9")
+    monkeypatch.setenv("DRBENCHMARK_DISTRIBUTED_ON_CPU", "1")
+    options = ("--epochs", "2", "--batch_size", "4", "--learning_rate", "0.01", "--optimizer", "muon")
+    shared = run_recipe("cas-cls", tiny_bert, *options, "--devices", "2", "--strategy", "ddp")
+    result = shared.result
+    assert result["hardware"] == {"device": "cpu", "gpus": [], "processes": 2, "strategy": "ddp"}
+    assert (result["hyperparameters"]["optimizer"], result["hyperparameters"]["strategy"]) == ("muon", "ddp")
+    # One process says which weights each optimizer updates
+    assert shared.log.count("Muon updates 13 matrices of the hidden layers of the model") == 1 and "Traceback" not in shared.log
+    assert shared.log.count("this run is trained on the CPU, where the updates of Muon are slow") == 1
+    # The weights are updated as often as by one process, and the run that one process would compute is this one
+    accumulated = Task("cas-cls").config.get("gradient_accumulation_steps", 1)
+    assert result["trainer_state"]["global_step"] == 2 * math.ceil(synthetic.SPLIT_SIZES["train"] / (4 * accumulated))
+    assert shared.run_files[0].name == run_recipe("cas-cls", tiny_bert, *options).run_files[0].name
+    assert_score(result["metrics"]["weighted avg"]["f1-score"])
+    assert read_json(shared.model_dir / "drbenchmark.json")["hyperparameters"]["optimizer"] == "muon"
+
+
 def test_half_precision_is_computed_on_a_gpu_and_refused_elsewhere(run_recipe, tiny_bert, tmp_path):
     """`--half_precision true`: another run than the one in single precision, computed where the library can, and a run that stops with what is wrong elsewhere."""
     import torch

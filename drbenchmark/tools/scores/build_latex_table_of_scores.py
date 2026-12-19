@@ -36,7 +36,7 @@ from ...model.store import ModelsFileError, model_of_short_name, models_to_evalu
 from ...task.registry import IN, by_language
 from ... import paths
 from .build_excel_table_of_scores import dataset2pretty, order, pretty_task
-from .collect_and_average_scores import main_metrics, of_an_evaluation, score_to_collect
+from .collect_and_average_scores import main_metrics, of_an_evaluation, of_another_optimizer, score_to_collect
 
 
 # The characters that LaTeX reads as commands, and what writes them in a text
@@ -80,7 +80,8 @@ def arguments():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--models", type=str, nargs='+', required=False, default=None,
                         help="Models of the table, in the order of its columns: short names of models.yaml or names of the HuggingFace Hub, "
-                             "and \"model [method]\" for one of the columns of a decoder (default: the models of models.yaml that have scores).")
+                             "\"model [method]\" for one of the columns of a decoder, and \"model [muon]\" for the runs that another optimizer than AdamW trained "
+                             "(default: the models of models.yaml that have scores).")
     parser.add_argument("--results", type=str, required=False, default=os.path.join(paths.REPORTS_DIR, "overall_averaged_metrics.json"),
                         help="Path to the averaged scores (default: reports/overall_averaged_metrics.json).")
     parser.add_argument("--std", type=str, nargs='?', required=False, default=None, metavar="PATH",
@@ -122,13 +123,16 @@ def columns_of(data, asked):
     name of a decoder gives one column for each thing that its runs did with it, in the order of
     the scores, and `model [zero_shot]` gives this one. The evaluations of a model on the test set
     of another task than its own are a column that is asked for whole, `model [trained on cas-pos]`:
-    the name of the model alone does not give it.
+    the name of the model alone does not give it. Neither does it give the runs that another
+    optimizer than AdamW trained, `model [muon]`: the table of a model is the one of its runs with
+    AdamW, unless these columns are asked for.
     """
     names, without = [], []
     for given in asked:
         model, bracket, what = given.partition(" [")
         model = model_of_short_name(model.strip())
-        found = [name for name in data if model_of(name).lower() == model.lower() and (name.partition(" [")[2] == what if bracket else not of_an_evaluation(name))]
+        found = [name for name in data if model_of(name).lower() == model.lower()
+                 and (name.partition(" [")[2] == what if bracket else not of_an_evaluation(name) and not of_another_optimizer(name))]
         if not found:
             without.append(given)
         names += [name for name in found if name not in names]

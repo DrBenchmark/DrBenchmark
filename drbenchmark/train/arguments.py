@@ -19,7 +19,7 @@ from ..model import encoders, methods
 from ..model.decoders import prompts
 from ..model.store import DECODER, TRUSTED_CODE, ModelsFileError, architecture_in_the_file, resolve
 from ..task.registry import IN, OTHER_LANGUAGES, config_of, is_task, named_by
-from .run import ALREADY_COMPUTED, EARLIER_NAMES, ORDER_AND_DROPOUT, get_run_path, report_status
+from .run import ADAMW, ALREADY_COMPUTED, EARLIER_NAMES, OPTIMIZERS, ORDER_AND_DROPOUT, get_run_path, report_status
 from .runs import shown_scores
 
 
@@ -226,6 +226,11 @@ def add_arguments(parser, but=()):
         help="Weight decay")
     add("--learning_rate", type=float, required=False,
         help="Learning rate")
+    add("--optimizer", type=str, required=False, choices=list(OPTIMIZERS),
+        help="What updates the weights of a run that trains its model. adamw: the AdamW of the library that trains, for all the weights "
+             "(default). muon: Muon for the matrices of the hidden layers of the model, and this AdamW for its other weights, both with "
+             "the learning rate and the weight decay of the run; it needs torch 2.9, and a GPU: its updates are slow on the CPU. A run "
+             "that is trained with another optimizer than adamw is another run.")
     add("--subset", type=str, required=False,
         help="Corpus subset")
     add("--train_ratio", type=float, required=False,
@@ -745,6 +750,18 @@ def read_arguments(argv=None, origins=None):
         decided('half_precision', None)
     elif args['half_precision'] is not True:
         decided('half_precision', None)
+
+    # What updates the weights of a run that trains its model: the AdamW of the library, unless the run asks for another
+    # optimizer, with which it is another run. The run that asks for none, or for AdamW by its name, has no value for it, and
+    # the name that it had. A run that trains nothing has no weights to update: it leaves what a file gives to every run
+    if args['method'] in methods.WITHOUT_TRAINING:
+        if typed('optimizer'):
+            raise Refused(f"`--optimizer {args['optimizer']}` is what updates the weights of a model that is trained: a `{args['method']}` run trains nothing.")
+        decided('optimizer', None)
+    elif args['optimizer'] is not None and args['optimizer'] not in OPTIMIZERS:
+        raise Refused(f"`optimizer` must be one of {', '.join(OPTIMIZERS)}, got {args['optimizer']!r}: it is what updates the weights of a run that trains its model.")
+    elif args['optimizer'] == ADAMW:
+        decided('optimizer', None)
 
     # What a decoder keeps of its training, unless it is said otherwise. The small matrices of a method that trains some are
     # tens of megabytes, and are kept as the model of an encoder is. All the weights of a decoder are as large as the model,

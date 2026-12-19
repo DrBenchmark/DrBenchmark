@@ -21,9 +21,10 @@ def arguments_of(trainer, tmp_path, metric, devices="cpu", half_precision=None, 
     """The arguments that the Trainer of a run is given, for a score that chooses its checkpoint."""
     args = argparse.Namespace(output_dir=str(tmp_path / "models"), batch_size=4, learning_rate=2e-5, gradient_accumulation_steps=1, epochs=more.pop("epochs", 2),
                               weight_decay=0.01, devices=devices, strategy=strategy, half_precision=half_precision, seed=more.pop("seed", 0))
-    for name in ("selection_metric", "task", "kept_epoch"):
+    for name in ("selection_metric", "task", "kept_epoch", "optimizer"):
         if name in more:
-            # The score that the run is given to choose its model, its task and what it says of its epoch: the earlier runs had no such arguments
+            # The score that the run is given to choose its model, its task, what it says of its epoch and what updates its weights: the
+            # earlier runs had no such arguments
             setattr(args, name, more.pop(name))
     # The splits of the corpus of the run: it has a validation set, unless a test takes it away
     splits = more.pop("splits", ("train", "validation", "test"))
@@ -322,6 +323,32 @@ def test_another_error_of_the_arguments_of_the_trainer_is_not_the_one_of_half_pr
     monkeypatch.setattr(trainer, "TrainingArguments", only_on_nvidia)
     with pytest.raises(SystemExit, match="only computes with numbers of 16 bits on a GPU of NVIDIA"):
         arguments_of(trainer, tmp_path, "f1", devices=1, half_precision=True)
+
+
+def test_trainer_is_told_the_optimizer_of_its_run(trainer, tmp_path):
+    """Its arguments name what the run asks for, under a name that the library does not have: nothing for the AdamW of the library, nor for a run of before."""
+    from drbenchmark.train import optimizers
+
+    assert optimizers.OF_THE_RUN == "optimizer_of_the_run"
+    plain = arguments_of(trainer, tmp_path, "f1")
+    assert plain.optimizer_of_the_run is None and arguments_of(trainer, tmp_path, "f1", optimizer=None).optimizer_of_the_run is None
+    asked = arguments_of(trainer, tmp_path, "f1", optimizer="muon")
+    assert asked.optimizer_of_the_run == "muon"
+
+    def asked_of_the_library(arguments):
+        """The arguments but the directory of the logs, which the library names after the second when they are built."""
+        return {name: value for name, value in arguments.to_dict().items() if name != "logging_dir"}
+
+    # What the library is asked is what it is asked for any run: its own optimizer, which it builds for the weights that another one does not update
+    assert asked_of_the_library(asked) == asked_of_the_library(plain) and len(asked_of_the_library(asked)) > 50
+    assert (asked.optim, asked.learning_rate, asked.weight_decay) == (plain.optim, 2e-5, 0.01)
+
+
+def test_kept_model_says_the_optimizer_of_its_run(trainer):
+    """Among the hyper-parameters of its description, from the arguments of its run: nothing for the AdamW of the library, as the models of before."""
+    assert trainer.optimizer_of(argparse.Namespace(optimizer="muon")) == {"optimizer": "muon"}
+    # A run that asks for no other optimizer has no value for it, and a run of before had no such argument
+    assert trainer.optimizer_of(argparse.Namespace(optimizer=None)) == {} == trainer.optimizer_of(argparse.Namespace())
 
 
 # ---------------------------------------------------------------------------------------------

@@ -35,6 +35,7 @@ from ...model.methods import FULL_FINETUNING, WITHOUT_TRAINING
 from ...model.store import ENCODER
 from ...model.store import earlier_copy_name, models_to_evaluate, name_in_results
 from ...train.arguments import NotAScore, main_metric_in_the_files
+from ...train.run import ADAMW, OPTIMIZERS
 from ...train.runs import limits_of, train_ratio_of
 from ... import paths
 from ...metrics import registry
@@ -70,6 +71,9 @@ KEPT_EPOCH = "kept_epoch"
 LABEL_OF_A_WORD = "label_of_a_word"
 # What the seed of a run draws while the run trains: the runs that train their model say it, see `earlier_seed`
 SEED_DRAWS = "seed_draws"
+# What updated the weights of a run, for the runs that asked for another optimizer than the AdamW of the library: they are gathered
+# under a name that has it, see `name_of_the_runs`
+OPTIMIZER = "optimizer"
 DESCRIPTIONS = {
     EFFECTIVE_BATCH_SIZE: "batch_size x gradient_accumulation_steps",
     UPDATES_PER_EPOCH: "measured: updates of the weights during the training / epochs",
@@ -139,6 +143,10 @@ def name_of_the_runs(hyperparameters, model):
     `model [zero_shot, thinking 512]`, and its prompt when it is not the first one of the tasks:
     `model [zero_shot, prompt short]`. Each of them is a column of the tables.
 
+    The runs whose weights another optimizer than AdamW updated are named with it, whatever their
+    model: `model [muon]` for an encoder, and `model [lora, muon]` for a decoder. They are compared
+    with the runs of AdamW, and not averaged with them.
+
     The results of the evaluation of a model on the test set of another task than the one that it
     was trained for are gathered apart from the runs of this task, under the name of the model and
     the task of its training: `model [trained on cas-pos]`. See `of_an_evaluation`. The ones of a
@@ -146,21 +154,29 @@ def name_of_the_runs(hyperparameters, model):
     answers of the model after the examples of `cas-cls` that the run shows, and `model [lora,
     trained on cas-cls]` the ones of the model that the run trained.
     """
-    trained_on = hyperparameters.get(TRAINED_ON)
-    if hyperparameters.get("architecture", ENCODER) == ENCODER:
-        return model if trained_on is None else f"{model} [trained on {trained_on}]"
-    what = str(hyperparameters.get("method"))
-    if hyperparameters.get("shots") not in (None, 1):
-        what += f" {hyperparameters['shots']}"
-    if hyperparameters.get("shot_selection") is not None:
-        what += f", {hyperparameters['shot_selection']}"
-    if hyperparameters.get("thinking") is not None:
-        what += f", thinking {hyperparameters['thinking']}"
-    if hyperparameters.get("prompt") not in (None, FIRST_PROMPT):
-        what += f", prompt {hyperparameters['prompt']}"
+    trained_on, optimizer = hyperparameters.get(TRAINED_ON), hyperparameters.get(OPTIMIZER)
+    of_a_decoder = hyperparameters.get("architecture", ENCODER) != ENCODER
+    what = []
+    if of_a_decoder:
+        what.append(str(hyperparameters.get("method")))
+        if hyperparameters.get("shots") not in (None, 1):
+            what[0] += f" {hyperparameters['shots']}"
+        if hyperparameters.get("shot_selection") is not None:
+            what.append(str(hyperparameters['shot_selection']))
+        if hyperparameters.get("thinking") is not None:
+            what.append(f"thinking {hyperparameters['thinking']}")
+    if optimizer is not None:
+        what.append(str(optimizer))
+    if of_a_decoder and hyperparameters.get("prompt") not in (None, FIRST_PROMPT):
+        what.append(f"prompt {hyperparameters['prompt']}")
     if trained_on is not None:
-        what += f", trained on {trained_on}"
-    return f"{model} [{what}]"
+        what.append(f"trained on {trained_on}")
+    return f"{model} [{', '.join(what)}]" if what else model
+
+
+def of_another_optimizer(name):
+    """Whether a name of the scores is the one of runs whose weights another optimizer than the AdamW of the library updated: `model [muon]`, `model [lora, muon]`."""
+    return any(what in OPTIMIZERS and what != ADAMW for what in name.partition(" [")[2].rstrip("]").split(", "))
 
 
 def of_an_evaluation(name):

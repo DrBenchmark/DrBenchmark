@@ -1112,6 +1112,28 @@ def test_columns_of_a_model_do_not_have_its_evaluations_unless_they_are_named():
     assert [name for name in data if collect.of_an_evaluation(name)] == ["some/model [trained on cas-pos]", "writer/model [lora, trained on cas-cls]"]
 
 
+def test_columns_of_a_model_do_not_have_the_runs_of_another_optimizer_unless_they_are_named():
+    """The LaTeX table: the name of a model gives the columns of its runs with AdamW, and the runs that another optimizer trained are columns that are asked for whole."""
+    from drbenchmark.tools.scores import build_latex_table_of_scores as table, collect_and_average_scores as collect
+
+    data = dict.fromkeys(["some/model", "some/model [muon]", "some/model [muon, trained on cas-pos]", "writer/model [zero_shot]", "writer/model [lora]",
+                          "writer/model [lora, muon]", "writer/model [zero_shot, prompt muon]", "other/model [muon]"], {})
+    assert table.columns_of(data, ["some/model"]) == (["some/model"], [])
+    assert table.columns_of(data, ["some/model", "some/model [muon]"]) == (["some/model", "some/model [muon]"], [])
+    assert table.columns_of(data, ["Some/Model [muon]", "some/model [muon, trained on cas-pos]"]) == (["some/model [muon]", "some/model [muon, trained on cas-pos]"], [])
+    # A decoder has one column for each thing that its runs did with it, with AdamW: a prompt that has the name of an optimizer is a prompt
+    assert table.columns_of(data, ["writer/model"]) == (["writer/model [zero_shot]", "writer/model [lora]", "writer/model [zero_shot, prompt muon]"], [])
+    assert table.columns_of(data, ["writer/model [lora, muon]"]) == (["writer/model [lora, muon]"], [])
+    # A model that only has such runs has no column under its name alone
+    assert table.columns_of(data, ["other/model", "other/model [muon]"]) == (["other/model [muon]"], ["other/model"])
+    assert [name for name in data if collect.of_another_optimizer(name)] == [
+        "some/model [muon]", "some/model [muon, trained on cas-pos]", "writer/model [lora, muon]", "other/model [muon]"]
+    # The AdamW of the library is no other optimizer: a run has no value for it
+    assert not collect.of_another_optimizer("some/model [adamw]") and not collect.of_another_optimizer("some/model") and not collect.of_another_optimizer("muon")
+    # The title of such a column has its optimizer
+    assert table.title_of("nothing/there [muon]").endswith(" [muon]") and table.title_of("nothing/there [lora, muon]").endswith(" [lora, muon]")
+
+
 def test_evaluations_of_a_decoder_are_named_with_what_its_run_did_and_with_the_task_of_its_run():
     """The column of the evaluations of a decoder: what the runs of its other columns did with it, then the task that the run asked about first."""
     from drbenchmark.tools.scores import collect_and_average_scores as collect
@@ -1124,4 +1146,12 @@ def test_evaluations_of_a_decoder_are_named_with_what_its_run_did_and_with_the_t
     assert named({"architecture": "decoder", "method": "one_shot", "shots": 1}, "writer/model") == "writer/model [one_shot]"
     # An encoder is fine-tuned in one way: its evaluations name the task of its run alone
     assert named({"architecture": "encoder", "trained_on": "cas-pos"}, "some/model") == named({"trained_on": "cas-pos"}, "some/model") == "some/model [trained on cas-pos]"
+    # Another optimizer than the AdamW of the library is named after what the run did with its model, and before its prompt and the task of its run
+    assert named({"optimizer": "muon"}, "some/model") == named({"architecture": "encoder", "method": "full_finetuning", "optimizer": "muon"}, "some/model") == "some/model [muon]"
+    assert named({"optimizer": None}, "some/model") == named({}, "some/model") == "some/model"
+    assert named({"optimizer": "muon", "trained_on": "cas-pos"}, "some/model") == "some/model [muon, trained on cas-pos]"
+    assert named({"architecture": "decoder", "method": "lora", "optimizer": "muon"}, "writer/model") == "writer/model [lora, muon]"
+    assert named({"architecture": "decoder", "method": "dora", "optimizer": "muon", "prompt": "short", "trained_on": "cas-cls"}, "writer/model") == "writer/model [dora, muon, prompt short, trained on cas-cls]"
+    assert named({"architecture": "decoder", "method": "lora", "optimizer": None, "prompt": "default"}, "writer/model") == "writer/model [lora]"
+    assert collect.of_an_evaluation("some/model [muon, trained on cas-pos]") and not collect.of_an_evaluation("some/model [muon]")
     assert collect.of_an_evaluation("writer/model [few_shot 5, trained on cas-cls]") and not collect.of_an_evaluation("writer/model [few_shot 5]")

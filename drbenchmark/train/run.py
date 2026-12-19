@@ -58,13 +58,23 @@ EARLIER_NAMES = {"train_ratio": "fewshot"}
 # `trained_on` is the task that a model was trained for, in the results of its evaluation on the test set of another task,
 # and `trained_on_subset` the subset of the corpus of this task: these results are named as a run is, with them. A run has
 # none: its model is tested on the corpus that it was trained on.
+# `optimizer` is what updates the weights of a run that trains its model, for the runs that ask for another one than the
+# AdamW of the library that trains, which updated the weights of every run before a run could ask: see `OPTIMIZERS`.
 UNNAMED_VALUES = {
     "method": "full_finetuning", "architecture": "encoder", "prompt_digest": None, "shots": None, "lora_r": None, "lora_alpha": None, "lora_dropout": None,
     "kept_epoch": None, "label_of_a_word": None, "half_precision": None, "shot_selection": None, "shot_encoder": None, "seed_draws": None, "thinking": None,
-    "trained_on": None, "trained_on_subset": None}
+    "trained_on": None, "trained_on_subset": None, "optimizer": None}
 
 # What a run that trains its model says of its seed, `seed_draws`: see `UNNAMED_VALUES`
 ORDER_AND_DROPOUT = "order and dropout"
+
+# What updates the weights of a run that trains its model, `--optimizer`. `adamw` is the optimizer of the library that
+# trains, as it gives it to every training: the run that asks for it is the run that asks for none, which has no value for
+# its optimizer. `muon` updates the matrices of the hidden layers of the model with Muon, and its other weights with this
+# AdamW: see `optimizers`, which builds the ones that the library does not. A run that is trained with another optimizer
+# than AdamW is another run, under another name.
+ADAMW, MUON = "adamw", "muon"
+OPTIMIZERS = (ADAMW, MUON)
 
 # What follows the name of a run in the name of the directory of its checkpoints, which is removed at its end
 CHECKPOINTS = ".checkpoints"

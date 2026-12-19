@@ -911,6 +911,34 @@ def test_runs_in_half_precision_are_not_averaged_with_the_ones_in_single_precisi
     assert completed.returncode == 0 and sorted(runs.results()["some/model"]["morfitt|cls|1.0"]["macro_f1"]) == [0.5, 0.6, 0.7]
 
 
+def test_runs_of_another_optimizer_are_gathered_apart(runs):
+    """The runs that Muon trained are not the ones that the AdamW of the library trained: they have a name of their own in the scores, and are not averaged with them."""
+    runs.write_run("adamw", seed=0, scores=(0.5, 0.25))
+    # A run of today that asks for no other optimizer says that it has none: it is gathered with the runs of before, which said nothing
+    runs.write_run("adamw_too", seed=1, scores=(0.6, 0.35), optimizer=None)
+    runs.write_run("muon", seed=0, scores=(0.7, 0.45), optimizer="muon")
+    runs.write_run("muon_too", seed=1, scores=(0.8, 0.55), optimizer="muon")
+    # The runs of a decoder that is trained are named with what they trained, then with their optimizer
+    lora = {"model": "some/writer", "architecture": "decoder", "method": "lora", "prompt": "default", "prompt_file": "recipes/fr/morfitt/prompts/cls.yaml",
+            "prompt_digest": "0123456789abcdef", "epochs": 3, "batch_size": 4, "learning_rate": 2e-4, "weight_decay": 0.0, "max_position_embeddings": None,
+            "lora_r": 16, "lora_alpha": 32, "lora_dropout": 0.05}
+    runs.write_run("lora", seed=0, scores=(0.3, 0.3), **lora)
+    runs.write_run("lora_muon", seed=0, scores=(0.4, 0.4), optimizer="muon", **lora)
+    completed = runs.collect_and_average_scores()
+    assert completed.returncode == 0, completed.stderr[-3000:]
+    assert {name: sorted(scores["morfitt|cls|1.0"]["macro_f1"]) for name, scores in runs.results().items()} == {
+        "some/model": [0.5, 0.6], "some/model [muon]": [0.7, 0.8], "some/writer [lora]": [0.3], "some/writer [lora, muon]": [0.4]}
+    averages = read_json(runs.reports / "overall_averaged_metrics.json")
+    assert averages["some/model"]["morfitt|cls|1.0"] == pytest.approx({"macro_f1": 0.55, "weighted_f1": 0.3})
+    assert averages["some/model [muon]"]["morfitt|cls|1.0"] == pytest.approx({"macro_f1": 0.75, "weighted_f1": 0.5})
+
+    # Among themselves, the runs of an optimizer have to be trained in the same way, as any runs that are averaged
+    runs.write_run("muon_faster", seed=2, scores=(0.9, 0.65), optimizer="muon", learning_rate=1e-4)
+    completed = runs.collect_and_average_scores()
+    assert completed.returncode == 1
+    assert "some/model [muon] | morfitt-cls | 1.0 of the training set\n    learning_rate\n" in completed.stderr and "some/model | morfitt-cls" not in completed.stderr
+
+
 def run_with_scores(runs, name, task, metrics, **hyperparameters):
     """Write the results of a run with the scores that a run of today computes on its test set."""
     directory = runs.repository / "runs" / task

@@ -1368,7 +1368,7 @@ def test_name_of_a_run_does_not_have_the_method_of_the_earlier_runs():
     assert run_module.UNNAMED_VALUES == {
         "method": "full_finetuning", "architecture": "encoder", "prompt_digest": None, "shots": None, "lora_r": None, "lora_alpha": None, "lora_dropout": None,
         "kept_epoch": None, "label_of_a_word": None, "half_precision": None, "shot_selection": None, "shot_encoder": None, "seed_draws": None, "thinking": None,
-        "trained_on": None, "trained_on_subset": None}
+        "trained_on": None, "trained_on_subset": None, "optimizer": None}
 
 
 def origins_of(task, *options, model=MODEL):
@@ -1600,6 +1600,81 @@ def test_half_precision_of_a_file_is_the_one_of_the_encoders(models_file, tmp_pa
     assert (args["half_precision"], origins["half_precision"]) == (True, str(config))
     args, origins = origins_of("cas-cls", "--seed", "1", "--method", "lora", model="Writer")
     assert args["half_precision"] is None and "half_precision" not in origins
+
+
+def test_another_optimizer_is_another_run(parse, models_file, monkeypatch):
+    """`--optimizer muon`: the weights of the run are not updated by the AdamW of the library alone, and its numbers are not the ones of the run that is. A run that asks for nothing, or for AdamW by its name, keeps its name."""
+    plain = parse("cas-pos", "--seed", "1")
+    muon = parse("cas-pos", "--seed", "1", "--optimizer", "muon")
+    assert (plain.optimizer, muon.optimizer) == (None, "muon") == (None, run_module.MUON)
+    assert run_module.create_run_name(muon) != run_module.create_run_name(plain) == run_module.create_run_name(but(plain, "optimizer"))
+    # Nothing else differs: the learning rate and the weight decay of the run are the ones of its task
+    assert but(muon, "optimizer") == but(plain, "optimizer")
+    # The AdamW of the library by its name: the run that asks for nothing, which has no value for it
+    named = parse("cas-pos", "--seed", "1", "--optimizer", "adamw")
+    assert named.optimizer is None and vars(named) == vars(plain) and run_module.ADAMW == "adamw"
+    # A decoder that is trained has it too, whatever its method trains
+    assert set(methods.METHODS["decoder"]) - set(methods.WITHOUT_TRAINING) == {"lora", "qlora", "dora", "full_finetuning"}
+    for method in ("lora", "qlora", "dora", "full_finetuning"):
+        without = parse("cas-cls", "--seed", "1", "--method", method, model="Writer")
+        trained = parse("cas-cls", "--seed", "1", "--method", method, "--optimizer", "muon", model="Writer")
+        assert (trained.optimizer, without.optimizer) == ("muon", None) and but(trained, "optimizer") == but(without, "optimizer")
+        assert run_module.create_run_name(trained) != run_module.create_run_name(without) == run_module.create_run_name(but(without, "optimizer"))
+        assert vars(parse("cas-cls", "--seed", "1", "--method", method, "--optimizer", "adamw", model="Writer")) == vars(without)
+
+    # Where its value comes from: the command line, and nothing for the run that AdamW trains
+    monkeypatch.chdir(REPO)
+    assert origins_of("cas-pos", "--seed", "1", "--optimizer", "muon")[1]["optimizer"] == "command line"
+    assert "optimizer" not in origins_of("cas-pos", "--seed", "1", "--optimizer", "adamw")[1] and "optimizer" not in origins_of("cas-pos", "--seed", "1")[1]
+    # A run that trains nothing has no weights to update: the option is refused on its command line, and the run has no value for it
+    assert methods.WITHOUT_TRAINING == ("zero_shot", "one_shot", "few_shot")
+    for options, method in (((), "zero_shot"), (("--shots", "1"), "one_shot"), (("--shots", "3"), "few_shot")):
+        args, origins = origins_of("cas-cls", "--seed", "1", *options, model="Writer")
+        assert args["method"] == method and args["optimizer"] is None and "optimizer" not in origins
+        for optimizer in ("muon", "adamw"):
+            with pytest.raises(script_arguments.Refused) as refused:
+                origins_of("cas-cls", "--seed", "1", *options, "--optimizer", optimizer, model="Writer")
+            assert str(refused.value) == f"`--optimizer {optimizer}` is what updates the weights of a model that is trained: a `{method}` run trains nothing."
+
+
+def test_optimizer_of_a_file_is_the_one_of_the_runs_that_train(models_file, tmp_path, monkeypatch):
+    """A value that `config.yaml` gives to every run: the runs that train their model are trained with it, and a run that trains nothing leaves it."""
+    config = tmp_path / "config.yaml"
+    monkeypatch.setattr(paths, "CONFIG_FILE", str(config))
+    monkeypatch.chdir(REPO)
+
+    def given(optimizer):
+        config.write_text(f"offline: True\nmax_position_embeddings: 512\noptimizer: {optimizer}\n")
+
+    given("muon")
+    for task, options in (("cas-pos", {}), ("cas-cls", {"model": "Writer"})):
+        more = ("--method", "lora") if options else ()
+        args, origins = origins_of(task, "--seed", "1", *more, **options)
+        assert (args["optimizer"], origins["optimizer"]) == ("muon", str(config))
+        # The command line takes the place of the file: the AdamW of the library, for this run
+        args, origins = origins_of(task, "--seed", "1", *more, "--optimizer", "adamw", **options)
+        assert args["optimizer"] is None and "optimizer" not in origins
+    # A run that trains nothing leaves it
+    args, origins = origins_of("cas-cls", "--seed", "1", model="Writer")
+    assert (args["method"], args["optimizer"]) == ("zero_shot", None) and "optimizer" not in origins
+
+    # A file may name the AdamW of the library, which is no value for a run
+    given("adamw")
+    args, origins = origins_of("cas-pos", "--seed", "1")
+    assert args["optimizer"] is None and "optimizer" not in origins
+    assert run_module.create_run_name(args) == run_module.create_run_name(but(argparse.Namespace(**args), "optimizer"))
+    # Another name is not one of an optimizer: the runs that train stop on it, as the command line refuses it
+    given("sgd")
+    for task, more, options in (("cas-pos", (), {}), ("cas-cls", ("--method", "lora"), {"model": "Writer"})):
+        with pytest.raises(script_arguments.Refused) as refused:
+            origins_of(task, "--seed", "1", *more, **options)
+        assert str(refused.value) == "`optimizer` must be one of adamw, muon, got 'sgd': it is what updates the weights of a run that trains its model."
+    assert origins_of("cas-cls", "--seed", "1", model="Writer")[0]["optimizer"] is None
+    # What YAML does not read as a text is refused in the same way, and a name in other letters too
+    for written, read in (("true", "True"), ("1", "1"), ("Muon", "'Muon'"), ("[muon]", "['muon']")):
+        given(written)
+        with pytest.raises(script_arguments.Refused, match=f"^`optimizer` must be one of adamw, muon, got {re.escape(read)}: "):
+            origins_of("cas-pos", "--seed", "1")
 
 
 def test_run_that_draws_its_training_with_its_seed_is_not_a_run_of_before():

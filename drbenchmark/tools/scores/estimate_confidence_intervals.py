@@ -39,7 +39,8 @@ from ...metrics import registry, similarity, stored
 from ...model.store import model_of_short_name, short_name
 from ...task.registry import is_task, its_tasks
 from ...train.runs import on_the_whole_corpus, read_runs
-from .collect_and_average_scores import configuration, differences, main_metrics, name_of_model, name_of_the_runs, names_on_the_hub, of_an_evaluation, report
+from .collect_and_average_scores import (
+    configuration, differences, main_metrics, name_of_model, name_of_the_runs, names_on_the_hub, of_an_evaluation, of_another_optimizer, report)
 
 # The label of a word that is in no entity: the one of every word of a sentence that has no prediction
 OUTSIDE = "O"
@@ -60,7 +61,8 @@ def arguments(argv=None):
                         help="Task of the runs: one of the names of `python -m drbenchmark.train.cli --help`.")
     parser.add_argument("--models", type=str, nargs='+', required=False, default=None,
                         help="Models whose scores are given, by their short names of models.yaml or by their names: the first one is compared with "
-                             "each of the other ones. A decoder is named with what its runs did, as in the tables: \"name [zero_shot]\" "
+                             "each of the other ones. A decoder is named with what its runs did, as in the tables, \"name [zero_shot]\", and the runs that another "
+                             "optimizer than AdamW trained with it: \"name [muon]\" "
                              "(default: every model that has runs of the task, without a comparison).")
     parser.add_argument("--score", type=str, nargs='+', required=False, default=None, metavar="NAME",
                         help="Scores of the task that are given (default: the main scores of the task, the ones of the table of the benchmark "
@@ -121,8 +123,9 @@ def chosen(asked, gathered, task):
         of_the_model = [name for name in gathered if name.partition(" [")[0].lower() == model.lower()]
         # The name of a model alone is the one of its runs of the task, when it has some under this name, or the one thing that
         # the runs of a decoder did with it: what else is gathered under its name, as its evaluations after a training for
-        # another task, is asked for whole
-        alone = [name for name in of_the_model if " [" not in name] or [name for name in of_the_model if not of_an_evaluation(name)] or of_the_model
+        # another task or its runs with another optimizer than AdamW, is asked for whole
+        of_its_task = [name for name in of_the_model if not of_an_evaluation(name) and not of_another_optimizer(name)]
+        alone = [name for name in of_the_model if " [" not in name] or of_its_task or of_the_model
         found = [name for name in of_the_model if name.partition(" [")[2] == what] if bracket else alone
         if len(found) != 1:
             have = ", ".join(f'"{name}"' if " [" in name else name for name in gathered) or "none"

@@ -20,7 +20,7 @@ from transformers import set_seed
 from packaging.version import parse as parse_version
 from transformers import __version__ as transformers_version
 
-from . import arguments, display, distributed, progress
+from . import arguments, display, distributed, optimizers, progress
 from .. import paths
 from ..corpus import registry as corpus_registry, sources as corpus_sources, store as corpus_store
 from ..metrics import registry as scores_registry
@@ -60,6 +60,10 @@ class Trainer(TrainerOfTheLibrary):
     seed that torch was given last, which is the seed of the run. It is created here while this seed
     is the one of the order. What torch draws next, as what a training drops, is left as it was: it is
     still drawn with the seed of the run.
+
+    Its optimizer is the one that its run asks for, `--optimizer`, when the run asks for one: the
+    arguments of the Trainer have its name, see `arguments_of_the_trainer`. The library builds its
+    AdamW for the run that asks for none.
     """
 
     def get_train_dataloader(self):
@@ -73,6 +77,14 @@ class Trainer(TrainerOfTheLibrary):
             return super().get_train_dataloader()
         finally:
             torch.set_rng_state(state)
+
+    def create_optimizer(self):
+        # The library calls this when the training starts, once the model is on what it is trained on, and builds
+        # an optimizer when the Trainer has none
+        asked = getattr(self.args, optimizers.OF_THE_RUN, None)
+        if self.optimizer is None and asked in optimizers.BUILT:
+            self.optimizer = optimizers.create(asked, self)
+        return super().create_optimizer()
 
 
 def check_copies(args, dataset=None, of_the_corpus=True):
@@ -129,8 +141,9 @@ def start(dataset_name, task=None, args=None):
 
     The corpus is read where it is saved, `<data_dir>/<corpus>/<subset>/`: it is first downloaded
     there when it is not, unless the run is in offline mode. The script stops, and says which
-    command saves them, when the corpus or the model cannot be read. `args` are the arguments of the
-    run, when what starts it read them already.
+    command saves them, when the corpus or the model cannot be read. It stops too, before it reads
+    them, when the run asks for an optimizer that the torch which is installed does not have.
+    `args` are the arguments of the run, when what starts it read them already.
     """
     if args is None:
         args = arguments.arguments_of_the_run()
@@ -147,6 +160,7 @@ def start(dataset_name, task=None, args=None):
     logging.info(f"Working directory: {os.getcwd()}")
 
     set_seed(args.seed)
+    optimizers.stop_if_not_installed(getattr(args, "optimizer", None))
     check_copies(args, dataset_name)
     try:
         dataset = corpus_store.load(dataset_name, args.subset, args.data_dir, args.offline)
@@ -371,6 +385,9 @@ def arguments_of_the_trainer(run, args, metric_for_best_model, train_batch_size,
     This seed is given to the arguments once they are created. The library refuses it among them with
     an accelerate that does not read it, before 1.1, and the Trainer of a run does not need accelerate
     to read it: see `Trainer`.
+
+    The optimizer that the run asks for is named to the Trainer in the same way, by an attribute of
+    its arguments that the library does not have: the Trainer builds it when its training starts.
     """
     evaluated = has_validation(run)
     # Each epoch is evaluated and saved, or none is: the model of the last epoch is the one that the run has when its training ends
@@ -399,6 +416,7 @@ def arguments_of_the_trainer(run, args, metric_for_best_model, train_batch_size,
         **kwargs,
     )
     arguments.data_seed = order_seed(args.seed)
+    setattr(arguments, optimizers.OF_THE_RUN, getattr(args, "optimizer", None))
     return arguments
 
 
@@ -596,6 +614,15 @@ def whose_task(task):
     return f"of {repository}" if language == task_registry.FRENCH else f"of the toolkit of {repository}, for a corpus in `{language}`"
 
 
+def optimizer_of(args):
+    """What the description of a kept model says of the optimizer of its run, among its hyper-parameters: nothing for the AdamW of the library, which a run has no value for.
+
+    `args` are the arguments of the run: a run of before had no such argument.
+    """
+    asked = getattr(args, "optimizer", None)
+    return {} if asked is None else {"optimizer": asked}
+
+
 def describe_model(run, trainer, metrics, directory):
     """Write, next to the model that the run keeps, what it is: for `drbenchmark.predict` and for the reader.
 
@@ -627,6 +654,8 @@ def describe_model(run, trainer, metrics, directory):
         "max_length": args.max_position_embeddings,
         "hyperparameters": {
             **{name: getattr(args, name) for name in ("epochs", "batch_size", "gradient_accumulation_steps", "learning_rate", "weight_decay", "train_ratio")},
+            # A model whose weights were not updated by the AdamW of the library alone says what updated them
+            **optimizer_of(args),
             # A model that was fine-tuned with numbers of 16 bits says so, from what its Trainer computed: the other ones were in single precision
             **({"half_precision": True} if trainer.args.fp16 else {}),
             **limits,
@@ -739,7 +768,7 @@ def describe_decoder(run, model, prompt, metrics, directory, validation=None, an
         "script": script,
         "labels": run.labels,
         "prompt": prompt,
-        "hyperparameters": {**{name: getattr(args, name) for name in names}, **limits},
+        "hyperparameters": {**{name: getattr(args, name) for name in names}, **optimizer_of(args), **limits},
         "validation": validation,
         "metrics": metrics,
         "answers": answers,

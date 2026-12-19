@@ -1108,6 +1108,47 @@ def test_dora_trains_magnitudes_with_the_small_matrices_of_lora(run_recipe, draw
     assert result["hardware"] == {"device": "cpu", "gpus": [], "processes": 1, "strategy": None, "dtype": "float32"}
 
 
+def test_small_matrices_of_a_decoder_are_trained_by_another_optimizer(run_recipe, drawn_llama):
+    """`--optimizer muon` for a decoder: the small matrices of `lora` are all that its run trains, and Muon updates them alone, with the values of the run of AdamW."""
+    import safetensors.torch
+    import torch
+
+    options = (*DECODER, "--epochs", "4", "--learning_rate", "0.02", "--gradient_accumulation_steps", "1", "--devices", "cpu", "--method", "lora")
+    lora, muon = run_recipe("frenchmedmcqa-mcqa", drawn_llama, *options), run_recipe("frenchmedmcqa-mcqa", drawn_llama, *options, "--optimizer", "muon")
+    if not hasattr(torch.optim, "Muon"):
+        # An earlier torch than the one that Muon came with: nothing is trained, and nothing is written
+        assert muon.returncode != 0 and muon.run_files == [] and "Traceback" not in muon.log
+        assert muon.log.strip().splitlines()[-1].startswith(f"`--optimizer muon`: torch {torch.__version__} has no Muon, which came with torch 2.9 ")
+        return
+    result, hyperparameters = muon.result, muon.result["hyperparameters"]
+    assert (hyperparameters["method"], hyperparameters["optimizer"], lora.result["hyperparameters"]["optimizer"]) == ("lora", "muon", None)
+    for name in ("epochs", "batch_size", "gradient_accumulation_steps", "learning_rate", "weight_decay", "lora_r", "lora_alpha", "lora_dropout", "prompt_digest", "seed"):
+        assert hyperparameters[name] == lora.result["hyperparameters"][name], name
+    assert muon.run_files[0].name != lora.run_files[0].name
+
+    # From its first epoch to its last one, the model learns to write the answers, and the best epoch is the one of the run
+    losses = losses_of(muon)
+    assert len(losses) == 4 and losses[0] > losses[-1] and result["validation"] == {"metric": "loss", "score": min(losses)}
+    # As many updates as the run of AdamW, of the same matrices: and another model at the end of each epoch
+    assert result["trainer_state"]["global_step"] == 12 and "Training: 12 examples, 4 epochs, 12 steps" in muon.log
+    assert all(of_muon != of_adamw for of_muon, of_adamw in zip(losses, losses_of(lora)))
+    # The run says, once, that Muon updates all that it trains: the matrices that it keeps
+    kept = muon.directory / "models" / muon.run_files[0].stem
+    matrices = safetensors.torch.load_file(kept / "adapter_model.safetensors")
+    assert matrices and all(matrix.ndim == 2 and ("lora_A" in name or "lora_B" in name) for name, matrix in matrices.items())
+    said = (f"`muon`: Muon updates {len(matrices)} matrices of the hidden layers of the model ({sum(matrix.numel() for matrix in matrices.values()):,} weights), "
+            "which are all the weights that the run trains.")
+    assert muon.log.count("Muon updates") == 1 and said in muon.log and "Traceback" not in muon.log
+    # And, once, that Muon is slow on the CPU, where it is trained
+    assert muon.log.count("this run is trained on the CPU, where the updates of Muon are slow") == 1
+    shown = [line.split() for line in muon.log.splitlines() if line.startswith("    optimizer ")]
+    assert shown == [["optimizer", "muon", "command", "line"]] and not [line for line in lora.log.splitlines() if "Muon" in line]
+    # What is kept says what trained it, and answers as the run did
+    assert read_json(kept / "drbenchmark.json")["hyperparameters"]["optimizer"] == "muon" and "\n- optimizer: muon\n" in (kept / "README.md").read_text()
+    assert "optimizer" not in read_json(lora.directory / "models" / lora.run_files[0].stem / "drbenchmark.json")["hyperparameters"]
+    assert answers_of_what_was_kept(muon, drawn_llama) == result["answers"]["texts"] and len(result["answers"]["texts"]) == N_TEST
+
+
 def test_training_of_dora_is_shared_between_processes(run_recipe, drawn_llama, monkeypatch):
     """The magnitudes of `dora` are weights that the processes of a shared training leave to the run, with its small matrices: the run answers with them."""
     monkeypatch.setenv("DRBENCHMARK_DISTRIBUTED_ON_CPU", "1")

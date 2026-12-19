@@ -503,3 +503,10 @@ def test_name_of_a_model_alone_is_the_one_of_its_runs_of_the_task():
     # Its evaluations alone, when there are several: one is to name whole
     with pytest.raises(tool.IntervalError, match="^The runs of writer/model for essai-cls did several things with it: name one of them"):
         tool.chosen(["writer/model"], {name: runs for name, runs in of_a_decoder.items() if "trained on" in name}, "essai-cls")
+
+    # The runs that another optimizer than AdamW trained are asked for whole too: the name of a model alone is the one of its runs with AdamW
+    with_muon = {"some/model": [1], "some/model [muon]": [2], "writer/model [lora]": [3], "writer/model [lora, muon]": [4], "writer/model [lora, muon, trained on cas-cls]": [5]}
+    assert tool.chosen(["some/model", "some/model [muon]"], with_muon, "essai-cls") == ["some/model", "some/model [muon]"]
+    assert tool.chosen(["writer/model", "writer/model [lora, muon]"], with_muon, "essai-cls") == ["writer/model [lora]", "writer/model [lora, muon]"]
+    # A model that has no other runs of the task is given by its name, as one that only has evaluations
+    assert tool.chosen(["writer/model"], {"writer/model [lora, muon]": [4]}, "essai-cls") == ["writer/model [lora, muon]"]
