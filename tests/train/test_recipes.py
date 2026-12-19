@@ -396,7 +396,7 @@ def test_run_of_another_optimizer_says_what_updated_its_weights(run_recipe, tiny
     if not hasattr(torch.optim, "Muon"):
         # An earlier torch than the one that Muon came with: nothing is trained, and nothing is written
         assert muon.returncode != 0 and muon.run_files == [] and "Traceback" not in muon.log
-        assert muon.log.strip().splitlines()[-1] == (f"`--optimizer muon`: torch {torch.__version__} has no Muon, which came with torch 2.9 (`pip install -U \"torch<3\"`). "
+        assert muon.log.strip().splitlines()[-1] == (f"`--optimizer muon`: torch {torch.__version__} has no Muon, which came with torch 2.9 (`pip install -U \"torch<2.16\"`). "
                                                      "Without the option, the weights of the run are updated by AdamW.")
         return
     result = muon.result

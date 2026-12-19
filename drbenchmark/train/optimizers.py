@@ -26,6 +26,8 @@ from .run import MUON
 OF_THE_RUN = "optimizer_of_the_run"
 # The version of torch that brought Muon
 TORCH_OF_MUON = "2.9"
+# The torch that a run is told to install when the one that it has is earlier: the one that `requirements.txt` allows (a test compares the two)
+TORCH = "torch<2.16"
 # How Muon scales the update of a matrix: so that the root mean square of its numbers is the one of an update of AdamW,
 # whatever the shape of the matrix. It is the scale of https://arxiv.org/abs/2502.16982, which torch gives for a run to keep
 # the learning rate and the weight decay that were tuned for AdamW, the ones of the YAML files of the tasks. The scale of
@@ -188,5 +190,5 @@ def create(name, trainer):
 def stop_if_not_installed(name):
     """Stop a run that asks for an optimizer which the torch that is installed does not have, before it loads anything: Muon came with torch 2.9."""
     if name == MUON and not hasattr(torch.optim, "Muon"):
-        sys.exit(f"`--optimizer {MUON}`: torch {torch.__version__} has no Muon, which came with torch {TORCH_OF_MUON} (`pip install -U \"torch<3\"`). "
+        sys.exit(f"`--optimizer {MUON}`: torch {torch.__version__} has no Muon, which came with torch {TORCH_OF_MUON} (`pip install -U \"{TORCH}\"`). "
                  "Without the option, the weights of the run are updated by AdamW.")

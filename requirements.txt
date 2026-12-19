@@ -10,7 +10,10 @@
 # the text as transformers 4 does for almanach/camemberta-base
 # (https://github.com/huggingface/transformers/issues/49622).
 transformers>=4.40,<5  # >4.40 for compatibility
-torch<3
+# torch 2.16 cannot be used with transformers 4: it no longer has `torch.jit.script`, which the DeBERTa-v2 of
+# transformers 4 decorates its functions with. Its module is then not imported, and almanach/camemberta-base, which
+# is a DeBERTa-v2, is not loaded. The bound of torch goes with the one of transformers: its last version 4 has them.
+torch<2.16
 dill<0.4.1  # <0.4.1 because unsupported by datasets (and somehow I ended up with 0.4.1 which disabled dataset's caching) this dependency will need be be removed at some point
 datasets>=2.21,<6  # >2.21 for HF_HUB_OFFLINE
 # The package asks the HuggingFace Hub itself for the files of the models that it copies (drbenchmark/model/store.py):

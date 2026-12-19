@@ -8,7 +8,9 @@ import copy
 import importlib
 import logging
 import pickle
+import re
 import types
+from pathlib import Path
 
 import pytest
 
@@ -239,9 +241,13 @@ def test_muon_is_given_the_matrices_of_the_layers_of_the_other_encoders(kind, va
     import torch
     import transformers
 
-    if not hasattr(transformers, kind):
-        pytest.skip(f"the library that is installed has no {kind}")
-    model = getattr(transformers, kind)(getattr(transformers, kind.split("For")[0] + "Config")(**values))
+    try:
+        of_this_kind, of_its_values = getattr(transformers, kind), getattr(transformers, kind.split("For")[0] + "Config")
+    except Exception as error:
+        # A kind that the library does not have, or one that it cannot import with the torch that is installed. It says the second
+        # in more than one way: transformers 4.40 with a RuntimeError, which `hasattr` does not take for an answer
+        pytest.skip(f"the library that is installed does not give {kind} ({type(error).__name__})")
+    model = of_this_kind(of_its_values(**values))
     matrices, decaying, others = optimizers.shared(model, decayed_by_the_library(model))
     weights = dict(model.named_parameters())
     of_the_embeddings = {f"{name}.weight" for name, module in model.named_modules() if isinstance(module, torch.nn.Embedding)}
@@ -520,7 +526,7 @@ def test_run_stops_before_it_reads_anything_with_a_torch_that_has_no_muon(traine
     with pytest.raises(SystemExit) as stopped:
         start("muon")
     assert str(stopped.value) == (
-        f"`--optimizer muon`: torch {torch.__version__} has no Muon, which came with torch 2.9 (`pip install -U \"torch<3\"`). "
+        f"`--optimizer muon`: torch {torch.__version__} has no Muon, which came with torch 2.9 (`pip install -U \"torch<2.16\"`). "
         "Without the option, the weights of the run are updated by AdamW.")
     # The other runs go on: the one of AdamW, and a run of before, which has no such argument
     for optimizer in (None, OF_BEFORE):
@@ -533,3 +539,9 @@ def test_run_stops_before_it_reads_anything_with_a_torch_that_has_no_muon(traine
     monkeypatch.setattr(torch.optim, "Muon", object(), raising=False)
     with pytest.raises(Read):
         start("muon")
+
+
+def test_torch_that_a_run_is_told_to_install_is_the_one_of_the_requirements(optimizers):
+    """The message of a torch that has no Muon names the torch to install: the one that `requirements.txt` allows, and not a later one that the benchmark cannot be used with."""
+    requirements = [line.split("#")[0].strip() for line in (Path(__file__).resolve().parents[2] / "requirements.txt").read_text().splitlines()]
+    assert [requirement for requirement in requirements if re.split(r"[^A-Za-z0-9._-]", requirement)[0] == "torch"] == [optimizers.TORCH]
